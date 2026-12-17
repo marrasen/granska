@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"go/version"
 	"io"
 	"net/http"
 	"os"
@@ -87,6 +88,33 @@ func (d Dir) Gopls(ctx context.Context) (string, error) {
 	_, err := proc.Run(ctx, proc.Spec{Kind: proc.GoDownload, Dir: to, Path: "go",
 		Args: []string{"install", "golang.org/x/tools/gopls@" + Gopls}, Env: []string{"GOBIN=" + to, "GOTOOLCHAIN=auto"}})
 	return bin, err
+}
+
+// GoVersion is the oldest Go that merge requests are read with. gopls needs it too.
+const GoVersion = "1.27.5"
+
+// Go is the folder of a Go new enough for a project whose go.mod says need, such as 1.27: the user's own, or one that Go
+// fetches and checks. Lookups then run it by its path, since they may not fetch one themselves.
+func (d Dir) Go(ctx context.Context, need string) (string, error) {
+	switch strings.Count(need, ".") {
+	case 1:
+		need += ".0" // 1.27 alone was never released
+	case 0:
+		need = GoVersion
+	}
+	if !version.IsValid("go"+need) || version.Compare("go"+need, "go"+GoVersion) < 0 {
+		need = GoVersion
+	}
+	// Go picks by the go.mod of the folder it runs in, so it gets one of our own, not the merge request's.
+	at := filepath.Join(string(d), "go-"+need)
+	if err := os.MkdirAll(at, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(at, "go.mod"), []byte("module granska\n\ngo "+need+"\n"), 0o644); err != nil {
+		return "", err
+	}
+	out, err := proc.Run(ctx, proc.Spec{Kind: proc.GoDownload, Dir: at, Path: "go", Args: []string{"env", "GOROOT"}, Env: []string{"GOTOOLCHAIN=auto"}})
+	return strings.TrimSpace(string(out)), err
 }
 
 func fetch(ctx context.Context, from map[string]archive, to, bin string) error {

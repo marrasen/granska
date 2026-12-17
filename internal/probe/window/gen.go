@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/marrasen/granska/internal/tsx"
 	"github.com/marrasen/gunim/syntax"
@@ -23,10 +24,11 @@ func HL(p string) syntax.Highlighter {
 }
 
 // Generate makes a change of about changed lines over at most n real files below root, plus one new file of big lines.
-func Generate(root string, n, changed, big int) (*Model, error) {
+func Generate(root string, n, changed, big int) (m *Model, finding, reading time.Duration, err error) {
+	began := time.Now()
 	rnd := rand.New(rand.NewPCG(1, 2))
 	var paths []string
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -47,19 +49,22 @@ func Generate(root string, n, changed, big int) (*Model, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, 0, err
 	}
 	if len(paths) == 0 {
-		return nil, errors.New("found no code to make a diff of")
+		return nil, 0, 0, errors.New("found no code to make a diff of")
 	}
-	m := &Model{}
+	finding = time.Since(began)
+	m = &Model{}
 	per := changed / len(paths)
 	var lines []string
 	for _, p := range paths {
+		from := time.Now()
 		b, err := os.ReadFile(p)
 		if err != nil {
-			return nil, err
+			return nil, 0, 0, err
 		}
+		reading += time.Since(from)
 		src := strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
 		if filepath.Ext(p) == filepath.Ext(paths[0]) && len(lines) < big {
 			lines = append(lines, strings.Split(src, "\n")...)
@@ -78,7 +83,7 @@ func Generate(root string, n, changed, big int) (*Model, error) {
 		m.Rows = append(m.Rows, Row{File: f, Old: -1, New: int32(i), Op: Add})
 	}
 	m.Index()
-	return m, nil
+	return m, finding, reading, nil
 }
 
 // Code are the kinds of file the diff is made of.

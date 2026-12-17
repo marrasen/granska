@@ -85,6 +85,10 @@ func TestHostileMergeRequest(t *testing.T) {
 	if err != nil || len(changed) != 3 {
 		t.Errorf("changed files: %q, %v", changed, err)
 	}
+	texts, err := r.Texts(ctx, head, []string{"a.go", "gone here.go", ".gitattributes"})
+	if err != nil || len(texts) != 3 || string(texts[0]) != "package a\n\nvar A = 1\n" || texts[1] != nil || string(texts[2]) != "*.go filter=evil\n" {
+		t.Errorf("texts: %q, %v", texts, err)
+	}
 	if err := r.Fetch(ctx, "--upload-pack=evil"); err == nil {
 		t.Error("took an option for a commit")
 	}

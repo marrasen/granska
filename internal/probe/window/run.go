@@ -77,7 +77,13 @@ func spread(ds []time.Duration) string {
 		float64(sum.Microseconds())/1000/float64(len(ds)), at(0.99), at(1), len(ds))
 }
 
-func megabytes() int64 { return proc.OwnMemory() >> 20 }
+func megabytes() string {
+	s := fmt.Sprintf("%d MB", proc.OwnMemory()>>20)
+	if p := proc.OwnPrivate(); p > 0 {
+		s += fmt.Sprintf(", %d MB of it shared with no other program", p>>20)
+	}
+	return s
+}
 
 // Run shows a large diff made from the code below root for some seconds and prints what it measured. It must run on the
 // program's first goroutine. With shot it also saves a picture there.
@@ -85,21 +91,23 @@ func Run(root, shot string, began time.Time) error {
 	debug.SetGCPercent(50)
 	return gunim.Main(context.Background(), func(a *gunim.App) error {
 		ctx := context.Background()
-		m, err := Generate(root, 300, 20000, 30000)
+		m, finding, reading, err := Generate(root, 300, 20000, 30000)
 		if err != nil {
 			return err
 		}
 		made := time.Now()
+		fmt.Printf("making the diff: %d ms: %d finding the files, %d reading them\n", made.Sub(began).Milliseconds(), finding.Milliseconds(), reading.Milliseconds())
+		fmt.Printf("memory, before the window: %s\n", megabytes())
 		c := &clocked{Node: New(m), first: make(chan time.Time, 1)}
 		w, err := a.NewWindow(gunim.WindowOptions{Title: "granska is measuring this window, it closes by itself", Size: geom.Sz(1500, 950), Root: c, Theme: widget.Dark()})
 		if err != nil {
 			return err
 		}
 		defer w.Close()
-		fmt.Printf("%d files, %d rows, first paint %d ms after start, %d ms of it making the diff\n",
-			len(m.Files), len(m.Rows), (<-c.first).Sub(began).Milliseconds(), made.Sub(began).Milliseconds())
+		fmt.Printf("%d files, %d rows, first paint %d ms after the diff was made\n",
+			len(m.Files), len(m.Rows), (<-c.first).Sub(made).Milliseconds())
 		time.Sleep(1500 * time.Millisecond)
-		fmt.Printf("memory, opened: %d MB\n", megabytes())
+		fmt.Printf("memory, opened: %s\n", megabytes())
 		c.take()
 		busy, from := proc.CPUTime(), time.Now()
 		time.Sleep(3 * time.Second)
@@ -122,7 +130,7 @@ func Run(root, shot string, began time.Time) error {
 			fmt.Printf("%s, from frame to frame: %s\n", pace.name, spread(apart))
 			fmt.Printf("%s: %.0f%% of one core\n", pace.name, 100*(proc.CPUTime()-busy).Seconds()/time.Since(from).Seconds())
 		}
-		fmt.Printf("memory, after scrolling: %d MB\n", megabytes())
+		fmt.Printf("memory, after scrolling: %s\n", megabytes())
 		var s runtime.MemStats
 		runtime.ReadMemStats(&s)
 		fmt.Printf("memory, Go's share: %d MB, %d MB in use\n", (s.Sys-s.HeapReleased)>>20, s.HeapInuse>>20)

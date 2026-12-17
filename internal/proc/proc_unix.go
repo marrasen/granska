@@ -45,6 +45,9 @@ func treeMemory(root int) int64 {
 	return sumTree(all, root)
 }
 
+// OwnPrivate is only known on Windows.
+func OwnPrivate() int64 { return 0 }
+
 // SystemMemory is the computer's memory and how much of it is free, in bytes.
 func SystemMemory() (total, free int64) {
 	b, _ := os.ReadFile("/proc/meminfo")

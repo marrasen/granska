@@ -18,6 +18,7 @@ import (
 
 	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/mark"
+	"github.com/marrasen/granska/internal/probe/window"
 	"github.com/marrasen/granska/internal/proc"
 	"github.com/marrasen/granska/internal/repo"
 	"github.com/marrasen/granska/internal/servers"
@@ -232,6 +233,8 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 	changed, err2 := rp.Changed(ctx, base, head)
 	r.line("diff", errors.Join(err, err2), "%s, %d files, %d KB", took(), len(changed), len(d)>>10)
 
+	r.reading(ctx, rp, head, second)
+
 	r.head("Language servers (a jump into a package that isn't installed here counts as not found)")
 	all, err := rp.Files(ctx, head)
 	if err != nil {
@@ -266,6 +269,13 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 				break
 			}
 			if l.name == "Go" && run.tree == first {
+				need := goLine(filepath.Join(run.tree, filepath.FromSlash(root), "go.mod"))
+				r.doing("Go for this project")
+				goroot, err := dir.Go(ctx, need)
+				if !r.line("Go for this project", err, "go.mod says %s, read with %s", need, filepath.Base(goroot)) {
+					break
+				}
+				s.Env = append(s.Env, "PATH="+filepath.Join(goroot, "bin")+string(filepath.ListSeparator)+os.Getenv("PATH"))
 				r.modules(ctx, s, filepath.Join(run.tree, filepath.FromSlash(root)))
 			}
 			r.doing(l.name + ", " + run.what)
@@ -280,11 +290,53 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 	return first
 }
 
+// goLine is the version of Go that a go.mod asks for.
+func goLine(file string) string {
+	b, _ := os.ReadFile(file)
+	for line := range strings.Lines(string(b)) {
+		if f := strings.Fields(line); len(f) > 1 && f[0] == "go" {
+			return f[1]
+		}
+	}
+	return ""
+}
+
+// reading compares two ways to the text of 300 files: through git, and from a checkout nobody has read yet, where a
+// virus scanner may want to look first.
+func (r *report) reading(ctx context.Context, rp repo.Repo, head, tree string) {
+	r.doing("read 300 files")
+	files, err := rp.Files(ctx, head)
+	var code []string
+	for _, f := range files {
+		if window.Code[strings.ToLower(path.Ext(f))] && len(code) < 300 {
+			code = append(code, f)
+		}
+	}
+	from := time.Now()
+	_, err2 := rp.Texts(ctx, head, code)
+	git := time.Since(from)
+	disk := func() time.Duration {
+		from := time.Now()
+		for _, f := range code {
+			_, _ = os.ReadFile(filepath.Join(tree, filepath.FromSlash(f)))
+		}
+		return time.Since(from)
+	}
+	once, again := disk(), disk()
+	r.line(fmt.Sprintf("read %d files", len(code)), errors.Join(err, err2), "%d ms through git, %d ms from disk, %d ms from disk again",
+		git.Milliseconds(), once.Milliseconds(), again.Milliseconds())
+}
+
 // modules counts the packages the code uses and this computer doesn't have. Without them gopls finds too few usages,
 // and doesn't say so.
 func (r *report) modules(ctx context.Context, s proc.Spec, root string) {
 	r.doing("Go packages it uses")
-	s.Dir, s.Path, s.Args = root, "go", []string{"list", "-e", "-deps", "-f", "{{if .Error}}missing{{else}}here{{end}}", "./..."}
+	for _, e := range s.Env { // started by its path, since a program is looked up on granska's own PATH
+		if p, ok := strings.CutPrefix(e, "PATH="); ok {
+			s.Path = filepath.Join(filepath.SplitList(p)[0], "go")
+		}
+	}
+	s.Dir, s.Args = root, []string{"list", "-e", "-deps", "-f", "{{if .Error}}missing{{else}}here{{end}}", "./..."}
 	out, err := proc.Run(ctx, s)
 	missing := strings.Count(string(out), "missing")
 	r.line("Go packages it uses", err, "%d, of which %d are missing here", strings.Count(string(out), "\n"), missing)

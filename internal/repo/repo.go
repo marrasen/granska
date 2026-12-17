@@ -2,10 +2,12 @@
 package repo
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -170,6 +172,52 @@ func (r Repo) Changed(ctx context.Context, base, head string) ([]string, error) 
 	}
 	b, err := local(ctx, r.Dir, "diff", "--name-only", "-z", "--diff-filter=d", "--no-ext-diff", base, head)
 	return split(b), err
+}
+
+// Texts reads files as they are in a commit, in the order asked for, without a checkout. One that isn't there is nil.
+func (r Repo) Texts(ctx context.Context, commit string, files []string) ([][]byte, error) {
+	if !sha.MatchString(commit) {
+		return nil, fmt.Errorf("%q is not a commit's full name", commit)
+	}
+	var ask bytes.Buffer
+	for _, f := range files {
+		if strings.ContainsAny(f, "\r\n") {
+			return nil, fmt.Errorf("%q: can't ask git for a name with a line break", f)
+		}
+		ask.WriteString(commit + ":" + f + "\n")
+	}
+	p, err := proc.Start(ctx, proc.Spec{Kind: proc.GitLocal, Dir: r.Dir, Path: "git", Args: append(append([]string{}, safe...), "cat-file", "--batch")})
+	if err != nil {
+		return nil, err
+	}
+	defer p.Stop()
+	go func() { // beside the reading, or both sides could wait for the other to empty a full pipe
+		_, _ = p.In.Write(ask.Bytes())
+		_ = p.In.Close()
+	}()
+	in := bufio.NewReaderSize(p.Out, 1<<16)
+	out := make([][]byte, 0, len(files))
+	for _, f := range files {
+		head, err := in.ReadString('\n')
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w: %s", f, err, p.Complaint())
+		}
+		if strings.HasSuffix(head, " missing\n") {
+			out = append(out, nil)
+			continue
+		}
+		var name, kind string
+		var size int64
+		if _, err := fmt.Sscanf(head, "%s %s %d\n", &name, &kind, &size); err != nil {
+			return nil, fmt.Errorf("%s: git answered %q", f, head)
+		}
+		b := make([]byte, size+1) // and the line break after it
+		if _, err := io.ReadFull(in, b); err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+		out = append(out, b[:size])
+	}
+	return out, nil
 }
 
 func split(b []byte) []string {

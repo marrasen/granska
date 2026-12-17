@@ -170,7 +170,7 @@ may import `os/exec`. The GitLab token never reaches a child process. The rows t
 
 | Program | Rule |
 |-|-|
-| Go lookups, gopls | `GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=off GOENV=off GOFLAGS=`, plus `PATH`, `HOME` and the module cache's path |
+| Go lookups, gopls | A Go that is new enough, first on `PATH`. `GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=off GOENV=off GOFLAGS=`, plus `PATH`, `HOME` and the module cache's path |
 | Go downloads, on a click | Your own `GOPROXY`, `GOPRIVATE` and SSH, read with `go env` outside the MR's folder. Otherwise private module names would go to the public proxy |
 | Every program on Windows | `SystemRoot`, `USERPROFILE`, `LOCALAPPDATA` and `TEMP` take the place of `HOME` |
 | PHPantom | Empty `PATH`, and **`.phpantom.toml` is deleted from `head/` and `base/`**. A planted one ran its own commands without any file being opened. Without it, nothing ran |
@@ -180,7 +180,9 @@ may import `os/exec`. The GitLab token never reaches a child process. The rows t
 | npm, pnpm, yarn, on a click | `--ignore-scripts`, and `--ignore-pnpmfile` for pnpm |
 
 - **Guesses are said to be guesses.** gopls doesn't load files that use cgo, are for another OS, or need a build tag. They get
-  matches by name, and *usages* adds those, marked. If the repo needs a newer Go, the app says so.
+  matches by name, and *usages* adds those, marked. If the repo needs a newer Go than
+  yours, the app offers to fetch it. Only the version number is taken from the repo's `go.mod`, never its `toolchain` line, and
+  Go checks the download.
 - **Missing Go modules make usages wrong, not only incomplete.** In a test, gopls said 0 where the answer was 1, with no error.
   So when a module is missing, the app says so beside every list of usages, with the download button.
 - **npm packages.** The repo's own workspace packages are always linked into `head/`, or a jump from one to another stops at
@@ -193,16 +195,20 @@ may import `os/exec`. The GitLab token never reaches a child process. The rows t
 
 ## 7. Budgets
 
-| | Measured on the server | Limit on the laptop |
-|-|-|-|
-| Start to first paint | 65 to 200 ms | 400 ms |
-| Click on a downloaded MR to readable diff | about 50 ms, added up from its parts | 150 ms |
-| Frame, scrolling a 60,000-row diff | 0.05 ms average, 27 ms worst | 2 ms average, 8 ms worst |
-| Memory without language servers | 220 to 278 MB, about 170 of it software graphics | 200 MB |
-| gopls, settled | 0.4 to 0.6 GB | 700 MB |
-| PHPantom, tsc | 0.14 GB, 0.2 to 0.3 GB | 400 MB each |
-| **Everything while reviewing one Go MR, chat open** | about 1 GB, added up | **1.2 GB** |
-| Idle CPU | 0.02% | 0.5% |
+| | Measured on the server | Measured on the laptop | Limit on the laptop |
+|-|-|-|-|
+| Start to first paint | 65 to 200 ms | 230 ms, without making the diff | 400 ms |
+| Click on a downloaded MR to readable diff | about 50 ms, added up from its parts | not yet | 150 ms |
+| Frame, scrolling a 56,000-row diff | 0.05 ms average, 27 ms worst | 0.2 to 0.8 ms average, 3.4 ms worst | 2 ms average, 8 ms worst |
+| Memory without language servers | 220 to 278 MB, about 170 of it software graphics | **351 to 376 MB**, 65 of it Go's | 200 MB |
+| gopls, settled | 0.4 to 0.6 GB | not yet | 700 MB |
+| PHPantom, tsc | 0.14 GB, 0.2 to 0.3 GB | not yet, 0.12 GB | 400 MB each |
+| **Everything while reviewing one Go MR, chat open** | about 1 GB, added up | not yet | **1.2 GB** |
+| Idle CPU | 0.02% | 0.52% | 0.5% |
+
+The laptop's window is over its memory limit. About 300 MB of it isn't Go's, and may be the graphics driver's or shared with
+other programs. The next report tells them apart. Making a 300-file diff took 2.2 s there, against under 0.1 s here, probably
+because a virus scanner looks at each file first. So **a diff's text is read through git, never from the checkout.**
 
 The 27 ms frames come from colouring a 30,000-line file on the window's goroutine. Colouring moves to the background.
 Servers start on the first ctrl+hover or jump, not when an MR opens, and stop after 5 idle minutes. With 6 GB free, that
@@ -308,11 +314,11 @@ Cut for good unless you miss it: tabs and docking, completion and rename, mergin
 
 | Risk | How we find out early |
 |-|-|
-| The laptop is much slower, or its graphics driver takes a lot of memory | Step 0 |
+| The laptop's graphics driver takes a lot of memory. Speed is fine: 60 frames a second | Step 0, second report |
 | 26 of the laptop's 32 GB are taken already | The 1.2 GB limit in section 7. If it can't hold, our own Go engine comes first |
 | TypeScript 7 ignores `baseUrl`, so `import "components/Button"` stops at the import line (tested). `@/…` aliases work | `symbols` follows the import itself. About 100 lines, in step 2 |
-| GitLab can't fetch an old merged SHA | Step 0. Fallback: the API's diff |
-| Windows: folder links, long paths, files locked by a running server. Nothing has been tried there yet | Step 0 |
+| GitLab can't fetch an old merged SHA. Not tested on yours yet, as ssh didn't get in | Step 0, once the key works. Fallback: the API's diff |
+| Windows: folder links, long paths, files locked by a running server | All passed on the laptop |
 | Go modules take space on the laptop: 570 MB for one project in a test | They are only downloaded on a click |
 | PHPantom is young (1.0 came out in November 2026) | Pinned version; the symbol index answers without it |
 | claude changes its flags | Checked in a planted folder for each new version, and on every start |
@@ -323,7 +329,7 @@ Cut for good unless you miss it: tabs and docking, completion and rename, mergin
 Answered on 2026-12-17: Windows with 32 GB, GitLab 19.6, one mail per reviewed MR is fine, TypeScript repos are mid-size.
 Work goes on with the defaults in brackets.
 
-1. Does your GitLab SSH key work on the laptop? [step 0 tells. git, Go 1.26 and `claude` are there, T3's command is not]
+1. Your SSH key has a passphrase. Does Windows' `ssh-agent` keep it, or does granska ask for it at start? [agent]
 2. Where does T3's server run: on the laptop, or on a machine you reach over ssh? [ssh]
 3. Are the PHP projects Laravel, and do they use Blade templates? [yes]
 4. Does a tsconfig of yours use `baseUrl`? [no]

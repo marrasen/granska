@@ -109,6 +109,21 @@ func treeMemory(root int) int64 {
 	return sumTree(all, root)
 }
 
+// OwnPrivate is the part of granska's memory that no other program shares, which Task Manager shows. It is 0 on a Windows
+// too old to tell.
+func OwnPrivate() int64 {
+	c := struct {
+		memoryCounters
+		private, privateWorkingSet uintptr
+		sharedCommit               uint64
+	}{}
+	c.size = uint32(unsafe.Sizeof(c))
+	if ok, _, _ := getMemoryInfo.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&c)), uintptr(c.size)); ok == 0 {
+		return 0
+	}
+	return int64(c.privateWorkingSet)
+}
+
 // below reports whether pid descends from root. Windows reuses numbers, so a chain of parents can be a ring.
 func below(all map[int]process, pid, root int) bool {
 	for range 32 {
