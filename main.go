@@ -17,7 +17,7 @@ import (
 	"github.com/marrasen/granska/internal/probe"
 )
 
-const usage = `granska                                         asks for a merge request to open
+const usage = `granska                                         lists the merge requests to review
 granska <a merge request's address>             opens it
 granska diff <folder> <commit> <commit>         compares two commits of a repository on this computer
 granska measure <any of the above>              opens it for about 20 seconds, measures the window, and writes the

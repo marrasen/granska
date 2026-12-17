@@ -4,9 +4,9 @@ A native app for reviewing GitLab merge requests. Read the diff, ctrl+click into
 the MR as reviewed by hand, also after it has merged. Built in Go on [gunim](https://github.com/marrasen/gunim).
 "granska" is Swedish for "to review" and a working name.
 
-Status, 2026-12-17: the probe (step 0) has run on the laptop twice, and its numbers are in section 7. Step 1 is written: it
-opens an MR and shows its diff, and works on the laptop with the real GitLab. Step 2 is written for Go and has not been used
-on the laptop yet. TypeScript and PHP are next.
+Status, 2026-12-17: steps 1 to 5 are written. **Used on the laptop with the real GitLab:** opening an MR, reading its diff, and
+looking things up in Go. **Not yet:** the tabs, TypeScript and PHP, search, the list of MRs, the mark, and asking an AI. Those have
+been used in a window on the server, against a made-up GitLab and the real `claude`.
 
 Known about the setup: the laptop runs Windows with 32 GB, of which about 6 GB is free on a normal day. GitLab is 19.6, Free
 tier, self-hosted, and its hostname has no part that is exactly `gitlab`. Projects are in Go, TypeScript/React and PHP.
@@ -27,13 +27,13 @@ Not goals: editing code, merging, running pipelines, reviewing automatically, be
 not marked, or that changed since, your own included, since an AI wrote many of them), and *Recent activity* with links to projects and MRs.
 Filters: project, mine or others', open or merged. Opening a project is Home filtered to it.
 
-**Review** shows one MR, open or merged. The file list is on the left, with the description, commits and threads as its
-first entry. The diff is on the right.
+**Review** shows one MR, open or merged. The changed files are on the left, and the diff on the right, with the threads under
+their lines. The *Overview* is a tab beside the diff, with the description, commits and all threads.
 
 ```
 REVIEW   !412 Split the dock   merged 2 d ago   7/23 files viewed  [======------]     Ask ^J
 +------------------------+---------------------------------------------------------------+
-| Overview   2 threads   | widget/dock/bar.go  +29 -29                       [ ] viewed v |
+| Changed files  Project | Overview | Diff | bar.go x                                    |
 | v widget/dock      3/5 |  943        - func (b *Bar) onCross(i int) bool {             |
 |   x dock.go    +12 -3  |       943   + func (b *Bar) onCross(i int, p Point) bool {    |
 |   > bar.go     +29 -29 |  944  944       return b.crossShown(i) && ...                 |
@@ -47,13 +47,13 @@ edge of a pane to split it. The diff, the changed files, the project and the usa
 opened**, at the MR's head commit with the lines this MR changed marked. How the tabs stand is kept for each MR, and a new MR
 starts with the panes of the last one, without its files. The project tree has every file at the head commit.
 
-**Ask** is to be one more tab.
+**Ask** is one more tab, and so is **Search**.
 
 Main keys. `Enter` or ctrl+click: go to definition. `u`: usages, and `j` and `k` go through them. `Alt+Left` and `Alt+Right`:
 back and forward, also into tabs that were closed. `o`: the same line in the diff, or in the whole file. `s`: the tab beside
-the others. `Ctrl+P`: a file by name, later a symbol. `Ctrl+W`: close the tab. `Alt+1`, `2`, `3`: project, changed files, usages.
-`n`: next change. `v`: file viewed, go to the next. `a`: ask about the selection. `y`: copy a reference. After the last file,
-the app offers to mark the MR.
+the others. `Ctrl+P`: a file by name. `Ctrl+T`: a symbol by name. `Ctrl+Shift+F`: text in the project. `Ctrl+W`: close the tab.
+`Alt+1` to `Alt+6`: project, changed files, usages, search, overview, ask. `n`: next change. `v`: file viewed, go to the next.
+`a`: ask about the selection. `y`: copy a reference. In the list, `/` filters, or takes an MR's address, and `F5` asks GitLab again.
 
 "Viewed" is stored per file *content* (path, old blob, new blob). After a push, only files that changed become unviewed.
 
@@ -131,11 +131,11 @@ Manually reviewed at `eddc845a8bef`.
 | User | User, Project, Merge Request, Event, Personal Access Token: Read | who you are, activity, when the token expires |
 | Instance | Metadata: Read | the server's version |
 
-Leave out the three writes until step 4, if you like. It can't push, merge or approve. An older kind of
+Without Work Item: Create, Update and Delete you can read everything but not mark. It can't push, merge or approve. An older kind of
 token needs `read_api` and `read_repository` for steps 1 to 3. The token is stored with Windows' own encryption (DPAPI), in pure Go code you already have in another app.
 
-With such a token, a missing permission makes GitLab's GraphQL return an empty list *without an error*. So each
-needed permission is tested with one REST call at login, and **a list that could not be read never shows as empty.**
+With such a token, a missing permission makes GitLab's GraphQL return an empty list *without an error*. So the lists come
+from REST, one project at a time, every 2 minutes, and **a project that could not be read says so in red instead of looking empty.**
 
 ## 5. Asking about a change
 
@@ -153,16 +153,16 @@ a hook and an MCP server, and sent one message to a closed local port, which cos
 With today's version neither did, also with hostile settings in `head/`.
 
 First text took 0.8 to 2.1 s with Haiku. The process takes about 130 MB, so it stops after 2 idle minutes and resumes when
-needed. You pick the model; Sonnet is the default. `path:line` in an answer becomes a link if the file exists. The chat can't
+needed. You pick Sonnet (the default), Opus or Haiku. `path:line` in an answer becomes a link if the file exists. The chat can't
 read your Go modules or `node_modules`, and it ignores the repo's `CLAUDE.md`.
 
 **In the chat that made the change.** Each level works without the next one:
 1. **Copy reference.** Plain text with the MR, full SHA, file, line range, the code, and the git commands that show that
    version (`git fetch origin <sha>`, since the MR's own ref disappears). Works in any tool on any machine.
-2. **Open in T3 Code.** T3's simple link, `t3code://new?pr=<MR URL>`, is refused for your hostname (read in its source). But T3
-   does link threads to MRs on any GitLab host. So the app runs `t3 thread list --project <path> --json`, over ssh if T3's
-   server is on another machine, finds the thread with this MR, and opens `t3code://threads/…?prompt=<reference>`. The text
-   is an unsent draft of at most 8,000 characters. Not tried yet.
+2. **Open in T3 Code.** T3's simple link, `t3code://new?pr=<MR URL>`, is refused for your hostname (read in its source). So you
+   paste the thread's link once for each MR (*Copy thread* in T3 Code), and the app opens it with the reference and your question
+   as an unsent draft. The whole link is kept under 2,000 characters. Opening one has not been tried. Finding the thread with `t3 thread list` over
+   ssh was cut, since your SSH key asks for a passphrase.
 3. **Claude CLI.** Copy `claude --from-pr <MR URL>`. Not tried with GitLab.
 
 The app never sends to another chat by itself. That chat can write files, and the reference carries code you haven't
@@ -187,6 +187,8 @@ clones or fetches, and `go mod download`, on a click, for modules that are kept 
 | TypeScript | Empty `PATH`. Its "don't install types" setting did not stop it from starting `npm` |
 | git clone and fetch | Your config and `HOME`, for proxies and certificates. The token as a header for the one server, and no other saved password |
 | git checkout | None of your config, since a hook and a filter from it did run. Symlinks become text files. Long paths on |
+| claude | `PATH`, `CLAUDE_CONFIG_DIR`, proxies and certificates. No API key from the environment, no GitLab token, and no updating itself |
+| Opening a `t3code://` link | The system's own opener, with the link as its only argument |
 | npm, pnpm, yarn, on a click | `--ignore-scripts`, and `--ignore-pnpmfile` for pnpm |
 
 - **Guesses are said to be guesses.** gopls doesn't load files that use cgo, are for another OS, or need a build tag. They get
@@ -242,14 +244,14 @@ diff  mark  reference  filelink
 proc  gitlab  keyseal  store  repo (git, worktrees)  lsp  symbols  nodelinks  servers (fetches the language servers)  t3  claude
 
   flows: the work behind each screen, and the state it shows. Import model and pure parts. Never another flow
-flow/home  flow/review  flow/browse  flow/ask  flow/settings  flow/sync
+flow/home (the lists, syncing and the mark)  flow/review  flow/browse  flow/ask
 
   to move to gunim later: import only gunim and the standard library
 codeview  tsx
 
   screens: import gunim, model, pure parts, codeview, tsx, ui/kit and the flow of the same name (code uses browse).
   Never each other
-ui/kit  ui/home  ui/review  ui/code  ui/project  ui/ask  ui/settings  ui/shell (the dock, and the only one that imports screens)
+ui/kit  ui/start (first setup, settings)  ui/home  ui/review  ui/code  ui/project  ui/ask  ui/shell (the dock, and the only one that imports screens)
 ```
 
 - A flow says what it needs from the world as a small interface, and `app` hands it the real part. So a change in `gitlab` or
@@ -303,21 +305,21 @@ changed words, expandable context, viewed files, find in file, copy reference. A
 `granska diff <repo> <base> <head>` does the same for any local repo.
 *Done when:* you have read three real MRs in it, and a 300-file change meets section 7 on the laptop.
 
-**2. Look around** (3,500, with our own Go engine). Written for Go, save symbol and text search, and so are the tabs and the project tree. Definition, usages, hover, back and forward, symbol and text search, for Go, TypeScript and PHP, from
-added and removed lines, and on into dependencies.
+**2. Look around** (written; the Go part used on the laptop). Definition, usages, hover, back and forward, symbol and text search, for Go, TypeScript and PHP, from
+added and removed lines, and on into dependencies. The tabs and the project tree.
 *Done when:* from 20 places in one Go, one TypeScript and one PHP repo of yours, every jump lands right or says it is a guess. From here on it can
 replace the detour through GoLand.
 
-**3. GitLab** (2,000). Projects, Home, activity, threads shown in the diff, background sync.
+**3. GitLab** (written). Projects, Home, activity, threads shown in the diff, background sync.
 *Done when:* you do a day of reviews without opening GitLab's diff page or GoLand.
 
-**4. Mark as reviewed** (800). The mark, tested or not, the *merged, not reviewed* list, changed since your review.
+**4. Mark as reviewed** (written). The mark, tested or not, the *merged, not reviewed* list, changed since your review.
 *Done when:* the list is empty for one project, and the same on a second machine.
 
-**5. Ask** (1,500). The chat panel, and *Open in T3 Code*.
+**5. Ask** (written). The chat panel, and *Open in T3 Code*.
 *Done when:* you ask about a selection and follow a link in the answer without touching the mouse.
 
-That is version 1, about 12,000 lines. Then: GitHub repo and CI, replying to threads and line comments, side by side, peeking
+That is version 1, about 16,500 lines. Then: GitHub repo and CI, replying to threads and line comments, side by side, peeking
 at a definition between the lines, implementations and callers, approve on open MRs.
 
 Cut for good unless you miss it: tabs in windows of their own, completion and rename, merging, automatic AI review.
@@ -342,7 +344,7 @@ Answered on 2026-12-17: Windows with 32 GB, GitLab 19.6, one mail per reviewed M
 the GitLab token instead of SSH.
 Work goes on with the defaults in brackets.
 
-1. Where does T3's server run: on the laptop, or on a machine you reach over ssh? [ssh]
+1. May the Markdown in descriptions and answers use gunim's own view? It adds a module, goldmark, and makes the text selectable. [no, a small one of our own]
 2. Are the PHP projects Laravel, and do they use Blade templates? [yes]
 3. Does a tsconfig of yours use `baseUrl`? [no]
 5. Do you want the limit of 1 line of test for every 2 lines of code enforced? [yes]
