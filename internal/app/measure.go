@@ -51,7 +51,12 @@ func (a *app) measure(ctx context.Context, c flow.Change) error {
 		busy, frames, from := proc.CPUTime(), a.window.Stats().Frames, time.Now()
 		for time.Since(from) < 4*time.Second {
 			if pace.step != 0 {
-				if err := a.client.Input(ctx, input.Scroll{Pos: geom.Pt(800, 500), Delta: geom.Pt(0, pace.step)}); err != nil {
+				// It turns every half second, as a view that has reached the end draws no frames.
+				step := pace.step
+				if int(time.Since(from)/(500*time.Millisecond))%2 == 1 {
+					step = -step
+				}
+				if err := a.client.Input(ctx, input.Scroll{Pos: geom.Pt(800, 500), Delta: geom.Pt(0, step)}); err != nil {
 					return err
 				}
 			}

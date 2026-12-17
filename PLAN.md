@@ -5,8 +5,7 @@ the MR as reviewed by hand, also after it has merged. Built in Go on [gunim](htt
 "granska" is Swedish for "to review" and a working name.
 
 Status, 2026-12-17: the probe (step 0) has run on the laptop twice, and its numbers are in section 7. Step 1 is written: it
-opens an MR and shows its diff. It has been tried against a stand-in for GitLab on the Linux server, not yet on the laptop or
-with the real GitLab.
+opens an MR and shows its diff, and works on the laptop with the real GitLab.
 
 Known about the setup: the laptop runs Windows with 32 GB, of which about 6 GB is free on a normal day. GitLab is 19.6, Free
 tier, self-hosted, and its hostname has no part that is exactly `gitlab`. Projects are in Go, TypeScript/React and PHP.
@@ -204,15 +203,16 @@ a file, and only for GitLab's own address. Redirects to another server are refus
 | Start to first paint | 65 to 200 ms | 164 ms after the diff was made | 400 ms |
 | Click on a downloaded MR to readable diff | 0.25 s for 300 files and 18,800 changed lines, colours 0.3 s later | not yet | 150 ms, 600 ms for 300 files |
 | Frame, scrolling a 56,000-row diff | 0.05 ms average, 27 ms worst | 0.2 to 0.8 ms average, 3.4 ms worst | 2 ms average, 8 ms worst |
-| Memory without language servers | 265 to 287 MB, of which an empty window is 184 | **352 to 376 MB**, 288 to 312 of it the window's own, 65 of it Go's | 200 MB |
+| Memory without language servers | 265 to 287 MB, of which an empty window is 184 | **344 to 372 MB**, of which an empty window is 315. Go's part is 21 to 32 | 200 MB |
 | gopls, settled | 0.4 to 0.6 GB | 0.3 to 0.4 GB | 700 MB |
 | PHPantom, tsc | 0.14 GB, 0.2 to 0.3 GB | not yet, 0.12 GB | 400 MB each |
 | **Everything while reviewing one Go MR, chat open** | about 1 GB, added up | not yet | **1.2 GB** |
-| Idle CPU | 0.02% | 0.52% | 0.5% |
+| Idle CPU | 0.02% | 0.0% | 0.5% |
 
-The laptop's window is over its memory limit. Before it opened the program had 40 MB of its own, and after it 288 MB. Go holds
-65 MB, and gunim's own textures should be well under 100 MB, so the rest is probably the two graphics drivers it starts on
-Windows, OpenGL and Direct3D. `granska measure <MR URL>` tells: it measures an empty window before it opens the MR. Reading 300
+The laptop's window is over its memory limit, and not because of what granska keeps: an empty window has 262 MB of its own, 30
+of it Go's. An MR of 25 files and 816 changed lines adds 22 MB, and scrolling through it 27 more. The rest is probably the two
+graphics drivers gunim starts on Windows, OpenGL and Direct3D. `GUNIM_PRESENT=gl` leaves Direct3D out, so measuring with it
+tells them apart. It is no cure by itself: with NVIDIA a window shown that way can stay white over remote desktop. Reading 300
 files took 92 ms through git there, 1.9 s from a new checkout and 13 ms from the checkout again, probably because a virus
 scanner looks at each file first. So **a diff's text is read through git, never from the checkout.**
 
@@ -291,7 +291,7 @@ runs on the laptop and prints a report:
 
 *Done when:* the report from your laptop is in, and the decisions in section 3 stand or have been changed.
 
-**1. Read a merge request** (written, not yet used for a real review). `granska <MR URL>` opens a real MR, open or merged: file list, coloured unified diff,
+**1. Read a merge request** (written, and first used on the laptop 2026-12-17). `granska <MR URL>` opens a real MR, open or merged: file list, coloured unified diff,
 changed words, expandable context, viewed files, find in file, copy reference. A read token is asked for once.
 `granska diff <repo> <base> <head>` does the same for any local repo.
 *Done when:* you have read three real MRs in it, and a 300-file change meets section 7 on the laptop.
