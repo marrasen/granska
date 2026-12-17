@@ -17,7 +17,10 @@ import (
 )
 
 // span is a name on a row: its first byte and the one after its last. The zero span is no name.
-type span struct{ row, from, to int }
+type span struct {
+	row, from, to int
+	left          bool // it is the one drawn on the old side
+}
 
 func (s span) in(p Pos) bool {
 	return s.to > s.from && p.Row == s.row && p.Col >= s.from && p.Col <= s.to
@@ -30,22 +33,28 @@ func (v *View) nameOn(p Pos) span {
 	if from == to || l[from] >= '0' && l[from] <= '9' {
 		return span{row: -1}
 	}
-	return span{p.Row, from, to}
+	return span{row: p.Row, from: from, to: to}
 }
 
 // nameAt is the name drawn at p.
 func (v *View) nameAt(p geom.Point) span {
 	none := span{row: -1}
 	i, ok := v.hitRow(p)
-	if !ok || p.X < v.gutter || v.rows[i].Op > Del {
+	left := v.leftAt(p.X)
+	if !ok || v.rows[i].Op > Del {
+		return none
+	}
+	if start, _ := v.room(i, left); p.X < start+v.gutter {
 		return none
 	}
 	s, n := v.side(v.rows[i])
 	l, ok := v.laid[key{v.rows[i].File, int32(n), v.rows[i].Op == Del}]
-	if x := p.X - v.gutter + v.x.Value(); !ok || x > v.colX(l, len(s.Line(n))) {
+	if x := p.X - v.codeX(i, left); !ok || x > v.colX(l, len(s.Line(n))) {
 		return none
 	}
-	return v.nameOn(v.posAt(p))
+	at := v.nameOn(v.posAt(p, left))
+	at.left = left && at.row >= 0 && !v.whole(i)
+	return at
 }
 
 // Name is the name at a place, and where it starts: its file, whether it is on its old side, its line from 0 and its byte.
@@ -140,7 +149,7 @@ func (v *View) ShowCard(at Pos, code, doc string, colours *Colours, u *gunim.UI)
 // paintLink underlines the name that a click would follow.
 func (v *View) paintLink(p *paint.Painter, th *theme.Live, l *line, y float32) {
 	x0, x1 := v.colX(l, v.link.from), v.colX(l, v.link.to)
-	p.RRect(geom.Rc(v.gutter-v.x.Value()+x0, y+v.line-3, x1-x0, 1.5), 0, paint.Solid(widget.Accent.Get(th)))
+	p.RRect(geom.Rc(v.codeX(v.link.row, v.link.left)+x0, y+v.line-3, x1-x0, 1.5), 0, paint.Solid(widget.Accent.Get(th)))
 }
 
 // paintCard draws the card under its name, or over it where there is more room.
@@ -178,7 +187,7 @@ func (v *View) paintCard(p *paint.Painter, th *theme.Live) {
 		h += doc.Size.H
 	}
 	w, h = w+2*pad, h+pad
-	x := max(8, min(v.gutter-v.x.Value()+v.colX(l, v.card.at.from)-pad, v.view.W-w-8))
+	x := max(8, min(v.codeX(v.card.at.row, v.card.at.left)+v.colX(l, v.card.at.from)-pad, v.view.W-w-8))
 	top := v.drawnY(v.card.at.row) - v.y.Value()
 	y := top + v.line + 4
 	if y+h > v.view.H && top > v.view.H-top {

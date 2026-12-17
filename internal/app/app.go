@@ -353,6 +353,12 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 			return fmt.Errorf("keeping what you have viewed: %w", err)
 		}
 		return nil
+	case review.Split:
+		a.settings.Split = in.On
+		if err := a.store.SetSettings(a.settings); err != nil {
+			a.tell(kit.Told{Title: "Can't keep how the diff is shown", Body: err.Error(), Kind: widget.ToastWarning})
+		}
+		return nil
 	case shell.Arranged:
 		if a.review == nil || a.o.Measure != nil || a.o.Shot != "" {
 			return nil
@@ -442,7 +448,7 @@ func (a *app) show(ctx context.Context, d opened) error {
 			return fmt.Errorf("keeping the list of projects: %w", err)
 		}
 	}
-	st := shell.State{Change: d.review.Change, Standing: a.standing(), Chat: askui.State{View: d.chat.View(), Model: ask.Model(a.settings.Model), URL: a.mr.URL}}
+	st := shell.State{Change: d.review.Change, Split: a.settings.Split, Standing: a.standing(), Chat: askui.State{View: d.chat.View(), Model: ask.Model(a.settings.Model), URL: a.mr.URL}}
 	if a.o.Measure == nil && a.o.Shot == "" { // those want the usual layout
 		st.Layout, st.Mine, _ = a.store.Layout(a.mr) // one that can't be read is made anew
 		if a.home != nil && !d.review.Change.Since {

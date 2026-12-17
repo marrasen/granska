@@ -11,7 +11,7 @@ import (
 	"github.com/marrasen/gunim/widget"
 )
 
-// hitRow is the row drawn at p, with the heading held at the top before what passes under it.
+// hitRow is the row drawn at p, with the heading held at the top before what passes under it. Side by side there may be none.
 func (v *View) hitRow(p geom.Point) (int, bool) {
 	if len(v.rows) == 0 || p.Y < 0 || p.Y >= v.view.H {
 		return 0, false
@@ -22,23 +22,8 @@ func (v *View) hitRow(p geom.Point) (int, bool) {
 			return from, true
 		}
 	}
-	i := v.rowAt(p.Y + v.y.Value())
-	return i, p.Y+v.y.Value() < v.drawnY(len(v.rows))
-}
-
-// posAt is the place in the code at p.
-func (v *View) posAt(p geom.Point) Pos {
-	i := v.rowAt(p.Y + v.y.Value())
-	r := v.rows[i]
-	if r.Op > Del {
-		return Pos{i, 0}
-	}
-	s, n := v.side(r)
-	l, ok := v.laid[key{r.File, int32(n), r.Op == Del}]
-	if !ok {
-		return Pos{i, 0}
-	}
-	return Pos{i, min(v.colAt(l, p.X-v.gutter+v.x.Value()), len(s.Line(n)))}
+	i := v.lines[v.lineAt(p.Y+v.y.Value())].on(v.leftAt(p.X))
+	return i, i >= 0 && p.Y+v.y.Value() < v.drawnY(len(v.rows))
 }
 
 // ordered is the ends of the selection, the first one first.
@@ -61,7 +46,7 @@ func (v *View) SelectedText() string {
 	}
 	var lines []string
 	for i := a.Row; i <= b.Row; i++ {
-		if op := v.rows[i].Op; op > Del || op == Del && came {
+		if r := v.rows[i]; !v.picks(r) || r.Op == Del && came && !v.split {
 			continue
 		}
 		l := v.Line(i)
@@ -163,7 +148,7 @@ func (v *View) Handle(e input.Event, u *gunim.UI) bool {
 			i = -1
 		}
 		if v.held {
-			v.caret = v.posAt(e.Pos)
+			v.caret = v.posAt(e.Pos, v.onLeft())
 		} else if i == v.over.Row {
 			return false
 		}
@@ -221,8 +206,14 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 		}, i, u)
 		return true
 	}
-	at := v.posAt(e.Pos)
+	left := v.leftAt(e.Pos.X)
+	if e.Mods.Has(input.ModShift) {
+		left = v.onLeft()
+	}
+	v.left = left
+	at := v.posAt(e.Pos, left)
 	line := v.Line(at.Row)
+	start, _ := v.room(at.Row, left)
 	switch {
 	case v.OnName != nil && v.nameAt(e.Pos).row >= 0 && (e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModSuper)):
 		v.anchor, v.caret = at, at
@@ -230,7 +221,7 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 		run(v, v.OnName, at, u)
 		u.Invalidate()
 		return true
-	case e.Pos.X < v.gutter || e.Clicks >= 3: // the whole line
+	case e.Pos.X < start+v.gutter || e.Clicks >= 3: // the whole line
 		if v.caret = (Pos{at.Row, len(line)}); !e.Mods.Has(input.ModShift) {
 			v.anchor = Pos{at.Row, 0}
 		}
@@ -260,15 +251,17 @@ func (v *View) key(e input.KeyPress, u *gunim.UI) bool {
 	}
 	page := v.view.H - v.headH() - 2*v.line
 	move := func(by int) {
-		i := v.caret.Row + by
-		for i >= 0 && i < len(v.rows) && v.rows[i].Op == Head {
-			i += by
-		}
-		if i < 0 || i >= len(v.rows) {
-			return
+		more, i := e.Mods.Has(input.ModShift), -1
+		for l := v.place(v.caret.Row) + by; i < 0 || v.rows[i].Op == Head; l += by {
+			if l < 0 || l >= len(v.lines) {
+				return
+			}
+			if i = v.lines[l].on(v.onLeft()); i < 0 && !more { // that side has nothing here, so the other is read on
+				i = v.lines[l].on(!v.onLeft())
+			}
 		}
 		v.caret = Pos{i, min(v.caret.Col, len(v.Line(i)))}
-		if !e.Mods.Has(input.ModShift) {
+		if !more {
 			v.anchor = v.caret
 		}
 		v.reveal(i, false, u)
@@ -278,6 +271,11 @@ func (v *View) key(e input.KeyPress, u *gunim.UI) bool {
 		move(1)
 	case input.KeyUp:
 		move(-1)
+	case input.KeyLeft, input.KeyRight:
+		if !v.split {
+			return false
+		}
+		v.across(e.Key == input.KeyLeft)
 	case input.KeyPageDown:
 		v.scrollTo(v.y.Target()+page, u)
 	case input.KeyPageUp:

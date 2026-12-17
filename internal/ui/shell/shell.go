@@ -50,6 +50,7 @@ type State struct {
 	Layout []byte     // as Arranged gave it, or nothing
 	Mine   bool       // whether the layout is of this change, so that its files are wanted too
 	At     model.Spot // where in the diff to start, or nothing
+	Split  bool       // the diff's two sides stand beside each other
 	Chat   ask.State
 	Standing
 }
@@ -141,6 +142,7 @@ func New(st State) *Shell {
 	s.palette.Placeholder = "Go to a file"
 
 	s.diff = review.New(diffPane, st.Change)
+	s.diff.SetSplit(st.Split, nil)
 	s.diff.Tell = s.tell
 	s.diff.Front = func(u *gunim.UI) { s.show(diffPane, nil, u) }
 	s.diff.Pick = func(goThere func(), u *gunim.UI) { s.going(diffPane, goThere, nil, u) }
@@ -217,7 +219,7 @@ func (s *Shell) header() gunim.Node {
 	}
 	words := widget.Column(title, about)
 	words.Gap = theme.Fixed[float32](2)
-	tools := widget.Row(button(icon.ScrollText, "Description, commits and comments (Alt+5)", toggles(aboutPane)), button(icon.FolderTree, "Project (Alt+1)", toggles(projectPane)), button(icon.GitCompare, "Changed files (Alt+2)", toggles(listPane)),
+	tools := widget.Row(s.diff.Sides, button(icon.ScrollText, "Description, commits and comments (Alt+5)", toggles(aboutPane)), button(icon.FolderTree, "Project (Alt+1)", toggles(projectPane)), button(icon.GitCompare, "Changed files (Alt+2)", toggles(listPane)),
 		button(icon.Search, "Go to a file (Ctrl+P)", func(u *gunim.UI) gunim.Intent { s.find(u); return nil }),
 		button(icon.TextSearch, "Find in all files (Ctrl+Shift+F)", func(u *gunim.UI) gunim.Intent { s.search(u); return nil }),
 		button(icon.MessageSquare, "Ask about the change (a, or Alt+6)", toggles(askPane)))

@@ -53,7 +53,10 @@ Main keys. `Enter` or ctrl+click: go to definition. `u`: usages, and `j` and `k`
 back and forward, also into tabs that were closed. `o`: the same line in the diff, or in the whole file. `s`: the tab beside
 the others. `Ctrl+P`: a file by name. `Ctrl+T`: a symbol by name. `Ctrl+Shift+F`: text in the project. `Ctrl+W`: close the tab.
 `Alt+1` to `Alt+6`: project, changed files, usages, search, overview, ask. `n`: next change. `v`: file viewed, go to the next.
-`a`: ask about the selection. `y`: copy a reference. In the list, `/` filters, or takes an MR's address, and `F5` asks GitLab again.
+`a`: ask about the selection. `y`: copy a reference. `d`: the diff side by side, or in one column. In the list, `/` filters, or takes an MR's address, and `F5` asks GitLab again.
+
+Side by side, a file that is all new or all gone takes the whole width, a selection stays on one side, and the arrow keys left and
+right change sides. The choice is kept for every MR.
 
 "Viewed" is stored per file *content* (path, old blob, new blob). After a push, only files that changed become unviewed.
 
@@ -319,7 +322,7 @@ replace the detour through GoLand.
 **5. Ask** (written). The chat panel, and *Open in T3 Code*.
 *Done when:* you ask about a selection and follow a link in the answer without touching the mouse.
 
-That is version 1, about 16,500 lines. Then: GitHub repo and CI, replying to threads and line comments, side by side, peeking
+That is version 1, about 16,500 lines. Then: GitHub repo and CI, replying to threads and line comments, peeking
 at a definition between the lines, implementations and callers, approve on open MRs.
 
 Cut for good unless you miss it: tabs in windows of their own, completion and rename, merging, automatic AI review.

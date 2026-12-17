@@ -38,6 +38,7 @@ var (
 	HeadFill = theme.Color("diff.head", rgba(0x222732ff))
 	HeadEdge = theme.Color("diff.head.edge", rgba(0x343b4aff))
 	GapFill  = theme.Color("diff.gap", rgba(0x2f6fe01c))
+	NoneFill = theme.Color("diff.none", rgba(0xffffff0a)) // where one side has no line
 	FindFill = theme.Color("diff.find", rgba(0xe3b34138))
 	FindHere = theme.Color("diff.find.here", rgba(0xe3b34178))
 	CardFill = theme.Color("diff.card", rgba(0x1b1f29ff))
@@ -50,7 +51,8 @@ var Light = []theme.Entry{
 	theme.Set(AddWord, rgba(0x2ea04355)), theme.Set(DelWord, rgba(0xf8514948)),
 	theme.Set(AddInk, rgba(0x1a7f37ff)), theme.Set(DelInk, rgba(0xcf222eff)),
 	theme.Set(HeadFill, rgba(0xe9edf4ff)), theme.Set(HeadEdge, rgba(0xd0d7e2ff)),
-	theme.Set(GapFill, rgba(0x2f6fe014)), theme.Set(CardFill, rgba(0xffffffff)),
+	theme.Set(GapFill, rgba(0x2f6fe014)), theme.Set(NoneFill, rgba(0x0000000b)),
+	theme.Set(CardFill, rgba(0xffffffff)),
 }
 
 // key names a line of a file, whatever row it is on.
@@ -184,17 +186,20 @@ func (v *View) Paint(p *paint.Painter, f gunim.Frame, box geom.Size, _ gunim.Chi
 	if len(v.rows) == 0 {
 		return
 	}
-	off, left := v.y.Value(), v.x.Value()
-	first := v.rowAt(off)
-	last := first
-	for last < len(v.rows) && v.drawnY(last)-off < box.H {
-		last++
+	off := v.y.Value()
+	first, cells := v.rowAt(off), v.cells(off)
+	v.paintBacks(p, th, face, size, cells)
+	if v.split {
+		x, w := v.half(true)
+		v.paintCode(p, th, face, size, cells, x, w, func(c cell) bool { return c.left })
+		x, w = v.half(false)
+		v.paintCode(p, th, face, size, cells, x, w, func(c cell) bool { return !c.left && !v.whole(c.row) })
+		v.paintEdge(p, th, cells)
 	}
-	v.paintBacks(p, th, face, size, first, last, off)
-	v.paintCode(p, th, face, size, first, last, off, left)
-	for i := first; i < last; i++ {
-		if v.rows[i].Op == Head {
-			v.paintHead(p, th, v.rows[i].File, v.drawnY(i)-off, box.W, false)
+	v.paintCode(p, th, face, size, cells, 0, box.W, func(c cell) bool { return v.whole(c.row) })
+	for _, c := range cells {
+		if c.row >= 0 && v.rows[c.row].Op == Head {
+			v.paintHead(p, th, v.rows[c.row].File, c.y, box.W, false)
 		}
 	}
 	// The heading of the file in view stays at the top, until the next one pushes it out.
@@ -219,15 +224,15 @@ func (v *View) Paint(p *paint.Painter, f gunim.Frame, box geom.Size, _ gunim.Chi
 
 // clear is how clear row i is drawn: rows just let in come out of nothing.
 func (v *View) clear(i int) float32 {
-	if i >= v.fresh && i < v.after {
+	if l := v.place(i); l >= v.fresh && l < v.after {
 		return v.fade.Value()
 	}
 	return 1
 }
 
 // paintBacks draws what lies behind the code, and the line numbers, which don't move sideways.
-func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, size float32, first, last int, off float32) {
-	w, lift := v.view.W, (v.line-v.glyph)/2
+func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, size float32, cells []cell) {
+	lift := (v.line - v.glyph) / 2
 	number := func(n int32, right, y float32, c color.NRGBA) {
 		run, ok := v.nums[n]
 		if !ok {
@@ -240,15 +245,22 @@ func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, siz
 		run.Paint(p, geom.Pt(right-run.Advance, y), c)
 	}
 	quiet := widget.CodeGutterInk.Get(th)
-	for i := first; i < last; i++ {
-		r, y, full := v.rows[i], v.drawnY(i)-off, v.clear(i)
+	for _, at := range cells {
+		i, y := at.row, at.y
+		if i < 0 {
+			x, w := v.half(at.left)
+			p.RRect(geom.Rc(x, y, w, v.line), 0, paint.Solid(NoneFill.Get(th)))
+			continue
+		}
+		r, full := v.rows[i], v.clear(i)
+		x, w := v.room(i, at.left)
 		sign, ink := "", quiet
 		switch r.Op {
 		case Add:
-			p.RRect(geom.Rc(0, y, w, v.line), 0, paint.Solid(faint(AddFill.Get(th), full)))
+			p.RRect(geom.Rc(x, y, w, v.line), 0, paint.Solid(faint(AddFill.Get(th), full)))
 			sign, ink = "+", AddInk.Get(th)
 		case Del:
-			p.RRect(geom.Rc(0, y, w, v.line), 0, paint.Solid(faint(DelFill.Get(th), full)))
+			p.RRect(geom.Rc(x, y, w, v.line), 0, paint.Solid(faint(DelFill.Get(th), full)))
 			sign, ink = "−", DelInk.Get(th)
 		case Gap:
 			p.RRect(geom.Rc(0, y, w, v.line), 0, paint.Solid(faint(GapFill.Get(th), full)))
@@ -272,17 +284,35 @@ func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, siz
 		case Head:
 			continue
 		}
-		if i == v.caret.Row && v.anchor == v.caret {
-			p.RRect(geom.Rc(0, y, w, v.line), 0, paint.Solid(widget.CodeLineFill.Get(th)))
+		if i == v.caret.Row && v.anchor == v.caret && (v.whole(i) || at.left == v.onLeft()) {
+			p.RRect(geom.Rc(x, y, w, v.line), 0, paint.Solid(widget.CodeLineFill.Get(th)))
 		}
-		if r.Old >= 0 {
-			number(r.Old, v.oldEnd(), y+lift, faint(quiet, full))
-		}
-		if r.New >= 0 {
-			number(r.New, v.gutter-2*v.col, y+lift, faint(quiet, full))
+		end := x + v.gutter - 2*v.col
+		switch {
+		case (v.split || v.plain()) && (at.left || r.New < 0):
+			number(r.Old, end, y+lift, faint(quiet, full))
+		case v.split || v.plain():
+			number(r.New, end, y+lift, faint(quiet, full))
+		default:
+			if r.Old >= 0 {
+				number(r.Old, v.digits*v.col+v.col, y+lift, faint(quiet, full))
+			}
+			if r.New >= 0 {
+				number(r.New, end, y+lift, faint(quiet, full))
+			}
 		}
 		if sign != "" {
-			face.Shape(sign, size).Paint(p, geom.Pt(v.gutter-1.5*v.col, y+lift), faint(ink, full))
+			face.Shape(sign, size).Paint(p, geom.Pt(x+v.gutter-1.5*v.col, y+lift), faint(ink, full))
+		}
+	}
+}
+
+// paintEdge draws the line between the sides, where there is code on them.
+func (v *View) paintEdge(p *paint.Painter, th *theme.Live, cells []cell) {
+	x, _ := v.half(false)
+	for _, c := range cells {
+		if !c.left && (c.row < 0 || !v.whole(c.row)) {
+			p.RRect(geom.Rc(x, c.y, 1, v.line), 0, paint.Solid(HeadEdge.Get(th)))
 		}
 	}
 }
@@ -310,9 +340,10 @@ func (v *View) paintTalk(p *paint.Painter, th *theme.Live, s Said, y, size, full
 	words.Paint(p, geom.Pt(x, y+(v.line-words.Height())/2), faint(ink, full))
 }
 
-// paintCode draws the code itself, clipped to its part of the view, as it scrolls sideways.
-func (v *View) paintCode(p *paint.Painter, th *theme.Live, face *text.Face, size float32, first, last int, off, left float32) {
-	defer p.Layer(paint.LayerOpts{Bounds: geom.Rc(v.gutter, 0, v.view.W-v.gutter, v.view.H), Opacity: 1, Clip: true})()
+// paintCode draws the code of the rows that are in a part of the view, from start and w wide, clipped as it scrolls sideways.
+func (v *View) paintCode(p *paint.Painter, th *theme.Live, face *text.Face, size float32, cells []cell, start, w float32, in func(cell) bool) {
+	defer p.Layer(paint.LayerOpts{Bounds: geom.Rc(start+v.gutter, 0, w-v.gutter, v.view.H), Opacity: 1, Clip: true})()
+	x := start + v.gutter - v.x.Value()
 	lift := (v.line - v.glyph) / 2
 	var ink [len(inks)]color.NRGBA
 	for k := range inks {
@@ -320,15 +351,14 @@ func (v *View) paintCode(p *paint.Painter, th *theme.Live, face *text.Face, size
 	}
 	a, b := v.ordered()
 	picked := widget.NewSelectionShape(p, th, widget.Selection.Get(th))
-	laid := make([]*line, last-first)
-	found := v.hitsFrom(first)
-	for i := first; i < last; i++ {
-		if v.rows[i].Op > Del {
+	laid := make([]*line, len(cells))
+	for k, at := range cells {
+		i, y := at.row, at.y
+		if i < 0 || v.rows[i].Op > Del || !in(at) {
 			continue
 		}
-		l, y := v.lay(i, face, size), v.drawnY(i)-off
-		laid[i-first] = l
-		x := v.gutter - left
+		l := v.lay(i, face, size)
+		laid[k] = l
 		if l.marks[1] > l.marks[0] {
 			c := AddWord.Get(th)
 			if v.rows[i].Op == Del {
@@ -336,17 +366,15 @@ func (v *View) paintCode(p *paint.Painter, th *theme.Live, face *text.Face, size
 			}
 			p.RRect(geom.Rc(x+l.marks[0], y, l.marks[1]-l.marks[0], v.line), 3, paint.Solid(faint(c, v.clear(i))))
 		}
-		for ; found < len(v.hits) && v.hits[found].row <= i; found++ {
-			if h := v.hits[found]; h.row == i {
-				c := FindFill
-				if found == v.hit {
-					c = FindHere
-				}
-				x0, x1 := v.colX(l, h.from), v.colX(l, h.to)
-				p.RRect(geom.Rc(x+x0, y, x1-x0, v.line), 3, paint.Solid(c.Get(th)))
+		for n := v.hitsFrom(i); n < len(v.hits) && v.hits[n].row == i; n++ {
+			c := FindFill
+			if n == v.hit {
+				c = FindHere
 			}
+			x0, x1 := v.colX(l, v.hits[n].from), v.colX(l, v.hits[n].to)
+			p.RRect(geom.Rc(x+x0, y, x1-x0, v.line), 3, paint.Solid(c.Get(th)))
 		}
-		if a != b && i >= a.Row && i <= b.Row {
+		if a != b && i >= a.Row && i <= b.Row && v.picks(v.rows[i]) && (v.whole(i) || at.left == v.onLeft()) {
 			x0, x1 := float32(0), l.width+v.col
 			if i == a.Row {
 				x0 = v.colX(l, a.Col)
@@ -358,21 +386,22 @@ func (v *View) paintCode(p *paint.Painter, th *theme.Live, face *text.Face, size
 		}
 	}
 	picked.Done()
-	for i := first; i < last; i++ {
-		l, y, full := laid[i-first], v.drawnY(i)-off+lift, v.clear(i)
+	for k, cell := range cells {
+		i, l, y := cell.row, laid[k], cell.y+lift
 		if l == nil {
 			continue
 		}
-		if i == v.link.row && v.link.to > 0 {
-			v.paintLink(p, th, l, v.drawnY(i)-off)
+		full := v.clear(i)
+		if i == v.link.row && v.link.to > 0 && v.link.left == cell.left {
+			v.paintLink(p, th, l, cell.y)
 		}
 		tint := float32(1)
 		if v.tinting[v.rows[i].File] {
 			tint = v.tint.Value()
 		}
 		for _, s := range l.pieces {
-			at := v.gutter - left + s.x
-			if at > v.view.W || at+s.run.Advance < v.gutter {
+			at := x + s.x
+			if at > start+w || at+s.run.Advance < start+v.gutter {
 				continue
 			}
 			c := ink[s.kind]

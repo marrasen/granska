@@ -23,6 +23,7 @@ type Settings struct {
 	Last   string `json:"last"`   // the address opened last
 	Server string `json:"server"` // the GitLab whose merge requests are listed, or ""
 	Model  string `json:"model"`  // the one that answers questions, or ""
+	Split  bool   `json:"split"`  // diffs are shown side by side
 }
 
 // write replaces a file whole, so a crash leaves the old one or the new one.

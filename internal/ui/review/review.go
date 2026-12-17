@@ -9,6 +9,7 @@ import (
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/icon"
 	"github.com/marrasen/gunim/input"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
@@ -23,16 +24,20 @@ type Viewed struct {
 	On   bool
 }
 
+// Split says that what was and what is now stand side by side, or no longer do.
+type Split struct{ On bool }
+
 // Diff shows one change. It is two panes, the diff itself and the list of changed files, and how many were viewed.
 //
 // Keys in both: j and k go to the next and the previous file, n and Shift+N to the next and the previous change, v marks
 // the file as viewed and goes on to the next that isn't, x shows all of the file, o opens it in a tab of its own, y copies a
-// reference to the lines selected, Enter follows the name the keys are on, as a click with Ctrl held does, u lists where it
+// reference to the lines selected, d puts what was and what is side by side or under each other, Enter follows the name the keys are on, as a click with Ctrl held does, u lists where it
 // is used, and Ctrl+F finds.
 type Diff struct {
 	Pane   *kit.Pane
 	List   *kit.Pane
 	Viewed gunim.Node
+	Sides  *widget.IconButton // on while what was and what is stand side by side
 	// Tell shows a notice, Front has the diff show and take the keyboard, Pick does so too once it has gone to the file
 	// picked in the list, and Open opens the file of a spot by itself.
 	Tell  func(kit.Told, *gunim.UI)
@@ -100,6 +105,11 @@ func New(id string, c Change) *Diff {
 		s.Moved(u)
 		return nil
 	}
+	s.Sides = widget.NewIconButton(icon.Columns2, "Side by side (d)")
+	s.Sides.KeepFocus, s.Sides.OnClick = true, func(u *gunim.UI) gunim.Intent {
+		s.Front(u)
+		return s.SetSplit(!s.view.Split(), u)
+	}
 	s.tree.Item, s.tree.OnActivate = s.item, s.pick
 	s.Pane = kit.NewPane(widget.NewScrollBars(s.view), s.find, s.keys)
 	s.List = kit.NewPane(s.tree, nil, s.keys)
@@ -138,6 +148,13 @@ func (s *Diff) set(keep int, u *gunim.UI) {
 
 // SetColours shows a file in colour.
 func (s *Diff) SetColours(c Coloured, u *gunim.UI) { s.view.SetColours(c.File, c.Old, c.New, u) }
+
+// SetSplit puts what was and what is side by side, or under each other.
+func (s *Diff) SetSplit(on bool, u *gunim.UI) gunim.Intent {
+	s.view.SetSplit(on, u)
+	s.Sides.Active = on
+	return Split{on}
+}
 
 // Progress is how many of the files are viewed.
 func (s *Diff) Progress() (viewed, all int) {
@@ -228,6 +245,8 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 		}
 	case input.KeyX:
 		s.all(file, u)
+	case input.KeyD:
+		u.Send(s.Pane, s.SetSplit(!s.view.Split(), u))
 	case input.KeyO:
 		s.Open(s.Where(), u)
 		return true
@@ -357,6 +376,7 @@ func (s *Diff) Go(at model.Spot, u *gunim.UI) {
 		return
 	}
 	s.view.Select(codeview.Pos{Row: row, Col: at.Col}, at.Len, u)
+	s.tree.SetCursor(s.row(file), u)
 }
 
 // Where is the spot the reader is at.

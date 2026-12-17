@@ -39,11 +39,16 @@ type View struct {
 	files  []File
 	rows   []Row
 	heads  []int32 // the rows that are headings
+	lines  []pair  // the rows on each line of the view
+	lineOf []int32 // the line each row is on
+	seen   []cell  // those in sight, as last worked out
+	split  bool    // what was and what is stand side by side
 	widest int     // the most columns a line takes
 
 	y, x                  *anim.Float
 	slide, fade           *anim.Float // rows that were just let in: how far those after them are from their place, and how clear they are
-	fresh, after          int         // the rows let in are from fresh up to after
+	fresh, after          int         // the lines of the view let in are from fresh up to after
+	apart                 *anim.Float // how far the right side has come in
 	tint                  *anim.Float // how far the colours of files just coloured have come
 	tinting               map[int32]bool
 	moves                 anim.Moves
@@ -58,7 +63,8 @@ type View struct {
 
 	anchor, caret Pos
 	held          bool
-	over          Pos // under the pointer
+	left          bool // the keys are on the old side, where both have their line
+	over          Pos  // under the pointer
 	pointer       geom.Point
 	inWindow      geom.Point // where the pointer stood as it was last seen to move
 	inside        bool
@@ -78,10 +84,10 @@ type View struct {
 
 // New makes an empty view.
 func New() *View {
-	v := &View{y: anim.NewFloat(0), x: anim.NewFloat(0), slide: anim.NewFloat(0), fade: anim.NewFloat(1), tint: anim.NewFloat(1),
+	v := &View{y: anim.NewFloat(0), x: anim.NewFloat(0), slide: anim.NewFloat(0), fade: anim.NewFloat(1), tint: anim.NewFloat(1), apart: anim.NewFloat(1),
 		tinting: map[int32]bool{}, laid: map[key]*line{}, nums: map[int32]text.Run{}, over: Pos{-1, 0}, top: -1, hit: -1, want: -1}
 	v.card.in = anim.NewFloat(0)
-	v.Add(v.y, v.x, v.slide, v.fade, v.tint, v.card.in)
+	v.Add(v.y, v.x, v.slide, v.fade, v.apart, v.tint, v.card.in)
 	return v
 }
 
@@ -101,7 +107,7 @@ func (v *View) Open(f File, rows []Row, at Pos, length int, u *gunim.UI) {
 	v.drop(u)
 	v.Set([]File{f}, rows, -1, u)
 	v.Select(at, length, u)
-	v.fresh, v.after = 0, len(rows)
+	v.fresh, v.after = 0, len(v.lines)
 	v.slide.Jump(0)
 	v.fade.Jump(0)
 	v.fade.Animate(1, widget.Settle.Get(u.Theme()))
@@ -126,14 +132,6 @@ func (v *View) Select(at Pos, length int, u *gunim.UI) {
 // plain is whether a file is shown by itself, with one column of line numbers instead of one for each side.
 func (v *View) plain() bool { return len(v.files) == 1 && v.files[0].Plain }
 
-// oldEnd is where the line numbers of the old side end.
-func (v *View) oldEnd() float32 {
-	if v.plain() {
-		return v.gutter - 2*v.col
-	}
-	return v.digits*v.col + v.col
-}
-
 // RowOf is the row a line of a file is on, or -1 if it isn't shown.
 func (v *View) RowOf(file int, old bool, line int) int {
 	from, to := v.fileRows(file)
@@ -148,15 +146,20 @@ func (v *View) RowOf(file int, old bool, line int) int {
 // Set shows other files or other rows of the same files. What the reader looks at stays where it is: the row at the top,
 // or the row keep if it is not negative.
 func (v *View) Set(files []File, rows []Row, keep int, u *gunim.UI) {
-	was := v.rows
+	v.set(files, rows, v.split, keep, u)
+}
+
+func (v *View) set(files []File, rows []Row, split bool, keep int, u *gunim.UI) {
+	was, high := v.rows, len(v.lines)
 	if keep < 0 || keep >= len(was) {
-		keep = v.rowAt(v.headH())
+		keep = v.rowAt(v.y.Value() + v.headH())
 	}
 	now, later := v.rowY(keep)-v.y.Value(), v.rowY(keep)-v.y.Target() // where it is in the view, and where a glide takes it
 	if keep < len(was) && was[keep].Op == Head {
 		now, later = max(0, now), max(0, later) // a heading is held at the top
 	}
 	v.files, v.rows = files, rows
+	v.arrange(split)
 	v.heads = v.heads[:0]
 	v.widest = 0
 	var most int32
@@ -193,10 +196,13 @@ func (v *View) Set(files []File, rows []Row, keep int, u *gunim.UI) {
 	if y := v.clampY(v.rowY(at) - later); y != v.y.Value() {
 		v.y.Animate(y, widget.CodeScroll.Get(u.Theme()))
 	}
-	v.fresh, v.after = start, len(rows)-end
+	v.fresh, v.after = v.place(start), v.place(start)
+	for i := start; i < len(rows)-end; i++ { // side by side, the last row need not be the lowest
+		v.after = max(v.after, v.place(i)+1)
+	}
 	v.slide.Jump(0)
-	if v.after > at { // the change is under the row held
-		grew := float32(len(rows)-len(was)) * v.line
+	if v.after > v.place(at) { // the change is under the row held
+		grew := float32(len(v.lines)-high) * v.line
 		v.slide.Jump(max(-v.view.H, min(v.view.H, -grew)))
 		v.slide.Animate(0, widget.Reflow.Get(u.Theme()))
 		v.fade.Jump(0)
@@ -300,31 +306,9 @@ func (v *View) headsBefore(i int) int {
 
 func (v *View) headH() float32 { return v.line + v.extra }
 
-// rowY is where row i starts in the content, once everything is in its place.
-func (v *View) rowY(i int) float32 { return float32(i)*v.line + float32(v.headsBefore(i))*v.extra }
-
-// drawnY is where row i is drawn now.
-func (v *View) drawnY(i int) float32 {
-	y := v.rowY(i)
-	if i >= v.after {
-		y += v.slide.Value()
-	}
-	return y
-}
-
-// rowAt is the row drawn at y in the content.
-func (v *View) rowAt(y float32) int {
-	return max(0, sort.Search(len(v.rows), func(i int) bool { return v.drawnY(i) > y })-1)
-}
-
-// restAt is the row that will be at y in the content, once everything is in its place.
-func (v *View) restAt(y float32) int {
-	return max(0, sort.Search(len(v.rows), func(i int) bool { return v.rowY(i) > y })-1)
-}
-
 // height is the content's, with room for the last file's heading to come to the top, so that every file can be the one read.
 func (v *View) height() float32 {
-	h := v.rowY(len(v.rows)) + v.line
+	h := v.lineY(len(v.lines)) + v.line
 	if n := len(v.heads); n > 0 {
 		h = max(h, v.rowY(int(v.heads[n-1]))+v.view.H)
 	}
@@ -334,7 +318,8 @@ func (v *View) height() float32 {
 func (v *View) clampY(y float32) float32 { return max(0, min(y, v.height()-v.view.H)) }
 
 func (v *View) clampX(x float32) float32 {
-	return max(0, min(x, float32(v.widest+2)*v.col-(v.view.W-v.gutter)))
+	_, w := v.half(false)
+	return max(0, min(x, float32(v.widest+2)*v.col-(w-v.gutter)))
 }
 
 // Step implements [gunim.Animator].
@@ -353,7 +338,7 @@ func (v *View) Layout(c gunim.Constraints, f gunim.Frame, _ gunim.Children) geom
 		v.line = float32(math.Ceil(float64(v.glyph * widget.CodeLineHeight.Get(th))))
 		v.extra = HeadRoom.Get(th)
 	}
-	if v.gutter = 2*v.digits*v.col + 4*v.col; v.plain() {
+	if v.gutter = 2*v.digits*v.col + 4*v.col; v.plain() || v.split {
 		v.gutter = v.digits*v.col + 4*v.col
 	}
 	v.view = c.Max
@@ -374,9 +359,10 @@ func (v *View) Layout(c gunim.Constraints, f gunim.Frame, _ gunim.Children) geom
 // ScrollSpan implements [widget.BarView].
 func (v *View) ScrollSpan() widget.ScrollSpan {
 	at := geom.Pt(v.x.Value(), v.y.Value())
+	_, w := v.half(false)
 	return widget.ScrollSpan{
 		Window:  geom.Rect{Max: v.view.Point()},
-		Content: geom.Sz(max(v.view.W, v.gutter+float32(v.widest+2)*v.col), max(v.view.H, v.height())),
+		Content: geom.Sz(max(v.view.W, v.view.W-w+v.gutter+float32(v.widest+2)*v.col), max(v.view.H, v.height())),
 		At:      at, Ahead: geom.Pt(v.x.Target(), v.y.Target()).Sub(at),
 	}
 }
@@ -444,7 +430,7 @@ func (v *View) Caret() Pos { return v.caret }
 // Reading is the place the reader is at: the caret where it is in sight, and else the first line that is.
 func (v *View) Reading() Pos {
 	top := v.restAt(v.y.Target() + v.headH())
-	if i := v.caret.Row; i >= top && i <= v.restAt(v.y.Target()+v.view.H) {
+	if y := v.rowY(v.caret.Row); y >= v.rowY(top) && y <= v.y.Target()+v.view.H {
 		return v.Here()
 	}
 	return Pos{top, 0}
@@ -500,22 +486,28 @@ func (v *View) Selected() (file int, old bool, first, last int, ok bool) {
 	if b.Row > a.Row && b.Col == 0 {
 		b.Row-- // nothing of the last line is selected
 	}
-	file, first, old = -1, -1, true
-	for i := a.Row; i <= b.Row; i++ {
-		r := v.rows[i]
-		if r.Op > Del || file >= 0 && int(r.File) != file {
+	// Of lines that only the old side has, or that stand on the left round a change, the old numbers count.
+	old = true
+	for _, r := range v.rows[a.Row : b.Row+1] {
+		old = old && (r.Op > Del || r.Op == Del)
+	}
+	if v.onLeft() {
+		for _, r := range v.rows[a.Row : b.Row+1] {
+			old = old || r.Op == Add || r.Op == Del
+		}
+	}
+	file, first = -1, -1
+	for _, r := range v.rows[a.Row : b.Row+1] {
+		if !v.picks(r) || file >= 0 && int(r.File) != file || !old && r.Op == Del {
 			continue
 		}
 		file = int(r.File)
-		if r.Op != Del && old {
-			old, first = false, -1
+		last = int(r.New)
+		if old {
+			last = int(r.Old)
 		}
-		if old == (r.Op == Del) {
-			_, n := v.side(r)
-			if first < 0 {
-				first = n
-			}
-			last = n
+		if first < 0 {
+			first = last
 		}
 	}
 	return file, old, first, last, file >= 0
@@ -528,7 +520,7 @@ func (v *View) Access() access.Info {
 
 // Cursor implements [gunim.CursorShaper].
 func (v *View) Cursor(p geom.Point) input.Cursor {
-	if i, ok := v.hitRow(p); ok && (v.rows[i].Op == Head && !v.files[v.rows[i].File].Plain || v.rows[i].Op == Gap || v.link.in(v.posAt(p))) {
+	if i, ok := v.hitRow(p); ok && (v.rows[i].Op == Head && !v.files[v.rows[i].File].Plain || v.rows[i].Op == Gap || v.link.in(v.posAt(p, v.leftAt(p.X)))) {
 		return input.CursorHand
 	}
 	return input.CursorText
