@@ -372,8 +372,17 @@ func (s server) Definition(ctx context.Context, at model.Point) ([]model.Point, 
 }
 
 func (s server) Usages(ctx context.Context, at model.Point) ([]model.Point, browse.Missing, error) {
+	return s.list(ctx, at, s.References, usagesMethod)
+}
+
+func (s server) Implementations(ctx context.Context, at model.Point) ([]model.Point, browse.Missing, error) {
+	return s.list(ctx, at, s.Server.Implementations, fittingMethod)
+}
+
+// list asks another's server with ask, and our own with a method that is answered with usages.
+func (s server) list(ctx context.Context, at model.Point, ask func(context.Context, lsp.Place) ([]lsp.Location, error), method string) ([]model.Point, browse.Missing, error) {
 	if !s.own {
-		all, err := s.References(ctx, place(at))
+		all, err := ask(ctx, place(at))
 		if err != nil {
 			return nil, browse.Missing{}, heard(err)
 		}
@@ -381,7 +390,7 @@ func (s server) Usages(ctx context.Context, at model.Point) ([]model.Point, brow
 		return found, browse.Missing{}, err
 	}
 	var got usages
-	if err := s.Ask(ctx, usagesMethod, place(at), &got); err != nil {
+	if err := s.Ask(ctx, method, place(at), &got); err != nil {
 		return nil, browse.Missing{}, heard(err)
 	}
 	all, err := points(got.Places)

@@ -121,6 +121,16 @@ func (a *app) hearCode(ctx context.Context, in gunim.Intent) bool {
 			uses, err := b.Usages(ctx, in.At, in.Name)
 			return browse.Answer{Uses: uses}, err
 		})
+	case kit.Callers:
+		ask("Finding what calls "+in.Name, func(ctx context.Context) (browse.Answer, error) {
+			uses, err := b.Callers(ctx, in.At, in.Name)
+			return browse.Answer{Uses: uses}, err
+		})
+	case kit.Implementations:
+		ask("Finding what fits "+in.Name, func(ctx context.Context) (browse.Answer, error) {
+			uses, err := b.Implementations(ctx, in.At, in.Name)
+			return browse.Answer{Uses: uses}, err
+		})
 	case code.Find:
 		a.look(ctx, "Searching", func(ctx context.Context) (browse.Answer, error) {
 			uses, err := b.Search(ctx, in.Text)

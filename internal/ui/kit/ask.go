@@ -6,6 +6,7 @@ import (
 
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/input"
 	"github.com/marrasen/gunim/widget"
 )
 
@@ -21,6 +22,16 @@ type (
 		At   model.Spot
 		Name string
 	}
+	// Callers asks where the function at a spot is called.
+	Callers struct {
+		At   model.Spot
+		Name string
+	}
+	// Implementations asks what fits the interface at a spot, or what interfaces the type there fits.
+	Implementations struct {
+		At   model.Spot
+		Name string
+	}
 	// Rest asks what the name at a spot is, for a pane. The answer names the pane too.
 	Rest struct {
 		In string
@@ -31,6 +42,19 @@ type (
 	// Lend asks for a checkout of the user's to take the project's packages from.
 	Lend struct{}
 )
+
+// OnName is what a key asks about the name it is pressed on, or nil.
+func OnName(e input.KeyPress) func(model.Spot, string) gunim.Intent {
+	switch shift := e.Mods.Has(input.ModShift); {
+	case e.Key == input.KeyU && shift:
+		return func(at model.Spot, name string) gunim.Intent { return Callers{at, name} }
+	case e.Key == input.KeyU:
+		return func(at model.Spot, name string) gunim.Intent { return Usages{at, name} }
+	case e.Key == input.KeyI:
+		return func(at model.Spot, name string) gunim.Intent { return Implementations{at, name} }
+	}
+	return nil
+}
 
 // What the application tells the panes' holder.
 type (

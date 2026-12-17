@@ -117,6 +117,11 @@ func (s *Server) References(ctx context.Context, p Place) ([]Location, error) {
 	return s.locations(ctx, "textDocument/references", p, map[string]any{"includeDeclaration": false})
 }
 
+// Implementations says what fits the interface at p, or which interfaces what is there fits.
+func (s *Server) Implementations(ctx context.Context, p Place) ([]Location, error) {
+	return s.locations(ctx, "textDocument/implementation", p, nil)
+}
+
 func (s *Server) locations(ctx context.Context, method string, p Place, with map[string]any) ([]Location, error) {
 	q, err := at(p)
 	if err != nil {

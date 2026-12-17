@@ -20,6 +20,8 @@ type Server interface {
 	Definition(ctx context.Context, at model.Point) ([]model.Point, error)
 	// Usages are where a name is used, and the packages that weren't there to look in.
 	Usages(ctx context.Context, at model.Point) (uses []model.Point, missing Missing, err error)
+	// Implementations are what fits an interface or its method, or the interfaces that a type or a method fits.
+	Implementations(ctx context.Context, at model.Point) (found []model.Point, missing Missing, err error)
 	Hover(ctx context.Context, at model.Point) (string, error)
 	Gone() bool // it has ended by itself
 	Stop()
@@ -95,6 +97,9 @@ type Use struct {
 	At      model.Spot
 	Line    string
 	Changed bool // the change touched this line
+	// In is the function that a call is in, and InAt where that is declared. It is empty for a call outside functions.
+	In   string
+	InAt model.Spot
 }
 
 // Kind says what a list of places is of.
@@ -105,6 +110,8 @@ const (
 	Used     Kind = iota // where a name is used
 	Declared             // where a name may be declared
 	Found                // where a text was found
+	Called               // where a function is called
+	Fitting              // what fits an interface, or the interfaces that something fits
 )
 
 // Uses is a list of places.
@@ -115,6 +122,7 @@ type Uses struct {
 	List    []Use
 	Total   int  // may be more than are listed
 	More    bool // and there are more than Total
+	Beside  int  // for Called, the usages that don't call it
 	Missing Missing
 }
 
@@ -419,23 +427,39 @@ func (f *Flow) Usages(ctx context.Context, from model.Spot, name string) (*Uses,
 }
 
 func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (*Uses, error) {
-	var found []model.Point
-	var missing Missing
-	err := f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, missing, err = s.Usages(ctx, p); return err })
-	if m := (*Missing)(nil); errors.As(err, &m) {
-		f.sort(m)
-	}
+	u, err := f.list(ctx, from, name, Used, func(s Server, p model.Point) ([]model.Point, Missing, error) { return s.Usages(ctx, p) })
 	if errors.Is(err, ErrLanguage) || errors.As(err, new(*Absent)) {
 		return f.named(ctx, from, name)
+	}
+	return u, err
+}
+
+// Implementations finds what fits the interface at a spot, or the interfaces that the type or the method there fits.
+func (f *Flow) Implementations(ctx context.Context, from model.Spot, name string) (*Uses, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.list(ctx, from, name, Fitting, func(s Server, p model.Point) ([]model.Point, Missing, error) { return s.Implementations(ctx, p) })
+}
+
+// list makes a list of the places that a server answers with.
+func (f *Flow) list(ctx context.Context, from model.Spot, name string, kind Kind, ask func(Server, model.Point) ([]model.Point, Missing, error)) (*Uses, error) {
+	var found []model.Point
+	var missing Missing
+	err := f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, missing, err = ask(s, p); return err })
+	if m := (*Missing)(nil); errors.As(err, &m) {
+		f.sort(m)
 	}
 	if err != nil {
 		return nil, err
 	}
 	f.sort(&missing)
-	u := &Uses{Of: name, Total: len(found), Missing: missing}
+	u := &Uses{Kind: kind, Of: name, Total: len(found), Missing: missing}
 	if len(found) == 0 {
 		if len(missing.Packages) > 0 {
 			return nil, &missing
+		}
+		if kind == Fitting {
+			return nil, fmt.Errorf("%s has no implementations in the project, and fits no interface of its own", name)
 		}
 		return nil, fmt.Errorf("%s isn't used anywhere in the project", name)
 	}

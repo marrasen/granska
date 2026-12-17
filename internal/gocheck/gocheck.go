@@ -267,27 +267,11 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 			return nil, missing, err
 		}
 	}
-	inTests := map[string]bool{} // packages whose copy made for tests holds all the plain one does
-	for _, p := range v.packages {
-		if p.ForTest == p.name() {
-			inTests[p.name()] = true
-		}
+	look, missing := e.project(v, home)
+	if local {
+		look = slices.DeleteFunc(look, func(p *pkg) bool { return same(p.Dir) != same(home) })
 	}
-	var look []*pkg
 	word := []byte(n.what.Name())
-	for _, p := range v.packages {
-		switch {
-		case p.Dir == "":
-			missing.add(p.ImportPath, p)
-		case !p.ours && !e.inside(p.Dir) && same(p.Dir) != same(home), strings.HasSuffix(p.ImportPath, ".test"),
-			p.ForTest != "" && p.ForTest != strings.TrimSuffix(p.name(), "_test"), p.ForTest == "" && inTests[p.name()],
-			local && same(p.Dir) != same(home):
-		default:
-			look = append(look, p)
-		}
-	}
-	slices.Sort(missing.Packages)
-	slices.Sort(missing.Lost)
 
 	// Only packages with the word in them are read, and of those only the functions that have it.
 	has := make([]bool, len(look))
@@ -333,11 +317,38 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 		}
 		e.forget(files)
 	})
-	uses = slices.Concat(found...)
-	slices.SortFunc(uses, func(a, b Place) int {
+	return inOrder(slices.Concat(found...)), missing, ctx.Err()
+}
+
+// inOrder sorts places, and leaves out those that come twice.
+func inOrder(all []Place) []Place {
+	slices.SortFunc(all, func(a, b Place) int {
 		return cmp.Or(strings.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Col, b.Col))
 	})
-	return slices.Compact(uses), missing, ctx.Err()
+	return slices.Compact(all)
+}
+
+// project is the packages of the project and the one in the folder home, each once, and those that aren't on this computer.
+func (e *Engine) project(v *view, home string) (out []*pkg, missing Missing) {
+	inTests := map[string]bool{} // packages whose copy made for tests holds all the plain one does
+	for _, p := range v.packages {
+		if p.ForTest == p.name() {
+			inTests[p.name()] = true
+		}
+	}
+	for _, p := range v.packages {
+		switch {
+		case p.Dir == "":
+			missing.add(p.ImportPath, p)
+		case !p.ours && !e.inside(p.Dir) && same(p.Dir) != same(home), strings.HasSuffix(p.ImportPath, ".test"),
+			p.ForTest != "" && p.ForTest != strings.TrimSuffix(p.name(), "_test"), p.ForTest == "" && inTests[p.name()]:
+		default:
+			out = append(out, p)
+		}
+	}
+	slices.Sort(missing.Packages)
+	slices.Sort(missing.Lost)
+	return out, missing
 }
 
 // each calls do for every number below n, many at a time.

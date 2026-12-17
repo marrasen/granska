@@ -44,7 +44,7 @@ func GoServer(ctx context.Context) error {
 		case "exit":
 			stop()
 			return nil, nil
-		case "textDocument/definition", "textDocument/references", "textDocument/hover", usagesMethod:
+		case "textDocument/definition", "textDocument/references", "textDocument/hover", usagesMethod, fittingMethod:
 			var e *gocheck.Engine
 			select {
 			case e = <-ready:
@@ -65,8 +65,9 @@ func GoServer(ctx context.Context) error {
 
 // Besides what every language server answers, ours says which packages its answers lack.
 const (
-	usagesMethod = "granska/usages" // textDocument/references, answered with usages
-	missingCode  = -32001           // the error of an answer that needs packages, which its data names
+	usagesMethod  = "granska/usages"          // textDocument/references, answered with usages
+	fittingMethod = "granska/implementations" // textDocument/implementation, answered with usages
+	missingCode   = -32001                    // the error of an answer that needs packages, which its data names
 )
 
 type usages struct {
@@ -111,8 +112,12 @@ func answerGo(ctx context.Context, e *gocheck.Engine, method string, params json
 			return nil, told(err)
 		}
 		return []lsp.Location{location(p)}, nil
-	case "textDocument/references", usagesMethod:
-		uses, missing, err := e.References(ctx, at)
+	case "textDocument/references", usagesMethod, fittingMethod:
+		find := e.References
+		if method == fittingMethod {
+			find = e.Implementations
+		}
+		uses, missing, err := find(ctx, at)
 		if err != nil {
 			return nil, told(err)
 		}
@@ -120,7 +125,7 @@ func answerGo(ctx context.Context, e *gocheck.Engine, method string, params json
 		for i, p := range uses {
 			out[i] = location(p)
 		}
-		if method == usagesMethod {
+		if method != "textDocument/references" {
 			return usages{out, missing}, nil
 		}
 		return out, nil

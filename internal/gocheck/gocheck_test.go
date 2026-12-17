@@ -36,12 +36,12 @@ func asm()
 
 import "example.com/m/a"
 
-func use(f a.Filler, v any) int {
+func use(f a.«Filler», v any) int {
 	b := a.Box{N: 1}
 	b.«Fill»(2)
 	f.Fill(3)
 	switch x := v.(type) {
-	case a.Box:
+	case a.«Box»:
 		return «x».N + a.Brace().«A»
 	}
 	return «len»("") + «missing».Thing
@@ -109,6 +109,16 @@ func TestAnswers(t *testing.T) {
 	}
 	if got := fmt.Sprint(missing); got != "{[] [example.com/m/generated]}" {
 		t.Errorf("a download is offered for code that isn't checked in: %s", got)
+	}
+	for word, want := range map[string]string{"Filler": "[a/a.go:6]", "Box": "[a/a.go:10]", "Fill": "[a/a.go:10]"} {
+		fits, _, err := e.Implementations(t.Context(), asked[word])
+		var got []string
+		for _, p := range fits {
+			got = append(got, short(p))
+		}
+		if err != nil || fmt.Sprint(got) != want {
+			t.Errorf("%s fits %v, %v; want %s", word, got, err, want)
+		}
 	}
 	is, doc, err := e.Hover(t.Context(), asked["Fill"])
 	if want := "func (*Box).Fill(n int)"; err != nil || is != want || doc != "Fill puts things in." {

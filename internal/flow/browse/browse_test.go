@@ -56,6 +56,9 @@ func (w world) Definition(context.Context, model.Point) ([]model.Point, error) {
 func (w world) Usages(context.Context, model.Point) ([]model.Point, Missing, error) {
 	return []model.Point{w.at("b.go", 0, 2), w.at("b.go", 1, 5)}, Missing{}, nil
 }
+func (w world) Implementations(context.Context, model.Point) ([]model.Point, Missing, error) {
+	return nil, Missing{}, nil
+}
 func (w world) Texts(_ context.Context, _ string, names []string) (out [][]byte, err error) {
 	for _, f := range names {
 		out = append(out, []byte(files[f]))

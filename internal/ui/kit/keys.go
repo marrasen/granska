@@ -61,6 +61,9 @@ var keys = []struct {
 	{"On a name in the code", Review, []Key{
 		{"Enter", "Go to where it is declared. Ctrl and a click does too"},
 		{"u", "List where it is used"},
+		{"Shift+U", "List the functions that call it. In that list, those that call the one chosen"},
+		{"Backspace", "In that list, go back to the calls before"},
+		{"i", "List what fits this interface, or the interfaces that this type or method fits"},
 	}},
 	{"Getting about", Review, []Key{
 		KeyBack,

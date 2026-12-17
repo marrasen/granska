@@ -267,8 +267,8 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 	case input.KeyR:
 		s.answer(s.view.Caret().Row, u)
 		return true
-	case input.KeyU:
-		if in := s.named(s.view.Here(), u, func(m model.Spot, name string) gunim.Intent { return kit.Usages{At: m, Name: name} }); in != nil {
+	case input.KeyU, input.KeyI:
+		if in := s.named(s.view.Here(), u, kit.OnName(e)); in != nil {
 			u.Send(s.Pane, in)
 		}
 	default:

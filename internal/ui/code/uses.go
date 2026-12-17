@@ -41,9 +41,11 @@ type Uses struct {
 	shut  map[string]bool // files shut in the list
 	tree  *widget.Tree
 	count *widget.Label
-	short *widget.Label // says that the list may lack some, or have too many
-	fold  *widget.Fold  // round it, shut while it has nothing to say
-	asked func()        // stops what would ask for the text being typed
+	short *widget.Label  // says that the list may lack some, or have too many
+	fold  *widget.Fold   // round it, shut while it has nothing to say
+	below []*browse.Uses // the lists of calls that this one was come to from
+	climb string         // the function in the list whose own callers have been asked for
+	asked func()         // stops what would ask for the text being typed
 }
 
 // NewUses makes an empty list.
@@ -92,10 +94,21 @@ func newUses(words string, field *widget.TextField) *Uses {
 	top := widget.NewBox(about)
 	top.Padding = theme.Fixed(geom.Insets{Left: 14, Right: 12, Top: 8, Bottom: 6})
 	s.Pane = kit.NewPane(s.tree, top, func(e input.KeyPress, u *gunim.UI) bool {
-		if e.Key != input.KeyJ && e.Key != input.KeyK || e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModAlt) || u.FocusTakesText() {
+		if e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModAlt) || u.FocusTakesText() {
 			return false
 		}
-		s.Step(e.Key == input.KeyJ, u)
+		switch calls := s.uses != nil && s.uses.Kind == browse.Called; {
+		case e.Key == input.KeyJ, e.Key == input.KeyK:
+			s.Step(e.Key == input.KeyJ, u)
+		case calls && e.Key == input.KeyU && e.Mods.Has(input.ModShift):
+			s.up(u)
+		case calls && e.Key == input.KeyBackspace && len(s.below) > 0:
+			last := s.below[len(s.below)-1]
+			s.below = s.below[:len(s.below)-1]
+			s.set(last, u)
+		default:
+			return false
+		}
 		return true
 	})
 	return s
@@ -112,7 +125,29 @@ func (s *Uses) Set(uses *browse.Uses, u *gunim.UI) {
 	if s.Field != nil && s.Field.Text() != uses.Of {
 		return // another text has been typed since
 	}
-	s.uses, s.at, s.shut = uses, -1, map[string]bool{}
+	if s.climb != "" && s.climb == uses.Of && uses.Kind == browse.Called {
+		s.below = append(s.below, s.uses)
+	} else {
+		s.below = nil
+	}
+	s.set(uses, u)
+}
+
+// up asks what calls the function that the call chosen is in.
+func (s *Uses) up(u *gunim.UI) {
+	k, _ := s.tree.Cursor()
+	if len(k) == 0 || k[0] != 'u' {
+		return
+	}
+	i, _ := strconv.Atoi(string(k[1:]))
+	if x := s.uses.List[i]; x.In != "" {
+		s.climb = x.In
+		u.Send(s, kit.Callers{At: x.InAt, Name: x.In})
+	}
+}
+
+func (s *Uses) set(uses *browse.Uses, u *gunim.UI) {
+	s.uses, s.at, s.shut, s.climb = uses, -1, map[string]bool{}, ""
 	files := 0
 	for i, x := range uses.List {
 		if i == 0 || uses.List[i-1].At.Path != x.At.Path {
@@ -127,6 +162,10 @@ func (s *Uses) Set(uses *browse.Uses, u *gunim.UI) {
 	switch {
 	case uses.Kind == browse.Declared:
 		s.count.Text = fmt.Sprintf("%s declare something called %s", count(uses.Total, "place"), uses.Of)
+	case uses.Kind == browse.Called:
+		s.count.Text = fmt.Sprintf("%s is called in %s, in %s", uses.Of, places, count(files, "file"))
+	case uses.Kind == browse.Fitting:
+		s.count.Text = fmt.Sprintf("%s implements, or is implemented in, %s", uses.Of, places)
 	case uses.Kind == browse.Found && uses.Total == 0:
 		s.count.Text = "It is nowhere in the project"
 	case uses.Kind == browse.Found:
@@ -144,8 +183,10 @@ func (s *Uses) Set(uses *browse.Uses, u *gunim.UI) {
 		s.short.Text = fmt.Sprintf("There may be more: %s not found, such as %s", count(len(m.Packages)+len(m.Lost), "package"), slices.Concat(m.Packages, m.Lost)[0])
 	case uses.ByName:
 		s.short.Text = "Found by the name alone, so something else of that name may be among them"
+	case uses.Beside > 0:
+		s.short.Text = fmt.Sprintf("It is also used in %s without being called there. Press u on the name to see them", count(uses.Beside, "place"))
 	}
-	s.fold.SetOpen(lacks || uses.ByName, u)
+	s.fold.SetOpen(lacks || uses.ByName || uses.Beside > 0, u)
 	s.keys(u)
 	if len(uses.List) == 0 {
 		return
@@ -211,7 +252,11 @@ func (s *Uses) item(k widget.Key) widget.TreeItem {
 		name := Name(x.At)
 		return widget.TreeItem{Text: path.Base(name) + "   " + strings.TrimPrefix(path.Dir(name), "."), Branch: true, Open: !s.shut[x.At.Path], Icon: kit.FileIcon(name), Detail: strconv.Itoa(n)}
 	}
-	it := widget.TreeItem{Text: kit.Shorten(x.Line, 200), Depth: 1, Detail: strconv.Itoa(x.At.Line + 1), Face: widget.MonoFont, Icon: icon.Dot}
+	words := kit.Shorten(x.Line, 200)
+	if x.In != "" {
+		words = x.In + "   " + words
+	}
+	it := widget.TreeItem{Text: words, Depth: 1, Detail: strconv.Itoa(x.At.Line + 1), Face: widget.MonoFont, Icon: icon.Dot}
 	if x.Changed {
 		ink := codeview.AddInk
 		it.Icon, it.IconInk = icon.Pencil, &ink

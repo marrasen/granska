@@ -188,8 +188,8 @@ func (p *Pane) keys(e input.KeyPress, u *gunim.UI) bool {
 		return false
 	}
 	switch e.Key {
-	case input.KeyU:
-		if in := p.named(p.view.Here(), u, func(m model.Spot, name string) gunim.Intent { return kit.Usages{At: m, Name: name} }); in != nil {
+	case input.KeyU, input.KeyI:
+		if in := p.named(p.view.Here(), u, kit.OnName(e)); in != nil {
 			u.Send(p, in)
 		}
 	case input.KeyJ, input.KeyK:
