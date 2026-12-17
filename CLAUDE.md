@@ -16,7 +16,7 @@ Few and fast. Most changes need no new test.
 - Write a test for a bug you fixed, for parsing of outside input, and for anything that could lose a review or leak the token.
 - Don't test getters, wiring, wording, colours, or what another test already covers. Don't chase coverage.
 - Before you add a test, look for one to extend. A new case in a table beats a new function.
-- One test may take 0.5 s, all together 10 s. `make test` fails over that.
+- One test may take 0.5 s, all together 10 s. `make test` fails over that. At most 1 line of test for every 2 lines of code.
 - Never wait for a real clock: no `time.Sleep`, no polling until something is true. Use `testing/synctest`, and
   `httptest.NewTestServer` for HTTP.
 - Use real git in `t.TempDir()`. Never start gopls, tsserver, claude or a browser outside `internal/e2e`.
@@ -26,13 +26,13 @@ Few and fast. Most changes need no new test.
 ## Packages
 
 - `internal/arch/arch_test.go` holds who may import whom. Read its table before you add a package.
-- `model` holds plain values. Parts (`gitlab`, `repo`, `lsp` ...) import only `model` and `proc`. Flows do the work and own
-  the state a screen shows. Screens draw it and send intents.
+- `model` holds plain values. Parts (`gitlab`, `repo`, `lsp` ...) never import each other, except `proc` and the pure ones.
+  Flows do the work and own the state a screen shows. Screens draw it and send intents. `PLAN.md`, section 8, has the list.
 - Only `proc` may import `os/exec`. Code in an MR is hostile: nothing we start may run it. See `PLAN.md`, section 6.
 - A screen never imports another screen, GitLab, git, a language server or an agent.
 - `app` only connects parts. If you write an `if` about merge requests there, it belongs in a flow.
 - A package has at most 3,000 lines of code. Split by subject before that.
-- Add an interface only where a process or a network is behind it.
+- Add an interface only where a process, the network or the disk is behind it.
 
 ## Limits
 
