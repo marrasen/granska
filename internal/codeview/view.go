@@ -60,6 +60,7 @@ type View struct {
 	held          bool
 	over          Pos // under the pointer
 	pointer       geom.Point
+	inWindow      geom.Point // where the pointer stood as it was last seen to move
 	inside        bool
 	top           int // the file last told of to OnFile
 

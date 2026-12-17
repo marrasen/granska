@@ -150,7 +150,12 @@ func (v *View) Handle(e input.Event, u *gunim.UI) bool {
 		v.drop(u)
 		return v.press(e, u)
 	case input.PointerMove:
-		moved := v.inside && v.pointer != e.Pos
+		at, ok := u.Convert(e.Pos, v, u.Root()) // in the window, as the view may slide under a pointer that stands still
+		by := at.Sub(v.inWindow)
+		moved := v.inside && ok && max(by.X, -by.X, by.Y, -by.Y) > 0.5
+		if moved || !v.inside {
+			v.inWindow = at
+		}
 		v.pointer, v.inside = e.Pos, true
 		v.look(e.Mods, moved, u)
 		i, ok := v.hitRow(e.Pos)
@@ -163,6 +168,9 @@ func (v *View) Handle(e input.Event, u *gunim.UI) bool {
 			return false
 		}
 		v.over = Pos{i, 0}
+	case input.PointerEnter:
+		v.inside = false // until it has said where it is: the view may have been away with the pointer still in it
+		return false
 	case input.PointerLeave:
 		v.inside = false
 		v.link = span{}

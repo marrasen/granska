@@ -149,7 +149,7 @@ func (s *Shell) header() gunim.Node {
 	}
 	s.back = button(icon.ArrowLeft, "Back (Alt+Left)", func(u *gunim.UI) gunim.Intent { s.step(false, u); return nil })
 	s.forward = button(icon.ArrowRight, "Forward (Alt+Right)", func(u *gunim.UI) gunim.Intent { s.step(true, u); return nil })
-	s.back.Disabled, s.forward.Disabled = true, true
+	s.arrows()
 	title := widget.NewLabel(mr.Title)
 	title.Face, title.MaxLines = widget.MediumFont, 1
 	about := widget.NewLabel(fmt.Sprintf("%.12s to %.12s in %s", mr.Base, mr.Head, mr.Project))

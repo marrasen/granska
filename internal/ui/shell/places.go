@@ -2,11 +2,13 @@ package shell
 
 import (
 	"encoding/json"
+	"image/color"
 	"slices"
 
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
 	"github.com/marrasen/gunim/widget/dock"
 )
@@ -315,7 +317,17 @@ func (s *Shell) step(forward bool, u *gunim.UI) {
 	u.Invalidate()
 }
 
-// arrows lets the buttons be pressed that lead somewhere.
+// dim is the ink of an arrow that leads nowhere. A disabled button would do, but fades through a layer of its own, which
+// in every frame took as much as all else together.
+var dim = theme.Fixed(color.NRGBA{R: 0x80, G: 0x80, B: 0x80, A: 0x80})
+
+// arrows dims the arrows that lead nowhere.
 func (s *Shell) arrows() {
-	s.back.Disabled, s.forward.Disabled = s.at <= 0, s.at+1 >= len(s.way)
+	s.back.Ink, s.forward.Ink = dim, dim
+	if s.at > 0 {
+		s.back.Ink = theme.Token[color.NRGBA]{}
+	}
+	if s.at+1 < len(s.way) {
+		s.forward.Ink = theme.Token[color.NRGBA]{}
+	}
 }
