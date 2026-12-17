@@ -7,6 +7,9 @@ the MR as reviewed by hand, also after it has merged. Built in Go on [gunim](htt
 Status: plan, 2026-12-17. No code yet. "Measured" means measured on a 32-thread server, often limited to 4 cores. The
 laptop has not been tested, and neither has the real GitLab server. Step 0 does both.
 
+Known about the setup: the laptop runs Windows with 32 GB, of which about 6 GB is free on a normal day. GitLab is 19.6, Free
+tier, self-hosted, and its hostname has no part that is exactly `gitlab`. Projects are in Go, TypeScript/React and PHP.
+
 ## 1. What it must do well
 
 1. **Merged but not reviewed is a list you can empty.** AI-written MRs merge before anyone has looked. Nothing in GitLab
@@ -57,13 +60,14 @@ Main keys. `Enter` or ctrl+click: go to definition. `u`: usages. `Alt+Left`: bac
 | 2 | **Local git makes every diff** | GitLab's API drops large files. With `--find-renames=30%`, 12 of 12 sampled MRs matched GitLab's own diff. |
 | 3 | **Fetch by exact SHA into our own bare clone** | GitLab deletes `refs/merge-requests/N/head` 14 days after merge, but the SHA can still be fetched (measured on gitlab.com). Your checkouts are never touched. Adding a project clones it once, faster if you point to a checkout you have. |
 | 4 | **One folder per opened MR**, with a fixed path: `head/`, `base/` (made on the first jump from a removed line, or the first question) and `mr.diff` | Language servers and the AI need real files. A worktree takes 0.1 s and 29 MB for a 400k-line repo. Keep the 10 last used. |
-| 5 | **Language servers: gopls, and TypeScript 7's own `tsc --lsp`**, through one small client | TS 7 is a native binary, needs no Node, and takes 0.2 to 0.3 GB on a 267k-line repo. vtsls took 3 times that or more. typescript-language-server ran code from the repo. Both servers are pinned versions, fetched once after asking: `tsc` from npm by checksum, gopls built with your Go (1.27 or newer). gopls starts in the folder of the nearest `go.mod` or `go.work`, since from the top of a repo with `backend/` and `frontend/` it found nothing. |
-| 6 | **A small regex symbol index answers first or last** | It reads 400k lines in 0.1 s. Used while a server starts, or when it has no answer. Shown as "best match by name". |
-| 7 | **A new read-only `codeview` widget** for diffs and files | gunim's `CodeEditor` has one gutter, nothing between lines, and takes 188 ms to open a 30,000-line file. A 470-line spike drew 62,820 rows at 0.05 to 0.75 ms a frame. |
-| 8 | **Hand-written TSX tokenizer** | 0 of 513 Excalidraw files wrong, 25 of 19,516 in an unseen set. chroma got 162 of the 513 wrong and was 100 times slower. |
-| 9 | **Chat runs the installed `claude` CLI, locked to reading** | Uses your existing login. The API needs a key and our own tool loop. ACP needs Node. |
-| 10 | **Own GitLab client, about 350 lines** | The official one adds 2.3 MB and released 89 versions in 100 days. |
-| 11 | **Runs on the laptop. No remote mode in version 1** | Servers are started from an argument list and the UI never opens repo files itself, so `ssh host …` can be added later. |
+| 5 | **Language servers: gopls, and TypeScript 7's own `tsc --lsp`**, through one small client | TS 7 is a native binary, needs no Node, and takes 0.2 to 0.3 GB on a 267k-line repo. vtsls took 3 times that or more. typescript-language-server ran code from the repo. All servers are pinned versions, fetched once after asking: `tsc` and PHPantom by checksum, gopls built with your Go (1.27 or newer). gopls starts in the folder of the nearest `go.mod` or `go.work`, since from the top of a repo with `backend/` and `frontend/` it found nothing. |
+| 6 | **PHP: PHPantom**, the same way | One Rust binary with a Windows build, MIT, needs no PHP or Node. On a 200k-line Laravel app: first jump 0.05 s, usages 0.2 s, 135 MB. On Symfony (2 million lines): 0.25 s, 1.5 s, 0.7 GB. Intelephense needs Node and charges for some features; Phpactor needs PHP. |
+| 7 | **A small regex symbol index answers first or last** | It reads 400k lines in 0.1 s. Used while a server starts, or when it has no answer. Shown as "best match by name". |
+| 8 | **A new read-only `codeview` widget** for diffs and files | gunim's `CodeEditor` has one gutter, nothing between lines, and takes 188 ms to open a 30,000-line file. A 470-line spike drew 62,820 rows at 0.05 to 0.75 ms a frame. |
+| 9 | **Hand-written TSX tokenizer**. Go, PHP and the rest use gunim's | 0 of 513 Excalidraw files wrong, 25 of 19,516 in an unseen set. chroma got 162 of the 513 wrong and was 100 times slower. |
+| 10 | **Chat runs the installed `claude` CLI, locked to reading** | Uses your existing login. The API needs a key and our own tool loop. ACP needs Node. |
+| 11 | **Own GitLab client, about 350 lines** | The official one adds 2.3 MB and released 89 versions in 100 days. |
+| 12 | **Runs on the laptop. No remote mode in version 1** | Servers are started from an argument list and the UI never opens repo files itself, so `ssh host …` can be added later. |
 
 ### Two decisions that may change
 
@@ -109,12 +113,19 @@ Manually reviewed at `eddc845a8bef`.
 - The *To review* list for merged MRs starts 14 days before setup, with "clear everything older", so it doesn't begin as
   a wall of hundreds.
 
-**Token.** Read-only by default: `read_api` + `read_user`. The first time you mark something, the app asks for a second
-token for writing. On GitLab 19.2 or newer, one fine-grained token limited to your projects replaces both (Free tier too).
-Older versions have no scope narrower than `api` for comments. Git uses your SSH key. Tokens are stored with the
-system's own key store (DPAPI, Secret Service, macOS Keychain), in pure Go code you already have in another app.
+**Token.** One fine-grained token, limited to the projects you review. GitLab has them on every tier since 19.2. It needs:
 
-With a fine-grained token, a missing permission makes GitLab's GraphQL return an empty list *without an error*. So each
+| Where | Permission | For |
+|-|-|-|
+| Projects | Project, Merge Request, Commit: Read | lists, MRs, threads |
+| Projects | Work Item: Read, Create, Update, Delete | comments and reactions on MRs live here |
+| User | User, Project, Merge Request, Event, Personal Access Token: Read | who you are, activity, when the token expires |
+| Instance | Metadata: Read | the server's version |
+
+Leave out the three writes until step 4, if you like. It can't push, merge or approve. Git uses your SSH key. The token is
+stored with Windows' own encryption (DPAPI), in pure Go code you already have in another app.
+
+With such a token, a missing permission makes GitLab's GraphQL return an empty list *without an error*. So each
 needed permission is tested with one REST call at login, and **a list that could not be read never shows as empty.**
 
 ## 5. Asking about a change
@@ -139,9 +150,10 @@ read your Go modules or `node_modules`, and it ignores the repo's `CLAUDE.md`.
 **In the chat that made the change.** Each level works without the next one:
 1. **Copy reference.** Plain text with the MR, full SHA, file, line range, the code, and the git commands that show that
    version (`git fetch origin <sha>`, since the MR's own ref disappears). Works in any tool on any machine.
-2. **Open in T3 Code.** `t3code://new?pr=<MR URL>&prompt=<reference>` opens the thread linked to that MR with the text as
-   an unsent draft. Read in T3's source, not tried. It requires a
-   GitLab hostname with a part that is exactly `gitlab`, and at most 8,000 characters.
+2. **Open in T3 Code.** T3's simple link, `t3code://new?pr=<MR URL>`, is refused for your hostname (read in its source). But T3
+   does link threads to MRs on any GitLab host. So the app runs `t3 thread list --project <path> --json`, over ssh if T3's
+   server is on another machine, finds the thread with this MR, and opens `t3code://threads/…?prompt=<reference>`. The text
+   is an unsent draft of at most 8,000 characters. Not tried yet.
 3. **Claude CLI.** Copy `claude --from-pr <MR URL>`. Not tried with GitLab.
 
 The app never sends to another chat by itself. That chat can write files, and the reference carries code you haven't
@@ -151,7 +163,7 @@ vetted.
 
 Much of the code is unreviewed, so it is treated as hostile. What you will notice: some jumps are marked as guesses, and
 downloading modules or installing packages is a button, never automatic. In tests, a planted repo got commands started
-through plain `claude -p` (hooks, `.mcp.json`), Go (`toolchain` line, cgo), pnpm and typescript-language-server.
+through plain `claude -p` (hooks, `.mcp.json`), Go (`toolchain` line, cgo), pnpm, typescript-language-server and PHPantom.
 
 **One package, `proc`, starts every program,** from one table: program, variables let through, variables set. No other package
 may import `os/exec`. The GitLab token never reaches a child process. The rows that matter:
@@ -160,9 +172,11 @@ may import `os/exec`. The GitLab token never reaches a child process. The rows t
 |-|-|
 | Go lookups, gopls | `GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=off GOENV=off GOFLAGS=`, plus `PATH`, `HOME` and the module cache's path |
 | Go downloads, on a click | Your own `GOPROXY`, `GOPRIVATE` and SSH, read with `go env` outside the MR's folder. Otherwise private module names would go to the public proxy |
+| Every program on Windows | `SystemRoot`, `USERPROFILE`, `LOCALAPPDATA` and `TEMP` take the place of `HOME` |
+| PHPantom | Empty `PATH`, and **`.phpantom.toml` is deleted from `head/` and `base/`**. A planted one ran its own commands without any file being opened. Without it, nothing ran |
 | TypeScript | Empty `PATH`. Its "don't install types" setting did not stop it from starting `npm` |
 | git fetch | Your config, `HOME` and `SSH_AUTH_SOCK` |
-| git checkout | None of your config, since a hook and a filter from it did run. Symlinks become text files |
+| git checkout | None of your config, since a hook and a filter from it did run. Symlinks become text files. Long paths on |
 | npm, pnpm, yarn, on a click | `--ignore-scripts`, and `--ignore-pnpmfile` for pnpm |
 
 - **Guesses are said to be guesses.** gopls doesn't load files that use cgo, are for another OS, or need a build tag. They get
@@ -171,6 +185,8 @@ may import `os/exec`. The GitLab token never reaches a child process. The rows t
   the import line. Outside packages are linked one by one from a checkout you name in settings, if its lockfile matches.
   Linking a whole `node_modules` folder opened files from the wrong checkout. A package name that would place a link outside
   `node_modules` is refused.
+- **Composer packages** work the same way, matched by `composer.lock`. Without `vendor/`, jumps into Laravel itself say that
+  the package is missing. Not tested yet.
 - Answers from the AI can't mark, comment or approve.
 
 ## 7. Budgets
@@ -182,10 +198,13 @@ may import `os/exec`. The GitLab token never reaches a child process. The rows t
 | Frame, scrolling a 60,000-row diff | 0.05 ms average, 27 ms worst | 2 ms average, 8 ms worst |
 | Memory without language servers | 220 to 278 MB, about 170 of it software graphics | 200 MB |
 | gopls, settled | 0.4 to 0.6 GB | 700 MB |
+| PHPantom, tsc | 0.14 GB, 0.2 to 0.3 GB | 400 MB each |
+| **Everything while reviewing one Go MR, chat open** | about 1 GB, added up | **1.2 GB** |
 | Idle CPU | 0.02% | 0.5% |
 
 The 27 ms frames come from colouring a 30,000-line file on the window's goroutine. Colouring moves to the background.
-Servers start on the first ctrl+hover or jump, not when an MR opens, and stop after 5 idle minutes.
+Servers start on the first ctrl+hover or jump, not when an MR opens, and stop after 5 idle minutes. With 6 GB free, that
+matters more than speed.
 
 ## 8. Code layout
 
@@ -199,7 +218,7 @@ internal/probe       step 0's report. May import any part
 diff  mark  reference  filelink
 
   parts that touch the world: import model, pure parts and proc, never each other
-proc  gitlab  keyseal  store  repo (git, worktrees)  lsp  symbols  nodelinks  servers (fetches gopls, tsc)  claude
+proc  gitlab  keyseal  store  repo (git, worktrees)  lsp  symbols  nodelinks  servers (fetches the language servers)  t3  claude
 
   flows: the work behind each screen, and the state it shows. Import model and pure parts. Never another flow
 flow/home  flow/review  flow/browse  flow/ask  flow/settings  flow/sync
@@ -229,7 +248,7 @@ and reruns in 85% of commits.
   every 2 lines of code (counted from 5,000 lines on; the two earlier apps have 0.87 and 1.11 for every 1). `make check`
   fails over them. Only you raise them.
 - **No real clock in tests.** Timeouts run in `testing/synctest`. No sleeping, no polling.
-- **Real git, yes** (13 commands in 17 ms). **gopls, tsc, claude, GitLab, never** in normal tests: recorded messages instead.
+- **Real git, yes** (13 commands in 17 ms). **Language servers, claude, GitLab, never** in normal tests: recorded messages instead.
   At most 5 end-to-end checks behind `make e2e`, run by hand.
 - **A test needs a reason:** a bug that happened, parsing something from outside, losing a review, leaking the token,
   or one walk through a screen. About 35 tests for version 1.
@@ -249,10 +268,11 @@ Each step ends in something you can use. Sizes are guesses in lines of code.
 runs on the laptop and prints a report:
 - GitLab: version, scopes, fetch by SHA of an old merged MR. It changes nothing, except with `--write`, which tries the mark
   on an MR you name.
-- Language servers: time and memory of tsc, and of gopls for a new repo, a new MR and one opened before. On your largest
-  repos, and on one with Go in a subfolder.
+- Language servers: time and memory of tsc and PHPantom, and of gopls for a new repo, a new MR and one opened before. On
+  your largest repos, and on one with Go in a subfolder.
+- What is installed: git, Go, claude, T3, and whether the SSH key reaches GitLab.
 - Window: frame time and memory with a large diff.
-- On Windows: folder links, a 260-character path, deleting a worktree a server runs in, and that deleting an MR's folder
+- Windows: folder links, a 260-character path, deleting a worktree a server runs in, and that deleting an MR's folder
   leaves the packages it links to alone.
 
 *Done when:* the report from your laptop is in, and the decisions in section 3 stand or have been changed.
@@ -262,9 +282,9 @@ changed words, expandable context, viewed files, find in file, copy reference. A
 `granska diff <repo> <base> <head>` does the same for any local repo.
 *Done when:* you have read three real MRs in it, and a 300-file change meets section 7 on the laptop.
 
-**2. Look around** (2,500). Definition, usages, hover, the trail, symbol and text search, for Go and TypeScript, from added
-and removed lines, and on into dependencies.
-*Done when:* from 20 places in two of your own repos, every jump lands right or says it is a guess. From here on it can
+**2. Look around** (2,500). Definition, usages, hover, the trail, symbol and text search, for Go, TypeScript and PHP, from
+added and removed lines, and on into dependencies.
+*Done when:* from 20 places in one Go, one TypeScript and one PHP repo of yours, every jump lands right or says it is a guess. From here on it can
 replace the detour through GoLand.
 
 **3. GitLab** (2,000). Projects, Home, activity, threads shown in the diff, background sync.
@@ -287,24 +307,21 @@ Cut for good unless you miss it: tabs and docking, completion and rename, mergin
 | Risk | How we find out early |
 |-|-|
 | The laptop is much slower, or its graphics driver takes a lot of memory | Step 0 |
-| Your TypeScript repo is huge. A 1.76M-line repo took 2 GB, and no setting lowered it much | Step 0. Then the answer is remote or a symbol index only |
+| 26 of the laptop's 32 GB are taken already | The 1.2 GB limit in section 7. If it can't hold, our own Go engine comes first |
 | TypeScript 7 ignores `baseUrl`, so `import "components/Button"` stops at the import line (tested). `@/…` aliases work | `symbols` follows the import itself. About 100 lines, in step 2 |
 | GitLab can't fetch an old merged SHA | Step 0. Fallback: the API's diff |
-| GitLab is older than about 17.3, so the list can't be filtered by reaction in GraphQL | Step 0. Fallback: the same filter in REST, since 15.11 or earlier |
-| Colleagues dislike the mail from the mark | Ask one. Fallback: reaction only, without the SHA |
-| Windows: folder links, long paths, files locked by a running server | Step 0, if the laptop runs Windows |
+| Windows: folder links, long paths, files locked by a running server. Nothing has been tried there yet | Step 0 |
+| PHPantom is young (1.0 came out in November 2026) | Pinned version; the symbol index answers without it |
 | claude changes its flags | Checked in a planted folder for each new version, and on every start |
 | `codeview` grows into an editor | It stays read-only, and has the 3,000-line limit |
 
-## 12. Questions for you
+## 12. Still open
 
-Work can start on the defaults in brackets.
+Answered on 2026-12-17: Windows with 32 GB, GitLab 19.6, one mail per reviewed MR is fine, TypeScript repos are mid-size.
+Work goes on with the defaults in brackets.
 
-1. Which OS is the laptop, with how much memory? [Windows or Linux, 16 GB]
-2. Which GitLab version, and is the hostname `gitlab.something`? [17.3 or newer, yes]
-3. Is one mail to the participants per reviewed MR all right? [yes]
-4. How large is your largest TypeScript repo, is it pnpm, npm or yarn, and does its tsconfig use `baseUrl`? [mid-size, pnpm, no]
-5. Are git, Go 1.27, `claude` and your GitLab SSH key set up on the laptop, and may the app download its two language
-   servers? [yes, yes]
-6. Do you use T3 Code as the desktop app or in the browser? [desktop]
-7. Do you want the limit of 1 line of test for every 2 lines of code enforced? [yes]
+1. Are git, Go 1.27, `claude` and your GitLab SSH key on the laptop? [step 0 tells]
+2. Where does T3's server run: on the laptop, or on a machine you reach over ssh? [ssh]
+3. Are the PHP projects Laravel, and do they use Blade templates? [yes]
+4. Does a tsconfig of yours use `baseUrl`? [no]
+5. Do you want the limit of 1 line of test for every 2 lines of code enforced? [yes]
