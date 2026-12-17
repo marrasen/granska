@@ -19,8 +19,9 @@ type gitlab struct {
 	marks   map[int]*Noted
 	reacted []int
 	same    bool
-	fail    error // of everything that reads
-	refuse  error // of reactions
+	during  func() // what happens while the marks are read
+	fail    error  // of everything that reads
+	refuse  error  // of reactions
 }
 
 func (g *gitlab) list(keep func(model.MR) bool) (out []Found, err error) {
@@ -45,7 +46,11 @@ func (g *gitlab) Reacted(context.Context, model.Project, time.Time) ([]int, erro
 	return g.reacted, g.fail
 }
 func (g *gitlab) Mark(_ context.Context, _ model.Project, iid int) (*Noted, error) {
-	return g.marks[iid], g.fail
+	was, do := g.marks[iid], g.during
+	if g.during = nil; do != nil {
+		do()
+	}
+	return was, g.fail
 }
 func (g *gitlab) Same(context.Context, model.Project, int, string, string) (bool, error) {
 	return g.same, g.fail
@@ -64,7 +69,10 @@ func (g *gitlab) React(_ context.Context, _ model.Project, iid int) error {
 	}
 	return g.refuse
 }
-func (g *gitlab) Erase(context.Context, model.Project, int, int) error { return nil }
+func (g *gitlab) Erase(_ context.Context, _ model.Project, iid, _ int) error {
+	delete(g.marks, iid)
+	return nil
+}
 
 // disk keeps the state as text, as the real one does.
 type disk struct{ b []byte }
@@ -152,8 +160,23 @@ func TestWhatIsLeftToReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("on another computer", "a2 done, c1 changed")
+	now = now.Add(time.Hour)
+	mr(1, "merged", "c1", 0)
+	g.during = func() {
+		if err := f.Unmark(ctx, p, g.mrs[1].MR); err != nil {
+			t.Error(err)
+		}
+	}
+	check("the mark is taken back while the server is asked", "a2 done, c1")
+	old := g.mrs[3].MR // isn't in the list
+	if err := f.Mark(ctx, p, old, false); err != nil {
+		t.Error(err)
+	}
+	if i, ok := f.Item(p.Path, 3); !ok || i.State() != Reviewed {
+		t.Error("the mark of one merged long ago isn't known")
+	}
 	if n, err := f.Clear("", g.mrs[2].MR.Merged); n != 1 || err != nil {
 		t.Errorf("cleared %d, %v", n, err)
 	}
-	check("cleared", "c1 changed")
+	check("cleared", "c1")
 }

@@ -25,7 +25,7 @@ type Talker interface {
 // World starts assistants.
 type World interface {
 	// Start starts one in a folder that has the change. With resume it goes on with a conversation from before. say is told
-	// what is being done meanwhile.
+	// what is being done meanwhile. The end of ctx stops that, and not an assistant that runs.
 	Start(ctx context.Context, llm, session string, resume bool, say func(string)) (Talker, error)
 	// Session is a new conversation's name.
 	Session() string
@@ -77,6 +77,8 @@ type Flow struct {
 	idle   *time.Timer
 	flush  *time.Timer
 	end    context.CancelFunc // ends the question at hand
+	work   sync.WaitGroup     // for it
+	loaded bool
 	closed bool
 }
 
@@ -87,12 +89,22 @@ const (
 	beat = 66 * time.Millisecond
 )
 
-// New goes on with the conversation kept about a change, or starts one. since says that the change is only what came after
+// New makes the flow for a change, which is to [Flow.Load] what was kept. since says that the change is only what came after
 // a review. changed hears of each change of the view, from any goroutine.
 func New(mr model.MR, files []diff.File, since bool, world World, keep Keeper, changed func(View)) *Flow {
-	f := &Flow{mr: mr, files: files, since: since, world: world, keep: keep, changed: changed, end: func() {}}
-	_ = keep.Chat(mr, &f.kept) // one that can't be read is begun anew
-	return f
+	return &Flow{mr: mr, files: files, since: since, world: world, keep: keep, changed: changed, end: func() {}}
+}
+
+// Load goes on with the conversation kept about the change, if there is one. A flow about the same merge request from before
+// must be closed first, as it keeps its last words then.
+func (f *Flow) Load() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.loaded && !f.closed {
+		_ = f.keep.Chat(f.mr, &f.kept) // one that can't be read is begun anew
+		f.loaded = true
+		f.show()
+	}
 }
 
 // View is the state now.
@@ -129,12 +141,17 @@ func (f *Flow) show() {
 // ErrBusy is the answer to a question before the last is answered.
 var ErrBusy = errors.New("the last question isn't answered yet")
 
+var errEarly = errors.New("the conversation from before is still being read. Try again in a moment")
+
 // Ask asks a question, perhaps about some lines. The answer comes through the view.
 func (f *Flow) Ask(ctx context.Context, question string, about *model.Quote, description, llm string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.busy || f.closed {
 		return ErrBusy
+	}
+	if !f.loaded {
+		return errEarly
 	}
 	f.busy, f.doing = true, "Starting"
 	f.kept.Messages = append(f.kept.Messages, Message{Mine: true, Text: question, About: about}, Message{})
@@ -143,7 +160,7 @@ func (f *Flow) Ask(ctx context.Context, question string, about *model.Quote, des
 		f.idle.Stop()
 	}
 	f.show()
-	go func() {
+	f.work.Go(func() {
 		err := f.answer(ctx, question, about, description, llm)
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -160,7 +177,7 @@ func (f *Flow) Ask(ctx context.Context, question string, about *model.Quote, des
 		}
 		f.show()
 		f.idle = time.AfterFunc(calm, f.rest)
-	}()
+	})
 	return nil
 }
 
@@ -201,7 +218,7 @@ func (f *Flow) answer(ctx context.Context, question string, about *model.Quote, 
 		f.mu.Unlock()
 		if t == nil {
 			var err error
-			if t, err = f.world.Start(context.WithoutCancel(ctx), llm, session, resume, f.say); err != nil {
+			if t, err = f.world.Start(ctx, llm, session, resume, f.say); err != nil {
 				if !resume {
 					f.forget()
 				}
@@ -302,23 +319,29 @@ func (f *Flow) Clear() error {
 	if f.busy {
 		return ErrBusy
 	}
+	if !f.loaded {
+		return errEarly
+	}
 	f.drop()
 	f.kept = kept{}
 	f.show()
 	return f.keep.SetChat(f.mr, f.kept)
 }
 
-// Close ends everything that runs. The conversation is kept.
+// Close ends everything that runs, and waits for it. The conversation is kept.
 func (f *Flow) Close() {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.closed = true
 	f.end()
-	if f.idle != nil {
-		f.idle.Stop()
-	}
 	if f.talker != nil {
 		f.talker.Stop()
 		f.talker = nil
+	}
+	f.mu.Unlock()
+	f.work.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.idle != nil {
+		f.idle.Stop()
 	}
 }

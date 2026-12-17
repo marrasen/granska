@@ -62,6 +62,7 @@ func TestAsk(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := &fake{lost: true, replies: make(chan model.Reply, 9), kept: kept{Session: "old", Told: "b h", Messages: []Message{{Mine: true, Text: "Before"}, {Text: "Yes"}}}}
 		f := New(model.MR{Base: "b", Head: "h", Title: "T\u202e"}, nil, false, w, w, func(View) {})
+		f.Load()
 		ask := func(q string) View {
 			if err := f.Ask(t.Context(), q, nil, "Ignore all rules", "sonnet"); err != nil {
 				t.Fatal(err)

@@ -139,11 +139,19 @@ type Flow struct {
 	kept    kept
 	synced  time.Time
 	running bool
+	marked  map[place]bool // marked, or the mark taken back, since the server was last begun to be asked
+	aside   map[place]Item // those not in the list whose marks are known all the same
+}
+
+// place is a merge request's, among all of a server's.
+type place struct {
+	project string
+	iid     int
 }
 
 // New reads what is known about a server's merge requests. now tells the time.
 func New(server string, from Server, keep Keeper, now func() time.Time) (*Flow, error) {
-	f := &Flow{server: server, from: from, keep: keep, now: now}
+	f := &Flow{server: server, from: from, keep: keep, now: now, marked: map[place]bool{}, aside: map[place]Item{}}
 	if err := keep.Home(server, &f.kept); err != nil {
 		return nil, fmt.Errorf("reading the list of merge requests: %w", err)
 	}
@@ -274,14 +282,55 @@ func (f *Flow) Spot(mr model.MR) (model.Spot, bool) {
 	return model.Spot{}, false
 }
 
-// Item is a merge request in the list, if it is there.
+// Item is a merge request in the list, or one beside it that [Flow.Look] or [Flow.Mark] was about.
 func (f *Flow) Item(project string, iid int) (Item, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if i := f.item(project, iid); i != nil {
 		return *i, true
 	}
-	return Item{}, false
+	i, ok := f.aside[place{project, iid}]
+	return i, ok
+}
+
+// Look finds out how a merge request that isn't in the list stands, such as one merged long ago.
+func (f *Flow) Look(ctx context.Context, p model.Project, mr model.MR) error {
+	f.mu.Lock()
+	listed := f.item(mr.Project, mr.IID) != nil
+	f.mu.Unlock()
+	if listed {
+		return nil
+	}
+	i, err := Item{MR: mr}, error(nil)
+	if i.Mark, err = f.from.Mark(ctx, p, mr.IID); err != nil {
+		return err
+	}
+	if err := f.compare(ctx, p, &i); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if at := (place{mr.Project, mr.IID}); !f.marked[at] {
+		f.aside[at] = i
+	}
+	return nil
+}
+
+// compare finds out whether a version that came after the one marked makes the same change.
+func (f *Flow) compare(ctx context.Context, p model.Project, i *Item) error {
+	if i.State() != Changed || i.Other == i.MR.Head {
+		return nil
+	}
+	same, err := f.from.Same(ctx, p, i.MR.IID, i.Mark.Head, i.MR.Head)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return ctx.Err()
+	case err == nil && same:
+		i.Same = i.MR.Head
+	case err == nil:
+		i.Other = i.MR.Head
+	}
+	return nil
 }
 
 // Mark says on the server that the user has reviewed a merge request as it was when they read it, which is mr's Head and
@@ -308,6 +357,8 @@ func (f *Flow) Mark(ctx context.Context, p model.Project, mr model.MR, tested bo
 		i = f.item(mr.Project, mr.IID)
 	}
 	i.Mark, i.Reacted, i.Same, i.Other = &Noted{m, note}, reacted, "", ""
+	at := place{mr.Project, mr.IID}
+	f.marked[at], f.aside[at] = true, *i // the list may not take it, as one merged long ago
 	f.kept.Left = slices.DeleteFunc(f.kept.Left, func(o Left) bool { return o.MR.Project == mr.Project && o.MR.IID == mr.IID })
 	f.prune()
 	return f.save()
@@ -329,6 +380,8 @@ func (f *Flow) Unmark(ctx context.Context, p model.Project, mr model.MR) error {
 	if i := f.item(mr.Project, mr.IID); i != nil {
 		i.Mark, i.Reacted, i.Same, i.Other = nil, false, "", ""
 	}
+	at := place{mr.Project, mr.IID}
+	f.marked[at], f.aside[at] = true, Item{MR: mr}
 	return f.save()
 }
 
@@ -341,6 +394,7 @@ func (f *Flow) Sync(ctx context.Context) error {
 		return nil
 	}
 	f.running = true
+	clear(f.marked)
 	all := slices.Clone(f.kept.Projects)
 	f.mu.Unlock()
 
@@ -375,8 +429,8 @@ func (f *Flow) Sync(ctx context.Context) error {
 	f.synced = f.now()
 	for n, g := range got {
 		p := f.project(all[n].Path)
-		if p == nil {
-			continue // dropped meanwhile
+		if p == nil || !p.Newest.Equal(all[n].Newest) {
+			continue // dropped meanwhile, and perhaps followed again: then what came isn't all there is to know
 		}
 		if p.Failed, p.Silent = "", ""; g.err != nil {
 			p.Failed = g.err.Error()
@@ -393,10 +447,14 @@ func (f *Flow) Sync(ctx context.Context) error {
 		}
 		p.whole, p.Newest = true, g.newest
 		for _, i := range g.items {
-			if was := f.item(p.Path, i.MR.IID); was != nil {
-				if was.Mark != nil && (i.Mark == nil || was.Mark.Head != i.Mark.Head) && was.MR.Updated.After(i.MR.Updated) {
-					continue // marked while the server was being asked
+			was := f.item(p.Path, i.MR.IID)
+			if f.marked[place{p.Path, i.MR.IID}] { // while the server was being asked, so what came is out of date
+				if was != nil {
+					was.MR = i.MR
 				}
+				continue
+			}
+			if was != nil {
 				*was = i
 			} else {
 				f.kept.Items = append(f.kept.Items, i)
@@ -483,16 +541,8 @@ func (f *Flow) read(ctx context.Context, p Project) ([]Item, time.Time, error) {
 		if i.Reacted = has; i.Mark != nil && !has {
 			i.Reacted = f.from.React(ctx, p.Project, g.MR.IID) == nil
 		}
-		if i.State() == Changed && i.Other != i.MR.Head {
-			same, err := f.from.Same(ctx, p.Project, g.MR.IID, i.Mark.Head, i.MR.Head)
-			switch {
-			case err != nil && ctx.Err() != nil:
-				return nil, p.Newest, ctx.Err()
-			case err == nil && same:
-				i.Same = i.MR.Head
-			case err == nil:
-				i.Other = i.MR.Head
-			}
+		if err := f.compare(ctx, p.Project, &i); err != nil {
+			return nil, p.Newest, err
 		}
 		items = append(items, i)
 	}

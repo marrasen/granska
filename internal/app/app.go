@@ -88,15 +88,16 @@ type app struct {
 
 // work is a change ready to show and to look around in.
 type work struct {
-	review  *flow.Flow
-	browse  *browse.Flow
-	chat    *ask.Flow
-	repo    repo.Repo
-	mr      model.MR // with its own base, also when only what changed since a review is shown
-	project model.Project
-	from    *lab // nil for a local repository
-	said    review.About
-	marking bool // the mark is being set or taken back
+	review    *flow.Flow
+	browse    *browse.Flow
+	chat      *ask.Flow
+	repo      repo.Repo
+	mr        model.MR // with its own base, also when only what changed since a review is shown
+	project   model.Project
+	from      *lab // nil for a local repository
+	said      review.About
+	discussed int  // counts the times that it was asked for
+	marking   bool // the mark is being set or taken back
 }
 
 // opened is the end of opening a change, or word of how far it has come.
@@ -453,6 +454,15 @@ func (a *app) show(ctx context.Context, d opened) error {
 	}
 	a.leave()
 	a.work, a.state.NeedToken = d.work, false
+	select {
+	case <-a.last:
+		a.chat.Load()
+	default: // the one before may be about the same, and has its last words to keep
+		go func(last chan struct{}) {
+			<-last
+			d.chat.Load()
+		}(a.last)
+	}
 	var unkept error
 	if a.from != nil && (a.home == nil || a.lab.server != a.from.server || a.lab.token != a.from.token) {
 		unkept = a.connect(a.from.server)
@@ -481,6 +491,17 @@ func (a *app) show(ctx context.Context, d opened) error {
 	}
 	go a.listed(ctx, d.browse)
 	a.discuss(ctx)
+	if a.from != nil && a.home != nil {
+		h, w := a.home, a.work
+		a.apart(ctx, func() func() {
+			err := h.Look(ctx, w.project, w.mr) // without an answer it stands as one not marked, as before
+			return func() {
+				if err == nil && a.review == w.review {
+					a.tell(a.standing())
+				}
+			}
+		})
+	}
 	go func() {
 		err := review.Colour(ctx, d.review.Change, func(c review.Coloured) error { return a.client.Patch("shell", c) })
 		if a.o.Measure != nil && err == nil {
@@ -501,18 +522,21 @@ func (a *app) show(ctx context.Context, d opened) error {
 
 // discuss has the shell show the description, the commits and the comments, once they are read.
 func (a *app) discuss(ctx context.Context) {
-	w := a.work
+	w, about := a.work, a.said
+	about.Failed = ""
+	a.discussed++
+	turn := a.discussed
 	a.apart(ctx, func() func() {
-		var about review.About
 		if w.from != nil {
-			about = w.from.about(ctx, w.project.ID, w.mr.IID)
+			w.from.about(ctx, w.project.ID, w.mr.IID, &about)
 		}
-		var err error
-		if about.Commits, err = w.repo.Commits(ctx, w.mr.Base, w.mr.Head); err != nil {
+		if all, err := w.repo.Commits(ctx, w.mr.Base, w.mr.Head); err == nil {
+			about.Commits = all
+		} else {
 			about.Failed = strings.TrimSpace(about.Failed + "\nThe commits can't be read. " + err.Error())
 		}
 		return func() {
-			if a.review == w.review {
+			if a.review == w.review && turn == a.discussed { // else one that began later knows more
 				a.said = about
 				a.tell(about)
 			}

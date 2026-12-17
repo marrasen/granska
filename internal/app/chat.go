@@ -69,7 +69,7 @@ func (w *chatWorld) Start(ctx context.Context, llm, session string, resume bool,
 	if err := os.WriteFile(filepath.Join(dir, patchFile), patch, 0o600); err != nil {
 		return nil, err
 	}
-	return claude.Start(ctx, claude.Config{Dir: dir, Model: llm, Session: session, Resume: resume})
+	return claude.Start(context.WithoutCancel(ctx), claude.Config{Dir: dir, Model: llm, Session: session, Resume: resume})
 }
 
 // hearChat takes what the conversation asks for. It returns false for anything else.

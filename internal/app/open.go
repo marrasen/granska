@@ -264,7 +264,7 @@ func (a *app) since(ctx context.Context, on bool) {
 	a.open(ctx, "Comparing the versions", func(ctx context.Context, _ func(kit.Progress)) (work, error) {
 		var err error
 		if on {
-			w.review, err = flow.Since(ctx, w.mr, i.Mark.Head, w.repo, a.store)
+			w.review, err = flow.Since(ctx, w.mr, i.Mark.Head, i.Mark.Base, w.repo, a.store)
 		} else {
 			w.review, err = flow.Load(ctx, w.mr, w.repo, a.store)
 		}

@@ -284,13 +284,14 @@ func (l *lab) say(ctx context.Context, project int, mr model.MR, r model.Remark)
 	return err == nil, err
 }
 
-// about reads what there is to read about a merge request besides its code.
-func (l *lab) about(ctx context.Context, project, iid int) (a review.About) {
+// about reads what there is to read about a merge request besides its code. What can't be read stays as it was.
+func (l *lab) about(ctx context.Context, project, iid int, a *review.About) {
 	m, err := l.MR(ctx, project, iid)
 	if err != nil {
 		a.Failed = "The description can't be read. " + err.Error()
+	} else if a.Description = m.About; m.State != "opened" {
+		a.Approval = nil
 	}
-	a.Description = m.About
 	if m.State == "opened" {
 		if got, err := l.Approvals(ctx, project, iid); err != nil {
 			a.Failed = strings.TrimSpace(a.Failed + "\nWho approved it can't be read. " + err.Error())
@@ -304,7 +305,9 @@ func (l *lab) about(ctx context.Context, project, iid int) (a review.About) {
 	all, err := l.Discussions(ctx, project, iid)
 	if err != nil {
 		a.Failed = strings.TrimSpace(a.Failed + "\nThe comments can't be read. " + err.Error())
+		return
 	}
+	a.Threads = nil
 	for _, d := range all {
 		t := model.Thread{ID: d.ID}
 		for _, n := range d.Notes {
@@ -328,5 +331,4 @@ func (l *lab) about(ctx context.Context, project, iid int) (a review.About) {
 			a.Threads = append(a.Threads, t)
 		}
 	}
-	return a
 }

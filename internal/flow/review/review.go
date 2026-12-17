@@ -58,22 +58,28 @@ type Flow struct {
 func key(f diff.File) string { return f.Path() + " " + f.OldBlob + " " + f.NewBlob }
 
 // Since reads what has changed in a merge request after a commit that was reviewed. What its target branch brought in
-// meanwhile is left out, save in the files that the merge request changes too.
-func Since(ctx context.Context, mr model.MR, reviewed string, from Source, keep Keeper) (*Flow, error) {
-	if err := from.Fetch(ctx, mr.Head, mr.Base, reviewed); err != nil {
+// meanwhile is left out, save in the files that the merge request changes too, or changed when it was reviewed. base is
+// what it was compared with then, or nothing if nobody knows.
+func Since(ctx context.Context, mr model.MR, reviewed, base string, from Source, keep Keeper) (*Flow, error) {
+	if base == "" {
+		base = mr.Base
+	}
+	if err := from.Fetch(ctx, mr.Head, mr.Base, reviewed, base); err != nil {
 		return nil, fmt.Errorf("getting the version that you reviewed: %w", err)
 	}
-	b, err := from.Diff(ctx, mr.Base, mr.Head)
-	if err != nil {
-		return nil, err
-	}
-	all, err := diff.Parse(b)
-	if err != nil {
-		return nil, err
-	}
 	own := map[string]bool{}
-	for _, f := range all {
-		own[f.Old], own[f.New] = true, true
+	for _, v := range [][2]string{{mr.Base, mr.Head}, {base, reviewed}} { // a file may have been taken back since
+		b, err := from.Diff(ctx, v[0], v[1])
+		if err != nil {
+			return nil, err
+		}
+		all, err := diff.Parse(b)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range all {
+			own[f.Old], own[f.New] = true, true
+		}
 	}
 	mr.Base = reviewed
 	f, err := load(ctx, mr, from, keep, func(d diff.File) bool { return own[d.Old] || own[d.New] })
