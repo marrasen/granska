@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/marrasen/granska/internal/diff"
+	"github.com/marrasen/granska/internal/flow/browse"
 	flow "github.com/marrasen/granska/internal/flow/review"
 	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/keyseal"
@@ -57,9 +59,9 @@ func (a *app) openMR(ctx context.Context, in start.Open) {
 	}
 	a.settings = store.Settings{Folder: in.Folder, Last: in.Address}
 	settings := a.settings
-	a.open(ctx, func(ctx context.Context, say func(string)) (*flow.Flow, error) {
+	a.open(ctx, func(ctx context.Context, say func(string)) (work, error) {
 		if err := a.store.SetSettings(settings); err != nil {
-			return nil, err
+			return work{}, err
 		}
 		mr, r, err := fetchMR(ctx, base, project, iid, token, settings.Folder, say, func() error {
 			if in.Token == "" {
@@ -68,9 +70,9 @@ func (a *app) openMR(ctx context.Context, in start.Open) {
 			return keyseal.Write(a.tokenFile(base), token)
 		})
 		if err != nil {
-			return nil, err
+			return work{}, err
 		}
-		return flow.Load(ctx, mr, r, a.store)
+		return a.load(ctx, mr, r)
 	})
 }
 
@@ -111,18 +113,35 @@ func fetchMR(ctx context.Context, base, project string, iid int, token, folder s
 }
 
 // local compares two commits of a repository on this computer.
-func (a *app) local(ctx context.Context, args []string) (*flow.Flow, error) {
+func (a *app) local(ctx context.Context, args []string) (work, error) {
 	dir, err := filepath.Abs(args[0])
 	if err != nil {
-		return nil, err
+		return work{}, err
 	}
 	r := repo.Repo{Dir: dir}
 	mr := model.MR{Project: dir, Title: fmt.Sprintf("%s: %s to %s", filepath.Base(dir), args[1], args[2])}
 	if mr.Base, err = r.Resolve(ctx, args[1]); err != nil {
-		return nil, err
+		return work{}, err
 	}
 	if mr.Head, err = r.Resolve(ctx, args[2]); err != nil {
-		return nil, err
+		return work{}, err
 	}
-	return flow.Load(ctx, mr, r, a.store)
+	return a.load(ctx, mr, r)
+}
+
+// load reads a change, and gets ready to look around in its code.
+func (a *app) load(ctx context.Context, mr model.MR, r repo.Repo) (work, error) {
+	f, err := flow.Load(ctx, mr, r, a.store)
+	if err != nil {
+		return work{}, err
+	}
+	w, err := newWorld(ctx, mr, r)
+	if err != nil {
+		return work{}, err
+	}
+	files := make([]diff.File, len(f.Change.Files))
+	for i, c := range f.Change.Files {
+		files[i] = c.File
+	}
+	return work{f, browse.New(mr, files, w)}, nil
 }

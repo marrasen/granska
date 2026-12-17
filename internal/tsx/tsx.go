@@ -2,6 +2,7 @@
 package tsx
 
 import (
+	"path"
 	"strings"
 	"unicode/utf8"
 
@@ -530,3 +531,14 @@ func (l *lexer) prevByte() byte {
 // y
 // y
 // y
+
+// ForName is the highlighter for a file by its name: those here for TypeScript and JavaScript, and gunim's for the rest.
+func ForName(name string) syntax.Highlighter {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".tsx", ".jsx", ".js", ".mjs", ".cjs":
+		return TSX
+	case ".ts", ".mts", ".cts":
+		return TS
+	}
+	return syntax.ForName(name)
+}

@@ -97,6 +97,9 @@ func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "goserver" { // granska starts itself like this to look things up in Go code
 		return app.GoServer(context.Background())
 	}
+	if len(os.Args) > 1 && os.Args[1] == "goauth" { // go asks how to log in to GitLab; see servers.GoAuth
+		return app.GoAuth(os.Stdout)
+	}
 	if len(os.Args) < 2 || os.Args[1] != "probe" {
 		return open(os.Args[1:])
 	}

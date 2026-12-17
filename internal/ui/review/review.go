@@ -7,6 +7,7 @@ import (
 
 	"github.com/marrasen/granska/internal/codeview"
 	"github.com/marrasen/granska/internal/flow/review"
+	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/geom"
@@ -27,13 +28,20 @@ type (
 	Leave struct{}
 	// Browse asks for the merge request's page in the browser.
 	Browse struct{}
+	// About answers [kit.Rest] about a spot.
+	About struct {
+		At        model.Spot
+		Code, Doc string
+		Colours   *codeview.Colours
+	}
 )
 
 // Screen shows one change.
 //
 // Keys, while no field has the keyboard: j and k go to the next and the previous file, n and Shift+N to the next and the
 // previous change, v marks the file as viewed and goes on to the next that isn't, x shows all of the file, y copies a
-// reference to the lines selected, and Ctrl+F finds.
+// reference to the lines selected, Enter follows the name the keys are on, as a click with Ctrl held does, u lists where it
+// is used, and Ctrl+F finds.
 type Screen struct {
 	kit.Page
 	change review.Change
@@ -46,8 +54,8 @@ type Screen struct {
 	tree     *widget.Tree
 	progress *widget.Label
 	bar      *widget.ProgressBar
-	find     *widget.TextField
-	found    *widget.Label
+	find     *codeview.Finder
+	busy     *widget.Label
 	toasts   *widget.Toasts
 	rest     gunim.Node
 }
@@ -55,7 +63,8 @@ type Screen struct {
 // New makes the screen for a change.
 func New(c review.Change) *Screen {
 	s := &Screen{change: c, closed: map[string]bool{}, view: codeview.New(), tree: widget.NewTree(), bar: widget.NewProgressBar(),
-		progress: widget.NewLabel(""), find: widget.NewTextField(), found: widget.NewLabel(""), toasts: widget.NewToasts()}
+		progress: widget.NewLabel(""), busy: quiet(""), toasts: widget.NewToasts()}
+	s.find = codeview.NewFinder(s.view)
 	for _, f := range c.Files {
 		n := codeview.File{Name: f.Path(), Added: f.Added, Deleted: f.Deleted, Note: f.Note, Ticked: f.Viewed, Folded: f.Viewed || f.Generated}
 		if f.Old != f.New {
@@ -73,6 +82,16 @@ func New(c review.Change) *Screen {
 	s.view.OnFold = func(file int, u *gunim.UI) gunim.Intent { s.fold(file, !s.shown[file].folded, u); return nil }
 	s.view.OnTick = func(file int, u *gunim.UI) gunim.Intent { return s.tick(file, !s.files[file].Ticked, u) }
 	s.view.OnGap = func(row int, all bool, u *gunim.UI) gunim.Intent { s.open(row, all, u); return nil }
+	s.view.OnName = func(at codeview.Pos, u *gunim.UI) gunim.Intent {
+		return s.named(at, u, func(m model.Spot, name string) gunim.Intent { return kit.Follow{At: m, Name: name} })
+	}
+	s.view.OnRest = func(at codeview.Pos, _ *gunim.UI) gunim.Intent {
+		m, _, ok := s.spot(at)
+		if !ok {
+			return nil
+		}
+		return kit.Rest{At: m}
+	}
 	s.view.OnFile = func(file int, u *gunim.UI) gunim.Intent { s.tree.SetCursor(s.row(file), u); return nil }
 	s.tree.Item, s.tree.OnActivate = s.item, s.pick
 	all := widget.Column(s.header(), s.body())
@@ -108,24 +127,17 @@ func (s *Screen) header() gunim.Node {
 	words := widget.Column(title, quiet(about))
 	words.Gap = theme.Fixed[float32](2)
 
-	s.find.Placeholder, s.find.Icon, s.find.KeyHint, s.find.Clearable = "Find in the lines shown", icon.Search, "Ctrl F", true
-	s.find.OnChange = func(text string, u *gunim.UI) gunim.Intent {
-		s.view.Find(text, u)
-		s.showFound(u)
-		return nil
-	}
-	s.found.Color = widget.Placeholder
 	s.progress.Color = widget.Placeholder
 
-	row := widget.Row(back, words, s.progress, widget.NewSized(s.bar, 90, 0), s.found, widget.NewSized(s.find, 290, 0))
-	row.Grow(words, 1)
+	all := []gunim.Node{back, words, s.busy, s.progress, widget.NewSized(s.bar, 90, 0), s.find.Found, widget.NewSized(s.find.Field, 290, 0)}
 	if mr.URL != "" {
 		web := widget.NewIconButton(icon.ExternalLink, "Open in GitLab")
 		web.KeepFocus = true
 		web.OnClick = widget.Sends(Browse{})
-		row = widget.Row(back, words, s.progress, widget.NewSized(s.bar, 90, 0), s.found, widget.NewSized(s.find, 290, 0), web)
-		row.Grow(words, 1)
+		all = append(all, web)
 	}
+	row := widget.Row(all...)
+	row.Grow(words, 1)
 	row.Gap = theme.Fixed[float32](12)
 	box := widget.NewBox(row)
 	box.Padding = theme.Fixed(geom.Insets{Left: 10, Right: 12, Top: 8, Bottom: 8})
@@ -162,7 +174,7 @@ func (s *Screen) set(keep int, u *gunim.UI) {
 		s.progress.Text = "Nothing changed"
 	}
 	s.bar.SetValue(float32(viewed)/float32(max(1, len(s.files))), u)
-	s.showFound(u)
+	s.find.Show(u)
 }
 
 // SetColours shows a file in colour.
@@ -214,46 +226,13 @@ func (s *Screen) next(file int) int {
 	return -1
 }
 
-func (s *Screen) showFound(u *gunim.UI) {
-	s.found.Text = ""
-	if s.find.Text() != "" {
-		s.found.Text = "Nothing found"
-		if at, of := s.view.Found(); of > 0 {
-			s.found.Text = strconv.Itoa(of) + " found"
-			if at > 0 {
-				s.found.Text = fmt.Sprintf("%d of %d", at, of)
-			}
-		}
-	}
-	u.Invalidate()
-}
-
 // KeyFirst implements [gunim.KeyFirst]: the screen's own keys.
 func (s *Screen) KeyFirst(e input.KeyPress, u *gunim.UI) bool {
 	shift := e.Mods.Has(input.ModShift)
-	if e.Mods.Has(input.ModControl) && !e.Mods.Has(input.ModAlt) {
-		if e.Key == input.KeyF {
-			u.Focus(s.find)
-			return true
-		}
-		return false
+	if taken, typing := s.find.Key(e, u); taken || typing {
+		return taken
 	}
-	if u.HasFocus(s.find) {
-		switch e.Key {
-		case input.KeyEnter, input.KeyF3:
-			s.view.FindNext(!shift, u)
-			s.showFound(u)
-			return true
-		case input.KeyEscape:
-			s.find.SetText("", u)
-			s.view.Find("", u)
-			s.showFound(u)
-			u.Focus(s.view)
-			return true
-		}
-		return false
-	}
-	if e.Mods.Has(input.ModAlt) || u.FocusTakesText() {
+	if e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModAlt) || u.FocusTakesText() {
 		return false
 	}
 	file := s.view.TopFile()
@@ -286,14 +265,47 @@ func (s *Screen) KeyFirst(e input.KeyPress, u *gunim.UI) bool {
 		s.set(s.view.Caret().Row, u)
 	case input.KeyY:
 		s.copy(u)
-	case input.KeyF3:
-		s.view.FindNext(!shift, u)
-		s.showFound(u)
+	case input.KeyU:
+		if in := s.named(s.view.Here(), u, func(m model.Spot, name string) gunim.Intent { return kit.Usages{At: m, Name: name} }); in != nil {
+			u.Send(s, in)
+		}
 	default:
 		return false
 	}
 	u.Focus(s.view)
 	return true
+}
+
+// spot is the name at a place in the view, as the application knows it.
+func (s *Screen) spot(at codeview.Pos) (m model.Spot, name string, ok bool) {
+	name, file, old, line, col := s.view.Name(at)
+	if name == "" {
+		return m, "", false
+	}
+	m = model.Spot{Path: s.change.Files[file].New, Old: old, Line: line, Col: col, Len: len(name)}
+	if old {
+		m.Path = s.change.Files[file].Old
+	}
+	return m, name, true
+}
+
+// named asks about the name at a place, or says that there is none.
+func (s *Screen) named(at codeview.Pos, u *gunim.UI, ask func(model.Spot, string) gunim.Intent) gunim.Intent {
+	m, name, ok := s.spot(at)
+	if !ok {
+		kit.Tell(s.toasts, kit.Told{Title: "Click a name first", Kind: widget.ToastInfo}, u)
+		return nil
+	}
+	return ask(m, name)
+}
+
+// about shows what a name is, if the pointer is still on it.
+func (s *Screen) about(a About, u *gunim.UI) {
+	for i, f := range s.change.Files {
+		if a.At.Old && f.Old == a.At.Path || !a.At.Old && f.New == a.At.Path {
+			s.view.ShowCard(codeview.Pos{Row: s.view.RowOf(i, a.At.Old, a.At.Line), Col: a.At.Col}, a.Code, a.Doc, a.Colours, u)
+		}
+	}
 }
 
 // copy puts a reference to the lines selected on the clipboard.
@@ -327,4 +339,8 @@ func Register(w *gunim.Window) {
 		u.FocusFirstLaidOut(s.view)
 	})
 	gunim.RegisterPatch(w, "review", func(s *Screen, c Coloured, u *gunim.UI) { s.SetColours(c, u) })
+	gunim.RegisterPatch(w, "review", func(s *Screen, a About, u *gunim.UI) { s.about(a, u) })
+	gunim.RegisterPatch(w, "review", func(s *Screen, t kit.Told, u *gunim.UI) { kit.Tell(s.toasts, t, u) })
+	gunim.RegisterPatch(w, "review", func(s *Screen, b kit.Busy, _ *gunim.UI) { s.busy.Text = b.Words })
+	gunim.RegisterPatch(w, "review", func(s *Screen, _ kit.Back, u *gunim.UI) { u.FocusFirstLaidOut(s.view) })
 }

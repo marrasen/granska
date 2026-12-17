@@ -159,6 +159,7 @@ type File struct {
 	Folded         bool // only its heading is among the rows
 	Ticked         bool // as viewed
 	Note           string
+	Plain          bool // a file to look things up in: its heading neither folds nor ticks
 }
 
 // changed are the bytes of a and b that differ: what is left between their common start and end, widened to whole words.

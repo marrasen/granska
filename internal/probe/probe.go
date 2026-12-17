@@ -263,13 +263,12 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) {
 				break
 			}
 			if l.name == "Go" && run.tree == first {
-				need := goLine(filepath.Join(run.tree, filepath.FromSlash(root), "go.mod"))
 				r.doing("Go for this project")
-				goroot, err := dir.Go(ctx, need)
-				if !r.line("Go for this project", err, "go.mod says %s, read with %s", need, filepath.Base(goroot)) {
+				t, err := dir.GoTools(ctx, filepath.Join(run.tree, filepath.FromSlash(root)))
+				if !r.line("Go for this project", err, "go.mod says %s, read with %s", t.Need, filepath.Base(t.Root)) {
 					break
 				}
-				s.Env = append(s.Env, "PATH="+filepath.Join(goroot, "bin")+string(filepath.ListSeparator)+os.Getenv("PATH"))
+				s.Env = append(s.Env, "PATH="+filepath.Join(t.Root, "bin")+string(filepath.ListSeparator)+os.Getenv("PATH"))
 				r.modules(ctx, s, filepath.Join(run.tree, filepath.FromSlash(root)))
 			}
 			r.doing(l.name + ", " + run.what)
@@ -303,11 +302,7 @@ func Go(ctx context.Context, rp repo.Repo, base, head, self, work string, w, liv
 	}
 	l := languages[0]
 	files := slices.DeleteFunc(append(changed, all...), func(f string) bool { return !l.has(f) })
-	mods, err := modcache(ctx, work)
-	if err != nil {
-		return err
-	}
-	s := proc.Spec{Kind: proc.GoLookup, Path: self, Args: []string{"goserver"}, Env: []string{"GOMODCACHE=" + mods}}
+	var s proc.Spec
 	for i, what := range []string{"Go, first MR", "Go, next MR", "Go, the same MR again"} {
 		tree := filepath.Join(work, fmt.Sprint(min(i, 1)+1), "head")
 		if i < 2 {
@@ -328,12 +323,11 @@ func Go(ctx context.Context, rp repo.Repo, base, head, self, work string, w, liv
 			if err != nil {
 				return err
 			}
-			need := goLine(filepath.Join(at, "go.mod"))
-			goroot, err := servers.Dir(filepath.Join(cache, "granska", "servers")).Go(ctx, need)
-			if !r.line("Go for this project", err, "go.mod says %s, read with %s", need, filepath.Base(goroot)) {
+			t, err := servers.Dir(filepath.Join(cache, "granska", "servers")).GoTools(ctx, at)
+			if !r.line("Go for this project", err, "go.mod says %s, read with %s", t.Need, filepath.Base(t.Root)) {
 				return nil
 			}
-			s.Env = append(s.Env, "PATH="+filepath.Join(goroot, "bin")+string(filepath.ListSeparator)+os.Getenv("PATH"))
+			s = t.Server(self)
 		}
 		r.doing(what)
 		t, err := try(ctx, s, at, spots)
@@ -347,17 +341,6 @@ func Go(ctx context.Context, rp repo.Repo, base, head, self, work string, w, liv
 func modcache(ctx context.Context, dir string) (string, error) {
 	out, err := proc.Run(ctx, proc.Spec{Kind: proc.GoDownload, Dir: dir, Path: "go", Args: []string{"env", "GOMODCACHE"}})
 	return strings.TrimSpace(string(out)), err
-}
-
-// goLine is the version of Go that a go.mod asks for.
-func goLine(file string) string {
-	b, _ := os.ReadFile(file)
-	for line := range strings.Lines(string(b)) {
-		if f := strings.Fields(line); len(f) > 1 && f[0] == "go" {
-			return f[1]
-		}
-	}
-	return ""
 }
 
 // reading compares two ways to the text of 300 files: through git, and from a checkout nobody has read yet, where a

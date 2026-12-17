@@ -47,7 +47,7 @@ var everywhere = []string{
 	"ProgramData", "ProgramFiles", "ProgramFiles(x86)", "TEMP", "TMP", "PATHEXT", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
 }
 
-var ssh = []string{"PATH", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GIT_SSH", "GIT_SSH_COMMAND"}
+var ssh = []string{"SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO", "PATH", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GIT_SSH", "GIT_SSH_COMMAND"}
 
 var table = map[Kind]struct{ through, set []string }{
 	Tool:     {through: []string{"PATH"}},

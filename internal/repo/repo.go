@@ -48,18 +48,42 @@ func (r Remote) login() ([]string, error) {
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
 		return nil, fmt.Errorf("%q is not an address a token is for", r.Address)
 	}
-	settings := [][2]string{
-		{"http." + u.Scheme + "://" + u.Host + "/.extraHeader", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("oauth2:"+r.Token))},
+	return settings([][2]string{
+		{"http." + u.Scheme + "://" + u.Host + "/.extraHeader", "Authorization: " + r.Basic()},
 		{"http.followRedirects", "false"},
 		{"credential.helper", ""}, // none of the user's, which could open a window to ask
 		// A user's own rule may turn https into ssh, as is common for Go's private modules. The longest rule wins.
 		{"url." + r.Address + ".insteadOf", r.Address},
+	}), nil
+}
+
+// Basic is the token as a web server's login.
+func (r Remote) Basic() string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte("oauth2:"+r.Token))
+}
+
+// LetIn is the environment in which a program that runs git, such as go, gets in with the token to the repositories on the
+// same server whose paths start with one of groups, such as "team". Others it reaches with the user's own settings.
+func (r Remote) LetIn(groups []string) ([]string, error) {
+	u, err := url.Parse(r.Address)
+	if err != nil || u.Scheme != "https" || u.Host == "" || r.Token == "" {
+		return nil, fmt.Errorf("no token for %q", r.Address)
 	}
-	env := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(len(settings))}
-	for i, s := range settings {
+	at := "https://" + u.Host + "/"
+	all := [][2]string{{"http." + at + ".extraHeader", "Authorization: " + r.Basic()}, {"http." + at + ".followRedirects", "false"}}
+	for _, g := range groups {
+		all = append(all, [2]string{"url." + at + g + "/.insteadOf", at + g + "/"})
+	}
+	return settings(all), nil
+}
+
+// settings are git settings as an environment, where they win over those in files.
+func settings(all [][2]string) []string {
+	env := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(len(all))}
+	for i, s := range all {
 		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, s[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, s[1]))
 	}
-	return env, nil
+	return env
 }
 
 // ssh is the setting that has ssh fail where it would ask something, such as for a passphrase, since nobody sees it.
@@ -132,6 +156,19 @@ func Clone(ctx context.Context, from Remote, dir, reference string, progress fun
 	return r, os.Rename(part, dir)
 }
 
+// Share is a clone in dir of a repository on this computer that borrows its content, so that checkouts can be made
+// without a change to the repository itself. One made before sees new commits too, and is used again.
+func (r Repo) Share(ctx context.Context, dir string) (Repo, error) {
+	if _, err := local(ctx, dir, "rev-parse", "--git-dir"); err == nil {
+		return Repo{Dir: dir}, nil
+	}
+	if err := errors.Join(os.RemoveAll(dir), os.MkdirAll(filepath.Dir(dir), 0o755)); err != nil {
+		return r, err
+	}
+	_, err := local(ctx, r.Dir, "clone", "--quiet", "--bare", "--shared", "--no-tags", "--", r.Dir, dir)
+	return Repo{Dir: dir}, err
+}
+
 var sha = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // Fetch gets commits by their full names. GitLab still hands them out after it has deleted a merge request's refs. A
@@ -181,14 +218,17 @@ func (r Repo) Checkout(ctx context.Context, dir, commit string) error {
 	if !sha.MatchString(commit) {
 		return fmt.Errorf("%q is not a commit's full name", commit)
 	}
-	var err error
-	if _, gone := os.Stat(filepath.Join(dir, ".git")); gone != nil {
-		_, err = local(ctx, r.Dir, "worktree", "add", "--quiet", "--force", "--detach", dir, commit)
-	} else {
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	if err == nil {
 		_, err = local(ctx, dir, "checkout", "--quiet", "--force", "--detach", commit)
 	}
-	if err != nil {
-		return err
+	if err != nil { // there is none, or it can't be mended, as when the clone was made anew
+		if err := r.Remove(ctx, dir); err != nil {
+			return err
+		}
+		if _, err := local(ctx, r.Dir, "worktree", "add", "--quiet", "--force", "--detach", dir, commit); err != nil {
+			return err
+		}
 	}
 	files, err := r.Files(ctx, commit)
 	if err != nil {

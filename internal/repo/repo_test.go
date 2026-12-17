@@ -125,3 +125,30 @@ func TestTokenGoesToItsServerOnly(t *testing.T) {
 		t.Errorf("the server was asked with %q, another with %q", asked, strays)
 	}
 }
+
+// Other programs' git gets the token for GitLab only, and past a rule of the user's that turns https into ssh.
+func TestLetInToItsServerOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[url \"git@git.invalid:\"]\n\tinsteadOf = https://git.invalid/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env, err := Remote{Address: "https://git.invalid/team/app.git", Token: "secret"}.LetIn([]string{"team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		out, _ := proc.Run(context.Background(), proc.Spec{Kind: proc.GitFetch, Dir: home, Path: "git", Env: env, Args: args})
+		return strings.TrimSpace(string(out))
+	}
+	if got := git("ls-remote", "--get-url", "https://git.invalid/team/log"); got != "https://git.invalid/team/log" {
+		t.Errorf("git goes to %s", got)
+	}
+	for at, want := range map[string]bool{"https://git.invalid/team/log": true, "https://git.invalid.evil.invalid/team/log": false, "http://git.invalid/team/log": false} {
+		if got := git("config", "--get-urlmatch", "http.extraHeader", at); (got != "") != want {
+			t.Errorf("%s is sent %q", at, got)
+		}
+	}
+}

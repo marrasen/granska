@@ -1,6 +1,8 @@
 // Package model holds the plain values that the parts, the flows and the screens hand each other.
 package model
 
+import "unicode/utf8"
+
 // MR is a merge request, or a change between two commits of a local repository, which has no Server.
 type MR struct {
 	Server  string // such as https://gitlab.example.com
@@ -22,4 +24,46 @@ type Place struct {
 	Path        string
 	First, Last int
 	Code        string
+	Library     bool // not of the project, so that no commit has it
+}
+
+// Spot is a name in a file: one of the repository, as it is before or after a change, or one outside it, such as of a
+// library. Line and Col count from 0, Col and Len in bytes.
+type Spot struct {
+	Path           string // in the repository, with slashes, or the whole path on this computer
+	Outside        bool   // of the repository
+	Old            bool   // as it is before the change
+	Line, Col, Len int
+}
+
+// Point is a name in a file on this computer as language servers count: Col and Len are in UTF-16 units.
+type Point struct {
+	File           string
+	Line, Col, Len int
+}
+
+// Units is the UTF-16 column of byte col in line, and Bytes the way back.
+func Units(line string, col int) int {
+	n := 0
+	for _, r := range line[:min(col, len(line))] {
+		n++
+		if r >= 0x10000 {
+			n++
+		}
+	}
+	return n
+}
+
+// Bytes is the byte of UTF-16 column col in line.
+func Bytes(line string, col int) int {
+	i := 0
+	for i < len(line) && col > 0 {
+		r, size := utf8.DecodeRuneInString(line[i:])
+		col--
+		if r >= 0x10000 {
+			col--
+		}
+		i += size
+	}
+	return i
 }

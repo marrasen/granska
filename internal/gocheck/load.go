@@ -30,7 +30,7 @@ type view struct {
 	setting
 	packages map[string]*pkg
 	byFile   map[string][]*pkg
-	whole    bool // has every package of the project, tests included
+	whole    map[string]bool // the modules, by folder, whose every package is here, tests included
 }
 
 // pkg is a package as `go list` describes it, and what has been read of it.
@@ -106,7 +106,7 @@ func (e *Engine) find(ctx context.Context, file string) (*view, *pkg, error) {
 		tried[s] = true
 		v := e.views[s]
 		if v == nil {
-			v = &view{setting: s, packages: map[string]*pkg{}, byFile: map[string][]*pkg{}}
+			v = &view{setting: s, packages: map[string]*pkg{}, byFile: map[string][]*pkg{}, whole: map[string]bool{}}
 			e.views[s] = v
 			e.latest = append(e.latest, v)
 		}
@@ -141,6 +141,57 @@ func (e *Engine) use(v *view) {
 		delete(e.views, old.setting)
 		e.read = slices.DeleteFunc(e.read, func(r *reading) bool { return r.v == old })
 	}
+}
+
+// all adds every package of the module that file is in, or of all the modules its go.work names.
+func (e *Engine) all(ctx context.Context, v *view, file string) error {
+	dir := filepath.Dir(file)
+	for at := dir; e.inside(at); at = filepath.Dir(at) {
+		if _, err := os.Stat(filepath.Join(at, "go.mod")); err == nil {
+			dir = at
+			break
+		}
+	}
+	if v.whole[dir] {
+		return nil
+	}
+	if err := e.list(ctx, v, dir, true, "work"); err != nil {
+		return err
+	}
+	v.whole[dir] = true
+	return nil
+}
+
+// Missing is the answer where code needs packages that aren't on this computer.
+type Missing struct{ Packages []string }
+
+func (m *Missing) Error() string {
+	if len(m.Packages) == 1 {
+		return m.Packages[0] + " isn't on this computer"
+	}
+	return fmt.Sprintf("%s and %d more packages aren't on this computer", m.Packages[0], len(m.Packages)-1)
+}
+
+// missing are the packages that aren't on this computer among all that some import.
+func (v *view) missing(some ...*pkg) (out []string) {
+	seen := map[*pkg]bool{}
+	var walk func(*pkg)
+	walk = func(p *pkg) {
+		if seen[p] {
+			return
+		}
+		if seen[p] = true; p.Dir == "" && p.ImportPath != "C" {
+			out = append(out, p.ImportPath)
+		}
+		for _, q := range v.imports(p) {
+			walk(q)
+		}
+	}
+	for _, p := range some {
+		walk(p)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (e *Engine) inside(file string) bool {

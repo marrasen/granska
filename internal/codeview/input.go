@@ -145,10 +145,14 @@ func (v *View) Handle(e input.Event, u *gunim.UI) bool {
 		v.y.Animate(y, m)
 		v.x.Animate(x, m)
 		v.noteTop(u)
+		v.drop(u)
 	case input.PointerDown:
+		v.drop(u)
 		return v.press(e, u)
 	case input.PointerMove:
+		moved := v.inside && v.pointer != e.Pos
 		v.pointer, v.inside = e.Pos, true
+		v.look(e.Mods, moved, u)
 		i, ok := v.hitRow(e.Pos)
 		if !ok {
 			i = -1
@@ -161,10 +165,22 @@ func (v *View) Handle(e input.Event, u *gunim.UI) bool {
 		v.over = Pos{i, 0}
 	case input.PointerLeave:
 		v.inside = false
+		v.link = span{}
+		v.drop(u)
 	case input.PointerUp:
 		v.held = false
 	case input.KeyPress:
+		if e.Key == input.KeyLeftControl || e.Key == input.KeyRightControl || e.Key == input.KeyLeftSuper || e.Key == input.KeyRightSuper {
+			v.look(input.ModControl, false, u)
+			u.Invalidate()
+			return false
+		}
+		v.drop(u)
 		return v.key(e, u)
+	case input.KeyRelease:
+		v.link = span{}
+		u.Invalidate()
+		return false
 	default:
 		return false
 	}
@@ -179,6 +195,9 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 	}
 	switch r := v.rows[i]; r.Op {
 	case Head:
+		if v.files[r.File].Plain {
+			return true
+		}
 		if e.Pos.X >= v.view.W-v.tickW() {
 			run(v, v.OnTick, int(r.File), u)
 		} else {
@@ -197,6 +216,12 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 	at := v.posAt(e.Pos)
 	line := v.Line(at.Row)
 	switch {
+	case v.OnName != nil && v.nameAt(e.Pos).row >= 0 && (e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModSuper)):
+		v.anchor, v.caret = at, at
+		v.link = span{}
+		run(v, v.OnName, at, u)
+		u.Invalidate()
+		return true
 	case e.Pos.X < v.gutter || e.Clicks >= 3: // the whole line
 		if v.caret = (Pos{at.Row, len(line)}); !e.Mods.Has(input.ModShift) {
 			v.anchor = Pos{at.Row, 0}
@@ -263,6 +288,10 @@ func (v *View) key(e input.KeyPress, u *gunim.UI) bool {
 			if in := v.OnGap(v.caret.Row, e.Mods.Has(input.ModShift), u); in != nil {
 				u.Send(v, in)
 			}
+			return true
+		}
+		if v.OnName != nil {
+			run(v, v.OnName, v.Here(), u)
 			return true
 		}
 		return false

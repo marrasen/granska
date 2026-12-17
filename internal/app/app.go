@@ -10,13 +10,16 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"github.com/marrasen/granska/internal/codeview"
+	"github.com/marrasen/granska/internal/flow/browse"
 	flow "github.com/marrasen/granska/internal/flow/review"
 	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/repo"
 	"github.com/marrasen/granska/internal/store"
+	"github.com/marrasen/granska/internal/ui/code"
 	"github.com/marrasen/granska/internal/ui/review"
 	"github.com/marrasen/granska/internal/ui/start"
 	"github.com/marrasen/gunim"
@@ -41,17 +44,31 @@ type app struct {
 	settings store.Settings
 	state    start.State
 	review   *flow.Flow
+	browse   *browse.Flow
 	opened   chan opened
 	stop     context.CancelFunc // ends the work on what is being opened, or on what is open
 	turn     int                // counts what was asked to be opened, so that an answer come too late is known
 	o        Options
+
+	inCode   bool // the code screen lies over the change
+	looked   chan looked
+	lookTurn int
+	lookStop context.CancelFunc // ends the lookup at hand
+	restStop context.CancelFunc // ends the one for the name the pointer rests on
+	again    func()             // the last lookup, once more
+}
+
+// work is a change ready to show and to look around in.
+type work struct {
+	review *flow.Flow
+	browse *browse.Flow
 }
 
 // opened is the end of opening a change, or word of how far it has come.
 type opened struct {
-	turn      int
-	doing     string
-	review    *flow.Flow
+	turn  int
+	doing string
+	work
 	err       error
 	needToken bool
 }
@@ -63,7 +80,8 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), stop: func() {}, o: o}
+	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), stop: func() {}, o: o,
+		looked: make(chan looked), lookStop: func() {}, restStop: func() {}}
 	if a.settings, err = a.store.Settings(); err != nil {
 		return fmt.Errorf("reading the settings: %w", err)
 	}
@@ -82,6 +100,7 @@ func Run(ctx context.Context, o Options) error {
 		}
 		start.Register(w)
 		review.Register(w)
+		code.Register(w)
 		a.client, a.window = w.Client(), w
 		return a.serve(ctx)
 	})
@@ -101,7 +120,10 @@ func look(g *gunim.App) theme.Theme {
 }
 
 func (a *app) serve(ctx context.Context) error {
-	defer func() { a.stop() }()
+	defer func() {
+		a.stop()
+		a.endLooking()
+	}()
 	if a.o.Measure != nil {
 		if pause(ctx, 2*time.Second) == nil {
 			a.measured("an empty window")
@@ -110,7 +132,7 @@ func (a *app) serve(ctx context.Context) error {
 	a.state = start.State{Address: a.settings.Last, Folder: a.settings.Folder}
 	switch {
 	case a.o.Local != nil:
-		a.open(ctx, func(ctx context.Context, say func(string)) (*flow.Flow, error) { return a.local(ctx, a.o.Local) })
+		a.open(ctx, func(ctx context.Context, say func(string)) (work, error) { return a.local(ctx, a.o.Local) })
 	case a.o.Address != "":
 		a.state.Address = a.o.Address
 		a.openMR(ctx, start.Open{Address: a.o.Address, Folder: a.settings.Folder})
@@ -131,6 +153,12 @@ func (a *app) serve(ctx context.Context) error {
 			if err := a.hear(ctx, e.Intent); err != nil {
 				return err
 			}
+		case l := <-a.looked:
+			if l.turn == a.lookTurn {
+				if err := a.arrive(l); err != nil {
+					return err
+				}
+			}
 		case d := <-a.opened:
 			if d.turn == a.turn {
 				if err := a.show(ctx, d); err != nil {
@@ -142,6 +170,9 @@ func (a *app) serve(ctx context.Context) error {
 }
 
 func (a *app) hear(ctx context.Context, in gunim.Intent) error {
+	if done, err := a.hearCode(ctx, in); done {
+		return err
+	}
 	switch in := in.(type) {
 	case start.Open:
 		a.openMR(ctx, in)
@@ -173,6 +204,9 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		return a.client.OpenLink(a.review.Change.MR.URL)
 	case review.Leave:
 		a.stop()
+		a.lookStop()
+		a.restStop()
+		go a.browse.Close() // apart, as it waits for a lookup to end
 		a.state.Working, a.state.Error = "", ""
 		return errors.Join(a.client.Unmount("review"), a.client.Mount(gunim.Root, "start", "start", a.state))
 	default:
@@ -189,11 +223,14 @@ func (a *app) show(ctx context.Context, d opened) error {
 		}
 		return a.client.Update("start", a.state)
 	}
-	a.review, a.state.Working, a.state.Error, a.state.NeedToken = d.review, "", "", false
+	a.review, a.browse, a.state.Working, a.state.Error, a.state.NeedToken = d.review, d.browse, "", "", false
 	if err := errors.Join(a.client.Mount(gunim.Root, "review", "review", d.review.Change, "review"), a.client.Unmount("start")); err != nil {
 		return err
 	}
 	ctx, a.stop = context.WithCancel(ctx)
+	if b := d.browse; slices.ContainsFunc(d.review.Change.Files, func(f flow.File) bool { return filepath.Ext(f.Path()) == ".go" }) {
+		go func() { _ = b.Prepare(ctx) }() // what goes wrong is told when it is needed
+	}
 	go func() {
 		err := review.Colour(ctx, d.review.Change, func(c review.Coloured) error { return a.client.Patch("review", c) })
 		if a.o.Measure != nil && err == nil {
@@ -213,7 +250,7 @@ func (a *app) show(ctx context.Context, d opened) error {
 }
 
 // open does work apart from the window and shows what comes of it.
-func (a *app) open(ctx context.Context, work func(ctx context.Context, say func(string)) (*flow.Flow, error)) {
+func (a *app) open(ctx context.Context, do func(ctx context.Context, say func(string)) (work, error)) {
 	a.stop()
 	a.turn++
 	turn := a.turn
@@ -227,10 +264,19 @@ func (a *app) open(ctx context.Context, work func(ctx context.Context, say func(
 		}
 	}
 	go func() {
-		r, err := work(ctx, func(s string) { tell(opened{doing: s}) })
+		w, err := do(ctx, func(s string) { tell(opened{doing: s}) })
 		var refused *gitlab.Error
-		tell(opened{review: r, err: err, needToken: errors.As(err, &refused) && refused.Token() || errors.Is(err, repo.ErrToken)})
+		tell(opened{work: w, err: err, needToken: errors.As(err, &refused) && refused.Token() || errors.Is(err, repo.ErrToken)})
 	}()
+}
+
+// endLooking ends the lookups and the servers that answer them.
+func (a *app) endLooking() {
+	a.lookStop()
+	a.restStop()
+	if a.browse != nil {
+		a.browse.Close()
+	}
 }
 
 func (a *app) shoot(ctx context.Context) error {

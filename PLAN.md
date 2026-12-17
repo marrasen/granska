@@ -5,7 +5,8 @@ the MR as reviewed by hand, also after it has merged. Built in Go on [gunim](htt
 "granska" is Swedish for "to review" and a working name.
 
 Status, 2026-12-17: the probe (step 0) has run on the laptop twice, and its numbers are in section 7. Step 1 is written: it
-opens an MR and shows its diff, and works on the laptop with the real GitLab.
+opens an MR and shows its diff, and works on the laptop with the real GitLab. Step 2 is written for Go and has not been used
+on the laptop yet. TypeScript and PHP are next.
 
 Known about the setup: the laptop runs Windows with 32 GB, of which about 6 GB is free on a normal day. GitLab is 19.6, Free
 tier, self-hosted, and its hostname has no part that is exactly `gitlab`. Projects are in Go, TypeScript/React and PHP.
@@ -77,16 +78,16 @@ Main keys. `Enter` or ctrl+click: go to definition. `u`: usages. `Alt+Left`: bac
   gopls did, save that a package's name leads to the package instead of to the import line. On 1,200 names it missed no usage gopls has,
   and it also counts calls through an interface such as `testing.TB`. Whole packages' usages are left out.
 
-  | First jump | gopls on the server, 400k lines | gopls on the laptop, your own repo | Own engine, on the server, 4 processors |
-  |-|-|-|-|
-  | Repo never seen before | 6 s, peak 0.8 to 1.1 GB | 10.2 s | 0.2 to 0.6 s |
-  | Newly opened MR | 2.0 s | **6.0 s** | 0.2 to 0.6 s |
-  | MR opened before | 0.6 s | 1.2 s | 0.2 to 0.6 s |
-  | Memory, settled | 0.4 to 0.6 GB | 0.3 to 0.4 GB | 0.1 GB, 0.4 GB after a thousand lookups |
+  | First jump | gopls on the server, 400k lines | gopls on the laptop, your own repo | Own engine, on the server, 4 processors | Own engine, on the laptop |
+  |-|-|-|-|-|
+  | Repo never seen before | 6 s, peak 0.8 to 1.1 GB | 10.2 s | 0.2 to 0.6 s | 5.8 s, with everything new to Windows |
+  | Newly opened MR | 2.0 s | **6.0 s** | 0.2 to 0.6 s | **0.5 s** |
+  | MR opened before | 0.6 s | 1.2 s | 0.2 to 0.6 s | 0.45 s |
+  | Memory, settled | 0.4 to 0.6 GB | 0.3 to 0.4 GB | 0.1 GB, 0.4 GB after a thousand lookups | 0.13 GB |
 
-  The limit was: switch if a newly opened MR takes over 2.5 s on the laptop, or gopls settles above 700 MB. The laptop may be
-  about 3 times slower for our engine too, so `granska measure go <MR URL>` measures that before the screens are built on it. Ours speaks LSP as well, so
-  gopls stays as the fallback and nothing else changes. The symbol index answers while either starts.
+  The limit was: switch if a newly opened MR takes over 2.5 s on the laptop, or gopls settles above 700 MB. Later
+  jumps take about 1 ms on the laptop and usages 0.2 to 0.8 s (`granska measure go <MR URL>`). Ours speaks LSP as well, so
+  gopls stays as the fallback and nothing else changes.
 - **Where `codeview` and the tokenizer live.** They belong in gunim, but gunim is public and its API would be pinned while
   it still moves. They start here as packages that import only gunim and the standard library, and move when the API has
   been still for a while.
@@ -170,13 +171,13 @@ downloading modules or installing packages is a button, never automatic. In test
 through plain `claude -p` (hooks, `.mcp.json`), Go (`toolchain` line, cgo), pnpm, typescript-language-server and PHPantom.
 
 **One package, `proc`, starts every program,** from one table: program, variables let through, variables set. No other package
-may import `os/exec`. The GitLab token reaches one child process, `git` while it clones or fetches: through its environment, never its arguments or
-a file, and only for GitLab's own address. Redirects to another server are refused. The rows that matter:
+may import `os/exec`. The GitLab token reaches two child processes, through their environment, never their arguments or a file: `git` while it
+clones or fetches, and `go mod download`, on a click, for modules that are kept on GitLab. Both send it to GitLab's own address only. Redirects to another server are refused. The rows that matter:
 
 | Program | Rule |
 |-|-|
 | Go lookups, gopls | A Go that is new enough, first on `PATH`. `GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=off GOENV=off GOFLAGS=`, plus `PATH`, `HOME` and the module cache's path |
-| Go downloads, on a click | Your own `GOPROXY`, `GOPRIVATE` and SSH, read with `go env` outside the MR's folder. Otherwise private module names would go to the public proxy |
+| Go downloads, on a click | Your own `GOPROXY`, `GOPRIVATE` and SSH, read with `go env` outside the MR's folder, and GitLab's host counted as private. Otherwise private module names would go to the public proxy. For modules on GitLab, go and its git log in with the token (`GOAUTH` runs `granska goauth`), also where a rule of yours turns https into SSH |
 | Every program on Windows | `SystemRoot`, `USERPROFILE`, `LOCALAPPDATA` and `TEMP` take the place of `HOME` |
 | PHPantom | Empty `PATH`, and **`.phpantom.toml` is deleted from `head/` and `base/`**. A planted one ran its own commands without any file being opened. Without it, nothing ran |
 | TypeScript | Empty `PATH`. Its "don't install types" setting did not stop it from starting `npm` |
@@ -297,7 +298,7 @@ changed words, expandable context, viewed files, find in file, copy reference. A
 `granska diff <repo> <base> <head>` does the same for any local repo.
 *Done when:* you have read three real MRs in it, and a 300-file change meets section 7 on the laptop.
 
-**2. Look around** (3,500, with our own Go engine). Definition, usages, hover, the trail, symbol and text search, for Go, TypeScript and PHP, from
+**2. Look around** (3,500, with our own Go engine). Written for Go, save symbol and text search. Definition, usages, hover, the trail, symbol and text search, for Go, TypeScript and PHP, from
 added and removed lines, and on into dependencies.
 *Done when:* from 20 places in one Go, one TypeScript and one PHP repo of yours, every jump lands right or says it is a guess. From here on it can
 replace the detour through GoLand.

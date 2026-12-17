@@ -40,6 +40,7 @@ var (
 	GapFill  = theme.Color("diff.gap", rgba(0x2f6fe01c))
 	FindFill = theme.Color("diff.find", rgba(0xe3b34138))
 	FindHere = theme.Color("diff.find.here", rgba(0xe3b34178))
+	CardFill = theme.Color("diff.card", rgba(0x1b1f29ff))
 	HeadRoom = theme.Length("diff.head.room", 20) // what a heading takes over a line of code
 )
 
@@ -49,7 +50,7 @@ var Light = []theme.Entry{
 	theme.Set(AddWord, rgba(0x2ea04355)), theme.Set(DelWord, rgba(0xf8514948)),
 	theme.Set(AddInk, rgba(0x1a7f37ff)), theme.Set(DelInk, rgba(0xcf222eff)),
 	theme.Set(HeadFill, rgba(0xe9edf4ff)), theme.Set(HeadEdge, rgba(0xd0d7e2ff)),
-	theme.Set(GapFill, rgba(0x2f6fe014)),
+	theme.Set(GapFill, rgba(0x2f6fe014)), theme.Set(CardFill, rgba(0xffffffff)),
 }
 
 // key names a line of a file, whatever row it is on.
@@ -206,6 +207,7 @@ func (v *View) Paint(p *paint.Painter, f gunim.Frame, box geom.Size, _ gunim.Chi
 		}
 		v.paintHead(p, th, top, y, box.W, true)
 	}
+	v.paintCard(p, th)
 	if len(v.laid) > 1000 {
 		for k, l := range v.laid {
 			if l.seen+120 < v.frame {
@@ -271,10 +273,10 @@ func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, siz
 			p.RRect(geom.Rc(0, y, w, v.line), 0, paint.Solid(widget.CodeLineFill.Get(th)))
 		}
 		if r.Old >= 0 {
-			number(r.Old, v.digits*v.col+v.col, y+lift, faint(quiet, full))
+			number(r.Old, v.oldEnd(), y+lift, faint(quiet, full))
 		}
 		if r.New >= 0 {
-			number(r.New, 2*v.digits*v.col+2*v.col, y+lift, faint(quiet, full))
+			number(r.New, v.gutter-2*v.col, y+lift, faint(quiet, full))
 		}
 		if sign != "" {
 			face.Shape(sign, size).Paint(p, geom.Pt(v.gutter-1.5*v.col, y+lift), faint(ink, full))
@@ -335,6 +337,9 @@ func (v *View) paintCode(p *paint.Painter, th *theme.Live, face *text.Face, size
 		if l == nil {
 			continue
 		}
+		if i == v.link.row && v.link.to > 0 {
+			v.paintLink(p, th, l, v.drawnY(i)-off)
+		}
 		tint := float32(1)
 		if v.tinting[v.rows[i].File] {
 			tint = v.tint.Value()
@@ -374,6 +379,9 @@ func (v *View) paintHead(p *paint.Painter, th *theme.Live, file int32, y, w floa
 	if fl.Folded {
 		ic = icon.ChevronRight
 	}
+	if fl.Plain {
+		ic = icon.File
+	}
 	widget.PaintIcon(p, th, ic, geom.Rc(8, mid-s/2, s, s), quiet)
 	x, room := 14+s, w-v.tickW()-16
 	put := func(f *text.Face, words string, c color.NRGBA) {
@@ -401,6 +409,9 @@ func (v *View) paintHead(p *paint.Painter, th *theme.Live, file int32, y, w floa
 	}
 	if fl.Deleted > 0 {
 		put(face, "−"+strconv.Itoa(fl.Deleted), DelInk.Get(th))
+	}
+	if fl.Plain {
+		return
 	}
 	ic, c := icon.Square, quiet
 	if fl.Ticked {

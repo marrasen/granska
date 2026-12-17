@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/proc"
 )
 
@@ -67,29 +68,42 @@ func (s *Server) Stop() {
 	s.Process.Stop()
 }
 
-// Place is a spot in a file on disk: a line and a byte in it, both from 0.
+// Place is a spot in a file on disk: a line from 0, and in it a byte, or as the protocol counts a UTF-16 unit.
 type Place struct {
 	File      string
 	Line, Col int
+	Units     int // in place of Col, where it isn't 0
 }
 
-func (s *Server) at(p Place) (map[string]any, error) {
-	b, err := os.ReadFile(p.File)
-	if err != nil {
-		return nil, err
-	}
-	n := 0
-	for line := range bytes.Lines(b) {
-		if n == p.Line {
-			col := min(p.Col, len(line))
-			return map[string]any{
-				"textDocument": map[string]string{"uri": URI(p.File)},
-				"position":     Position{Line: p.Line, Character: UTF16(string(line), col)},
-			}, nil
+func at(p Place) (map[string]any, error) {
+	column := p.Units
+	if p.Col > 0 {
+		b, err := os.ReadFile(p.File)
+		if err != nil {
+			return nil, err
 		}
-		n++
+		n := 0
+		for line := range bytes.Lines(b) {
+			if n == p.Line {
+				column = model.Units(string(line), p.Col)
+				break
+			}
+			n++
+		}
+		if n != p.Line {
+			return nil, fmt.Errorf("%s has no line %d", p.File, p.Line+1)
+		}
 	}
-	return nil, fmt.Errorf("%s has no line %d", p.File, p.Line+1)
+	return map[string]any{"textDocument": map[string]string{"uri": URI(p.File)}, "position": Position{Line: p.Line, Character: column}}, nil
+}
+
+// Ask puts a question about a place to the server.
+func (s *Server) Ask(ctx context.Context, method string, p Place, answer any) error {
+	q, err := at(p)
+	if err != nil {
+		return err
+	}
+	return s.Call(ctx, method, q, answer)
 }
 
 // Definition says where the name at p is declared.
@@ -103,7 +117,7 @@ func (s *Server) References(ctx context.Context, p Place) ([]Location, error) {
 }
 
 func (s *Server) locations(ctx context.Context, method string, p Place, with map[string]any) ([]Location, error) {
-	q, err := s.at(p)
+	q, err := at(p)
 	if err != nil {
 		return nil, err
 	}

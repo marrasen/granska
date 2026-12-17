@@ -145,7 +145,10 @@ func (e *Engine) at(ctx context.Context, at Place) (n name, err error) {
 			return n, ErrNothing
 		}
 		if n.what == nil {
-			return n, fmt.Errorf("can't tell what %s is. A package it needs may not be here", n.ident.Name)
+			if gone := v.missing(p); len(gone) > 0 {
+				return n, &Missing{gone}
+			}
+			return n, fmt.Errorf("can't tell what %s is", n.ident.Name)
 		}
 		return n, nil
 	}
@@ -190,7 +193,7 @@ func (n name) packagePlace() (Place, error) {
 	}
 	p := n.v.packages[path]
 	if p == nil || len(p.GoFiles) == 0 {
-		return Place{}, fmt.Errorf("%s isn't on this computer", n.path)
+		return Place{}, &Missing{[]string{n.path}}
 	}
 	best := 0
 	for i, f := range p.GoFiles {
@@ -254,12 +257,11 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 	home := filepath.Dir(declared.File)
 	local := !ast.IsExported(n.what.Name()) || n.what.Parent() != nil && n.what.Pkg() != nil && n.what.Parent() != n.what.Pkg().Scope()
 	v := n.v
-	if !v.whole {
-		// "work" is every package of the project's module, or of all in its go.work.
-		if err := e.list(ctx, v, filepath.Dir(at.File), true, "work"); err != nil {
+	// Asked from inside a dependency, the project's usages are of what was listed before.
+	if e.inside(at.File) {
+		if err := e.all(ctx, v, at.File); err != nil {
 			return nil, nil, err
 		}
-		v.whole = true
 	}
 	inTests := map[string]bool{} // packages whose copy made for tests holds all the plain one does
 	for _, p := range v.packages {
@@ -272,7 +274,9 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 	for _, p := range v.packages {
 		switch {
 		case p.Dir == "":
-			missing = append(missing, p.ImportPath)
+			if p.ImportPath != "C" {
+				missing = append(missing, p.ImportPath)
+			}
 		case !p.ours && !e.inside(p.Dir) && same(p.Dir) != same(home), strings.HasSuffix(p.ImportPath, ".test"),
 			p.ForTest != "" && p.ForTest != strings.TrimSuffix(p.name(), "_test"), p.ForTest == "" && inTests[p.name()],
 			local && same(p.Dir) != same(home):

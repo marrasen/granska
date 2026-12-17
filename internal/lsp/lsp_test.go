@@ -3,6 +3,8 @@ package lsp
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/marrasen/granska/internal/model"
 )
 
 func TestParseLocations(t *testing.T) {
@@ -23,10 +25,10 @@ func TestParseLocations(t *testing.T) {
 func TestColumns(t *testing.T) {
 	const line = "å := \"😀\" + x"
 	at := len(line) - 1 // the x: å is 2 bytes and 1 unit, the face 4 bytes and 2 units
-	if got := UTF16(line, at); got != 12 {
+	if got := model.Units(line, at); got != 12 {
 		t.Errorf("UTF-16 column %d", got)
 	}
-	if got := Byte(line, 12); got != at {
+	if got := model.Bytes(line, 12); got != at {
 		t.Errorf("byte %d, want %d", got, at)
 	}
 }

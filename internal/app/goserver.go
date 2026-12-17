@@ -11,6 +11,7 @@ import (
 
 	"github.com/marrasen/granska/internal/gocheck"
 	"github.com/marrasen/granska/internal/lsp"
+	"github.com/marrasen/granska/internal/model"
 )
 
 // GoServer is granska as a language server for Go, on its input and output. It is a program of its own so that its
@@ -43,7 +44,7 @@ func GoServer(ctx context.Context) error {
 		case "exit":
 			stop()
 			return nil, nil
-		case "textDocument/definition", "textDocument/references", "textDocument/hover":
+		case "textDocument/definition", "textDocument/references", "textDocument/hover", usagesMethod:
 			var e *gocheck.Engine
 			select {
 			case e = <-ready:
@@ -62,6 +63,26 @@ func GoServer(ctx context.Context) error {
 	return nil
 }
 
+// Besides what every language server answers, ours says which packages its answers lack.
+const (
+	usagesMethod = "granska/usages" // textDocument/references, answered with usages
+	missingCode  = -32001           // the error of an answer that needs packages, which its data names
+)
+
+type usages struct {
+	Places  []lsp.Location `json:"places"`
+	Missing []string       `json:"missing"`
+}
+
+func told(err error) error {
+	var m *gocheck.Missing
+	if !errors.As(err, &m) {
+		return err
+	}
+	names, _ := json.Marshal(m.Packages)
+	return &lsp.Error{Code: missingCode, Message: m.Error(), Data: names}
+}
+
 func answerGo(ctx context.Context, e *gocheck.Engine, method string, params json.RawMessage) (any, error) {
 	var q struct {
 		TextDocument struct{ URI string }
@@ -76,9 +97,9 @@ func answerGo(ctx context.Context, e *gocheck.Engine, method string, params json
 	}
 	lines := lines{}
 	at := gocheck.Place{File: file, Line: q.Position.Line}
-	at.Col = lsp.Byte(lines.of(file, at.Line), q.Position.Character)
+	at.Col = model.Bytes(lines.of(file, at.Line), q.Position.Character)
 	location := func(p gocheck.Place) lsp.Location {
-		from := lsp.UTF16(lines.of(p.File, p.Line), p.Col)
+		from := model.Units(lines.of(p.File, p.Line), p.Col)
 		return lsp.Location{URI: lsp.URI(p.File), Range: lsp.Range{Start: lsp.Position{Line: p.Line, Character: from}, End: lsp.Position{Line: p.Line, Character: from + p.Len}}}
 	}
 	switch method {
@@ -87,22 +108,30 @@ func answerGo(ctx context.Context, e *gocheck.Engine, method string, params json
 		if errors.Is(err, gocheck.ErrNothing) {
 			return nil, nil
 		} else if err != nil {
-			return nil, err
+			return nil, told(err)
 		}
 		return []lsp.Location{location(p)}, nil
-	case "textDocument/references":
-		uses, _, err := e.References(ctx, at)
+	case "textDocument/references", usagesMethod:
+		uses, missing, err := e.References(ctx, at)
+		if err != nil {
+			return nil, told(err)
+		}
 		out := make([]lsp.Location, len(uses))
 		for i, p := range uses {
 			out[i] = location(p)
 		}
-		return out, err
+		if method == usagesMethod {
+			return usages{out, missing}, nil
+		}
+		return out, nil
 	}
 	code, doc, err := e.Hover(ctx, at)
 	if errors.Is(err, gocheck.ErrNothing) {
 		return nil, nil
+	} else if err != nil {
+		return nil, told(err)
 	}
-	return map[string]any{"contents": map[string]string{"kind": "markdown", "value": strings.TrimSpace(fmt.Sprintf("```go\n%s\n```\n\n%s", code, doc))}}, err
+	return map[string]any{"contents": map[string]string{"kind": "markdown", "value": strings.TrimSpace(fmt.Sprintf("```go\n%s\n```\n\n%s", code, doc))}}, nil
 }
 
 // lines holds the lines of the files it has been asked about.

@@ -23,14 +23,18 @@ func Text(mr model.MR, p model.Place) string {
 	if p.Commit == mr.Base {
 		when = "before the change"
 	}
-	fmt.Fprintf(&b, "%s:%s at commit %s (%s)\n", p.Path, lines, p.Commit, when)
+	if p.Library {
+		fmt.Fprintf(&b, "%s:%s, in a library it uses\n", p.Path, lines)
+	} else {
+		fmt.Fprintf(&b, "%s:%s at commit %s (%s)\n", p.Path, lines, p.Commit, when)
+	}
 	// A fence longer than any in the code, so the code can't end it.
 	fence := "```"
 	for strings.Contains(p.Code, fence) {
 		fence += "`"
 	}
 	fmt.Fprintf(&b, "%s%s\n%s\n%s\n", fence, strings.TrimPrefix(path.Ext(p.Path), "."), strings.TrimRight(p.Code, "\n"), fence)
-	if mr.URL != "" {
+	if mr.URL != "" && !p.Library {
 		fmt.Fprintf(&b, "To see that version: git fetch origin %s && git show '%s:%s'\n", p.Commit, p.Commit, strings.ReplaceAll(p.Path, "'", `'\''`))
 	}
 	return b.String()

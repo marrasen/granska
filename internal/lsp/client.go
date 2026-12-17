@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 type Position struct {
@@ -30,8 +29,9 @@ type Location struct {
 }
 
 type Error struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("lsp %d: %s", e.Code, e.Message) }
@@ -178,7 +178,9 @@ func (c *Client) read(r *bufio.Reader) {
 			res, err := c.handle(m.Method, m.Params)
 			out := message{ID: m.ID}
 			if err != nil {
-				out.Error = &Error{Code: -32601, Message: err.Error()}
+				if !errors.As(err, &out.Error) {
+					out.Error = &Error{Code: -32601, Message: err.Error()}
+				}
 			} else if out.Result, err = json.Marshal(res); err != nil {
 				out.Error = &Error{Code: -32603, Message: err.Error()}
 			}
@@ -205,29 +207,4 @@ func Path(uri string) (string, error) {
 		p = p[1:]
 	}
 	return filepath.FromSlash(p), nil
-}
-
-// UTF16 is the UTF-16 column of byte col in line, and Byte the way back.
-func UTF16(line string, col int) int {
-	n := 0
-	for _, r := range line[:col] {
-		n++
-		if r >= 0x10000 {
-			n++
-		}
-	}
-	return n
-}
-
-func Byte(line string, col int) int {
-	i := 0
-	for i < len(line) && col > 0 {
-		r, size := utf8.DecodeRuneInString(line[i:])
-		col--
-		if r >= 0x10000 {
-			col--
-		}
-		i += size
-	}
-	return i
 }

@@ -3,13 +3,10 @@ package review
 
 import (
 	"context"
-	"path"
-	"strings"
 
 	"github.com/marrasen/granska/internal/codeview"
 	"github.com/marrasen/granska/internal/flow/review"
 	"github.com/marrasen/granska/internal/tsx"
-	"github.com/marrasen/gunim/syntax"
 )
 
 const (
@@ -101,16 +98,6 @@ func before(f review.File, n int) int {
 	return len(f.Hunks)
 }
 
-func highlighter(name string) syntax.Highlighter {
-	switch strings.ToLower(path.Ext(name)) {
-	case ".tsx", ".jsx", ".js", ".mjs", ".cjs":
-		return tsx.TSX
-	case ".ts", ".mts", ".cts":
-		return tsx.TS
-	}
-	return syntax.ForName(name)
-}
-
 // Coloured hands the screen the colours of one file.
 type Coloured struct {
 	File     int
@@ -127,7 +114,7 @@ func Colour(ctx context.Context, c review.Change, send func(Coloured) error) err
 		if f.Note != "" {
 			continue
 		}
-		if err := send(Coloured{i, codeview.Colour(f.OldText, highlighter(f.Old)), codeview.Colour(f.NewText, highlighter(f.New))}); err != nil {
+		if err := send(Coloured{i, codeview.Colour(f.OldText, tsx.ForName(f.Old)), codeview.Colour(f.NewText, tsx.ForName(f.New))}); err != nil {
 			return err
 		}
 	}

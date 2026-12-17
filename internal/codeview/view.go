@@ -29,6 +29,10 @@ type View struct {
 	OnFold, OnTick func(file int, u *gunim.UI) gunim.Intent
 	// OnGap runs when the lines left out at a row are asked for. All is set with Shift or Ctrl held.
 	OnGap func(row int, all bool, u *gunim.UI) gunim.Intent
+	// OnName runs on a name that is clicked with Ctrl or Cmd held, or that the keys are on when Enter is pressed.
+	OnName func(at Pos, u *gunim.UI) gunim.Intent
+	// OnRest runs when the pointer has rested on a name for a moment. ShowCard shows the answer.
+	OnRest func(at Pos, u *gunim.UI) gunim.Intent
 	// OnFile runs when another file comes to the top.
 	OnFile func(file int, u *gunim.UI) gunim.Intent
 
@@ -59,6 +63,12 @@ type View struct {
 	inside        bool
 	top           int // the file last told of to OnFile
 
+	card    card
+	link    span // the name under the pointer while Ctrl is held
+	resting span
+	unrest  func() // stops the wait for the pointer to have rested
+	want    int    // a row to come to once the view knows its size, or -1
+
 	find  string
 	hits  []hit
 	hit   int
@@ -68,8 +78,9 @@ type View struct {
 // New makes an empty view.
 func New() *View {
 	v := &View{y: anim.NewFloat(0), x: anim.NewFloat(0), slide: anim.NewFloat(0), fade: anim.NewFloat(1), tint: anim.NewFloat(1),
-		tinting: map[int32]bool{}, laid: map[key]*line{}, nums: map[int32]text.Run{}, over: Pos{-1, 0}, top: -1, hit: -1}
-	v.Add(v.y, v.x, v.slide, v.fade, v.tint)
+		tinting: map[int32]bool{}, laid: map[key]*line{}, nums: map[int32]text.Run{}, over: Pos{-1, 0}, top: -1, hit: -1, want: -1}
+	v.card.in = anim.NewFloat(0)
+	v.Add(v.y, v.x, v.slide, v.fade, v.tint, v.card.in)
 	return v
 }
 
@@ -78,6 +89,60 @@ func (v *View) Files() []File { return v.files }
 
 // RowsShown are the rows the view shows.
 func (v *View) RowsShown() []Row { return v.rows }
+
+// Open shows one other file from its start, coming out of nothing, and goes to a row of it. The bytes from to to of that row's
+// line are selected.
+func (v *View) Open(f File, rows []Row, at Pos, length int, u *gunim.UI) {
+	v.rows, v.want = nil, -1
+	clear(v.laid)
+	clear(v.tinting)
+	v.x.Jump(0)
+	v.drop(u)
+	v.Set([]File{f}, rows, -1, u)
+	v.Select(at, length, u)
+	v.fresh, v.after = 0, len(rows)
+	v.slide.Jump(0)
+	v.fade.Jump(0)
+	v.fade.Animate(1, widget.Settle.Get(u.Theme()))
+}
+
+// Select selects length bytes of a row and brings it into view, at once if the view is new.
+func (v *View) Select(at Pos, length int, u *gunim.UI) {
+	if at.Row < 0 || at.Row >= len(v.rows) {
+		return
+	}
+	n := len(v.Line(at.Row))
+	v.anchor = Pos{at.Row, min(at.Col, n)}
+	v.caret = Pos{at.Row, min(at.Col+length, n)}
+	if v.line == 0 || v.y.Value() == 0 && v.y.Target() == 0 {
+		v.want = at.Row
+	} else {
+		v.reveal(at.Row, true, u)
+	}
+	u.Invalidate()
+}
+
+// plain is whether a file is shown by itself, with one column of line numbers instead of one for each side.
+func (v *View) plain() bool { return len(v.files) == 1 && v.files[0].Plain }
+
+// oldEnd is where the line numbers of the old side end.
+func (v *View) oldEnd() float32 {
+	if v.plain() {
+		return v.gutter - 2*v.col
+	}
+	return v.digits*v.col + v.col
+}
+
+// RowOf is the row a line of a file is on, or -1 if it isn't shown.
+func (v *View) RowOf(file int, old bool, line int) int {
+	from, to := v.fileRows(file)
+	for i := from; i < to; i++ {
+		if r := v.rows[i]; r.Op <= Del && (r.Op == Del) == old && (old && int(r.Old) == line || !old && int(r.New) == line) {
+			return i
+		}
+	}
+	return -1
+}
 
 // Set shows other files or other rows of the same files. What the reader looks at stays where it is: the row at the top,
 // or the row keep if it is not negative.
@@ -107,6 +172,7 @@ func (v *View) Set(files []File, rows []Row, keep int, u *gunim.UI) {
 	v.digits = float32(max(4, len(strconv.Itoa(int(most)+1))))
 	v.anchor, v.caret = v.moved(was, v.anchor), v.moved(was, v.caret)
 	v.over = Pos{-1, 0}
+	v.drop(u)
 	if len(was) == 0 || v.line == 0 {
 		v.y.Jump(0)
 		v.search(false, u)
@@ -286,8 +352,14 @@ func (v *View) Layout(c gunim.Constraints, f gunim.Frame, _ gunim.Children) geom
 		v.line = float32(math.Ceil(float64(v.glyph * widget.CodeLineHeight.Get(th))))
 		v.extra = HeadRoom.Get(th)
 	}
-	v.gutter = 2*v.digits*v.col + 4*v.col
+	if v.gutter = 2*v.digits*v.col + 4*v.col; v.plain() {
+		v.gutter = v.digits*v.col + 4*v.col
+	}
 	v.view = c.Max
+	if v.want >= 0 {
+		v.y.Jump(v.clampY(v.rowY(v.want) - v.view.H/3))
+		v.want = -1
+	}
 	if y := v.clampY(v.y.Target()); y != v.y.Target() {
 		v.y.Jump(y)
 	}
@@ -446,7 +518,7 @@ func (v *View) Access() access.Info {
 
 // Cursor implements [gunim.CursorShaper].
 func (v *View) Cursor(p geom.Point) input.Cursor {
-	if i, ok := v.hitRow(p); ok && (v.rows[i].Op == Head || v.rows[i].Op == Gap) {
+	if i, ok := v.hitRow(p); ok && (v.rows[i].Op == Head && !v.files[v.rows[i].File].Plain || v.rows[i].Op == Gap || v.link.in(v.posAt(p))) {
 		return input.CursorHand
 	}
 	return input.CursorText
