@@ -46,3 +46,15 @@ const list: Array<go> = new go?.()`
 		}
 	}
 }
+
+// A declaration ends where its own lines do.
+func TestEnds(t *testing.T) {
+	for code, want := range map[string]int{
+		"const a = 1\nconst b = 2": 0, "func f(\n\ta int,\n) error {\n\n\treturn nil\n}\n\nfunc g()": 5,
+		"function f()\n{\n  if (x) {\n  } else {\n  }\n}\nf()": 5, "  a: number\n  b: string\n}": 0,
+	} {
+		if got := ends(strings.Split(code, "\n"), 0); got != want {
+			t.Errorf("%q ends at %d, want %d", code, got, want)
+		}
+	}
+}

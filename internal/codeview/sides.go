@@ -33,7 +33,7 @@ func (v *View) arrange(split bool) {
 		v.lines = append(v.lines, pair{int32(was), int32(now)})
 	}
 	end := func(i int, op Op) int { // of a run of lines that went or came, with what was said about each
-		for i < len(v.rows) && (v.rows[i].Op == op || v.rows[i].Op == Talk && (v.rows[i].New < 0) == (op == Del)) {
+		for i < len(v.rows) && (v.rows[i].Op == op || (v.rows[i].Op == Talk || v.rows[i].Op == Declared) && (v.rows[i].New < 0) == (op == Del)) {
 			i++
 		}
 		return i
@@ -56,10 +56,10 @@ func (v *View) arrange(split bool) {
 				b, now = now, now+1
 			}
 			put(a, b)
-			for ; was < gone && v.rows[was].Op == Talk; was++ {
+			for ; was < gone && v.rows[was].Op > Del; was++ {
 				put(was, was)
 			}
-			for ; now < came && v.rows[now].Op == Talk; now++ {
+			for ; now < came && v.rows[now].Op > Del; now++ {
 				put(now, now)
 			}
 		}

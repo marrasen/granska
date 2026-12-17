@@ -60,6 +60,7 @@ var keys = []struct {
 	}},
 	{"On a name in the code", Review, []Key{
 		{"Enter", "Go to where it is declared. Ctrl and a click does too"},
+		{"p", "Show its declaration here, under the line. p again or Esc takes it away"},
 		{"u", "List where it is used"},
 		{"Shift+U", "List the functions that call it. In that list, those that call the one chosen"},
 		{"Backspace", "In that list, go back to the calls before"},

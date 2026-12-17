@@ -72,12 +72,16 @@ func (a *app) arrive(l looked) {
 	}
 	offer := lacks && a.fetching == "" // and the question is asked again after the download
 	switch {
+	case l.err == nil && l.Peek != nil:
+		go a.tell(code.Peeked{In: l.Peek.In, From: l.Peek.From, To: l.To, Text: l.Peek.Text, Last: l.Peek.Last, Colours: codeview.Colour(l.Peek.Text, tsx.ForName(l.To.Path))})
 	case l.err == nil && l.Uses != nil:
 		a.tell(code.Listed{Uses: l.Uses})
 	case l.err == nil:
 		a.tell(shell.Goto{At: l.To})
 	case errors.Is(l.err, browse.ErrNothing):
 		a.tell(kit.Told{Title: "Nothing to go to here", Kind: widget.ToastInfo})
+	case errors.Is(l.err, browse.ErrHere):
+		a.tell(kit.Told{Title: "This is where it is declared", Kind: widget.ToastInfo})
 	case !offer && unpacked == nil:
 		words, _, _ := strings.Cut(l.err.Error(), "\n")
 		a.tell(kit.Told{Title: "Can't look that up", Body: words, Kind: widget.ToastWarning})
@@ -120,6 +124,14 @@ func (a *app) hearCode(ctx context.Context, in gunim.Intent) bool {
 		ask("Finding where "+in.Name+" is used", func(ctx context.Context) (browse.Answer, error) {
 			uses, err := b.Usages(ctx, in.At, in.Name)
 			return browse.Answer{Uses: uses}, err
+		})
+	case kit.Peek:
+		ask("Looking up "+in.Name, func(ctx context.Context) (browse.Answer, error) {
+			a, err := b.Peek(ctx, in.At, in.Name)
+			if a.Peek != nil {
+				a.Peek.In = in.In
+			}
+			return a, err
 		})
 	case kit.Callers:
 		ask("Finding what calls "+in.Name, func(ctx context.Context) (browse.Answer, error) {

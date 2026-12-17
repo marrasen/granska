@@ -8,7 +8,9 @@ Press *Mark as reviewed* when you have read it all. Tick *Tested* first if you a
 
 # Looking things up
 
-Hold `Ctrl` and click a name to go to where it is declared. At the declaration itself you get its usages instead, as you do with `u` on any name. Rest the pointer on a name to see what it is.
+Hold `Ctrl` and click a name to go to where it is declared. At the declaration itself you get its usages instead, as you do with `u` on any name. Rest the pointer on a name to see what it is, or press `p` to see its code between the lines without leaving.
+
+`Shift+U` lists the functions that call this one, and again on one of those, what calls that. `i` lists what implements an interface.
 
 `Alt+Left` takes you back to the line you came from, also when you have closed its tab.
 

@@ -32,6 +32,12 @@ type (
 		At   model.Spot
 		Name string
 	}
+	// Peek asks what the name at a spot is declared as, to show in the pane In.
+	Peek struct {
+		In   string
+		At   model.Spot
+		Name string
+	}
 	// Rest asks what the name at a spot is, for a pane. The answer names the pane too.
 	Rest struct {
 		In string

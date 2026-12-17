@@ -267,6 +267,12 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 	case input.KeyR:
 		s.answer(s.view.Caret().Row, u)
 		return true
+	case input.KeyP:
+		if !s.view.Unpeek(s.view.Here(), u) {
+			if in := s.named(s.view.Here(), u, func(m model.Spot, name string) gunim.Intent { return kit.Peek{In: s.id, At: m, Name: name} }); in != nil {
+				u.Send(s.Pane, in)
+			}
+		}
 	case input.KeyU, input.KeyI:
 		if in := s.named(s.view.Here(), u, kit.OnName(e)); in != nil {
 			u.Send(s.Pane, in)
@@ -314,6 +320,15 @@ func (s *Diff) named(at codeview.Pos, u *gunim.UI, ask func(model.Spot, string) 
 func (s *Diff) About(at model.Spot, code, doc string, colours *codeview.Colours, u *gunim.UI) {
 	if i := s.file(at); i >= 0 {
 		s.view.ShowCard(codeview.Pos{Row: s.view.RowOf(i, at.Old, at.Line), Col: at.Col}, code, doc, colours, u)
+	}
+}
+
+// Peek shows a declaration under the line at a spot.
+func (s *Diff) Peek(at model.Spot, p codeview.Peek, u *gunim.UI) {
+	if i := s.file(at); i >= 0 {
+		if row := s.view.RowOf(i, at.Old, at.Line); row >= 0 {
+			s.view.ShowPeek(codeview.Pos{Row: row, Col: at.Col}, p, u)
+		}
 	}
 }
 
@@ -384,7 +399,8 @@ func (s *Diff) CommentOn(at model.Spot, last int, u *gunim.UI) {
 func (s *Diff) answer(row int, u *gunim.UI) {
 	all := s.view.RowsShown()
 	if row < len(all) && all[row].Op != codeview.Talk {
-		row++
+		for row++; row < len(all) && all[row].Op == codeview.Declared; row++ {
+		}
 	}
 	if row >= len(all) || all[row].Op != codeview.Talk {
 		s.Tell(kit.Told{Title: "Nobody has commented on this line", Body: "Go to a line with comments under it, or press c to write the first.", Kind: widget.ToastInfo}, u)

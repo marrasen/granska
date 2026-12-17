@@ -489,6 +489,14 @@ func Register(w *gunim.Window) {
 			p.Set(l, u)
 		}
 	})
+	gunim.RegisterPatch(w, name, func(s *Shell, k code.Peeked, u *gunim.UI) {
+		show := k.Show(func(at model.Spot, u *gunim.UI) { s.jump(paneOf(at), &at, u) })
+		if p := s.files[k.In]; p != nil {
+			p.Peek(k.From, show, u)
+		} else if k.In == diffPane {
+			s.diff.Peek(k.From, show, u)
+		}
+	})
 	gunim.RegisterPatch(w, name, func(s *Shell, a code.About, u *gunim.UI) {
 		if p := s.files[a.In]; p != nil {
 			p.About(a, u)

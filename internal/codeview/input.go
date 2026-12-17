@@ -197,6 +197,9 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 			run(v, v.OnFold, int(r.File), u)
 		}
 		return true
+	case Declared:
+		v.pressPeek(i, u)
+		return true
 	case Gap:
 		run(v, func(i int, u *gunim.UI) gunim.Intent {
 			if v.OnGap == nil {
@@ -258,7 +261,7 @@ func (v *View) key(e input.KeyPress, u *gunim.UI) bool {
 	page := v.view.H - v.headH() - 2*v.line
 	move := func(by int) {
 		more, i := e.Mods.Has(input.ModShift), -1
-		for l := v.place(v.caret.Row) + by; i < 0 || v.rows[i].Op == Head; l += by {
+		for l := v.place(v.caret.Row) + by; i < 0 || v.rows[i].Op == Head || v.rows[i].Op == Declared; l += by {
 			if l < 0 || l >= len(v.lines) {
 				return
 			}
@@ -295,6 +298,11 @@ func (v *View) key(e input.KeyPress, u *gunim.UI) bool {
 		v.scrollTo(0, u)
 	case input.KeyEnd:
 		v.scrollTo(v.height(), u)
+	case input.KeyEscape:
+		if v.peek == nil {
+			return false
+		}
+		v.endPeek(u)
 	case input.KeyEnter:
 		if v.caret.Row < len(v.rows) && v.rows[v.caret.Row].Op == Gap && v.OnGap != nil {
 			if in := v.OnGap(v.caret.Row, e.Mods.Has(input.ModShift), u); in != nil {

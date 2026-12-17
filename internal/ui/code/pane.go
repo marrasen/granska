@@ -31,6 +31,14 @@ type (
 		Colours *codeview.Colours
 		Failed  string
 	}
+	// Peeked answers [kit.Peek] about a spot in the pane In: the text of the file of the spot To, up to the line Last.
+	Peeked struct {
+		In       string
+		From, To model.Spot
+		Text     string
+		Last     int
+		Colours  *codeview.Colours
+	}
 	// About answers [kit.Rest] about a spot in the pane In.
 	About struct {
 		In        string
@@ -122,7 +130,7 @@ func (p *Pane) Set(l Loaded, u *gunim.UI) {
 // Go goes to a spot in the file.
 func (p *Pane) Go(at model.Spot, u *gunim.UI) {
 	if p.want = at; p.file != nil {
-		p.view.Select(codeview.Pos{Row: at.Line + 1, Col: at.Col}, at.Len, u)
+		p.view.Select(codeview.Pos{Row: p.row(at.Line), Col: at.Col}, at.Len, u)
 	}
 }
 
@@ -132,13 +140,46 @@ func (p *Pane) Where() model.Spot {
 		return p.want
 	}
 	at, m := p.view.Reading(), p.file.At
-	m.Line, m.Col, m.Len = max(0, at.Row-1), at.Col, 0
+	m.Line, m.Col, m.Len = 0, at.Col, 0
+	if all := p.view.RowsShown(); at.Row < len(all) {
+		m.Line = int(max(0, all[at.Row].Old, all[at.Row].New))
+	}
 	return m
+}
+
+// Peek shows a declaration under the line that its name was asked for on.
+func (p *Pane) Peek(from model.Spot, k codeview.Peek, u *gunim.UI) {
+	if row := p.row(from.Line); row >= 0 {
+		p.view.ShowPeek(codeview.Pos{Row: row, Col: from.Col}, k, u)
+	}
+}
+
+// Show is what a view is to show of it. A click on one of its lines goes there.
+func (k Peeked) Show(open func(model.Spot, *gunim.UI)) codeview.Peek {
+	src := codeview.NewSource(k.Text)
+	src.Paint(k.Colours)
+	return codeview.Peek{Name: Name(k.To), Source: src, First: k.To.Line, Last: k.Last, Open: func(line int, u *gunim.UI) {
+		at := k.To
+		if line != at.Line {
+			at.Line, at.Col, at.Len = line, 0, 0
+		}
+		open(at, u)
+	}}
+}
+
+// row is the row of a line of the file, or -1.
+func (p *Pane) row(line int) int {
+	for i, r := range p.view.RowsShown() {
+		if r.Op <= codeview.Del && int(max(r.Old, r.New)) == line {
+			return i
+		}
+	}
+	return -1
 }
 
 // About shows what a name is, if the pointer is still on it.
 func (p *Pane) About(a About, u *gunim.UI) {
-	p.view.ShowCard(codeview.Pos{Row: a.At.Line + 1, Col: a.At.Col}, a.Code, a.Doc, a.Colours, u)
+	p.view.ShowCard(codeview.Pos{Row: p.row(a.At.Line), Col: a.At.Col}, a.Code, a.Doc, a.Colours, u)
 }
 
 // rows are a whole file's: its heading, and each line, marked if the change touched it.
@@ -191,6 +232,12 @@ func (p *Pane) keys(e input.KeyPress, u *gunim.UI) bool {
 	case input.KeyU, input.KeyI:
 		if in := p.named(p.view.Here(), u, kit.OnName(e)); in != nil {
 			u.Send(p, in)
+		}
+	case input.KeyP:
+		if !p.view.Unpeek(p.view.Here(), u) {
+			if in := p.named(p.view.Here(), u, func(m model.Spot, name string) gunim.Intent { return kit.Peek{In: p.id, At: m, Name: name} }); in != nil {
+				u.Send(p, in)
+			}
 		}
 	case input.KeyJ, input.KeyK:
 		p.Step(e.Key == input.KeyJ, u)

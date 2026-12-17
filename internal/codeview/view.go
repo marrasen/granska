@@ -78,6 +78,7 @@ type View struct {
 	unrest  func() // stops the wait for the pointer to have rested
 	want    int    // a row to come to once the view knows its size, or -1
 
+	peek  *Peek // the declaration shown between the lines, or nil
 	find  string
 	hits  []hit
 	hit   int
@@ -147,7 +148,9 @@ func (v *View) RowOf(file int, old bool, line int) int {
 
 // Set shows other files or other rows of the same files. What the reader looks at stays where it is: the row at the top,
 // or the row keep if it is not negative.
+// A declaration shown between the lines goes.
 func (v *View) Set(files []File, rows []Row, keep int, u *gunim.UI) {
+	v.forgetPeek()
 	v.set(files, rows, v.split, keep, u)
 }
 
@@ -522,7 +525,7 @@ func (v *View) Access() access.Info {
 
 // Cursor implements [gunim.CursorShaper].
 func (v *View) Cursor(p geom.Point) input.Cursor {
-	if i, ok := v.hitRow(p); ok && (v.rows[i].Op == Head && !v.files[v.rows[i].File].Plain || v.rows[i].Op == Gap || v.rows[i].Op == Talk && v.OnTalk != nil || v.link.in(v.posAt(p, v.leftAt(p.X)))) {
+	if i, ok := v.hitRow(p); ok && (v.rows[i].Op == Head && !v.files[v.rows[i].File].Plain || v.rows[i].Op == Gap || v.rows[i].Op == Declared || v.rows[i].Op == Talk && v.OnTalk != nil || v.link.in(v.posAt(p, v.leftAt(p.X)))) {
 		return input.CursorHand
 	}
 	return input.CursorText

@@ -72,6 +72,7 @@ type piece struct {
 
 // line is a line laid out.
 type line struct {
+	code   string
 	pieces []piece
 	width  float32
 	marks  [2]float32 // the part that changed within it
@@ -87,7 +88,21 @@ func (v *View) lay(i int, face *text.Face, size float32) *line {
 		l.seen = v.frame
 		return l
 	}
-	l := &line{seen: v.frame}
+	l := v.layLine(k, s, face, size)
+	if o := i + int(r.Pair); r.Pair != 0 && o >= 0 && o < len(v.rows) {
+		from, to, _ := changed(l.code, v.Line(o))
+		l.marks = [2]float32{v.colX(l, from), v.colX(l, to)}
+	}
+	return l
+}
+
+// layLine lays a line of a source out, or finds it laid out.
+func (v *View) layLine(k key, s *Source, face *text.Face, size float32) *line {
+	if l, ok := v.laid[k]; ok {
+		l.seen = v.frame
+		return l
+	}
+	l, n := &line{seen: v.frame}, int(k.line)
 	code := s.Line(n)
 	if len(code) > longest {
 		to := longest
@@ -122,10 +137,7 @@ func (v *View) lay(i int, face *text.Face, size float32) *line {
 		at = max(at, to)
 	}
 	add(at, len(code), syntax.Plain)
-	if o := i + int(r.Pair); r.Pair != 0 && o >= 0 && o < len(v.rows) {
-		from, to, _ := changed(code, v.Line(o))
-		l.marks = [2]float32{v.colX(l, from), v.colX(l, to)}
-	}
+	l.code = code
 	v.laid[k] = l
 	return l
 }
@@ -280,6 +292,9 @@ func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, siz
 			continue
 		case Talk:
 			v.paintTalk(p, th, v.files[r.File].Talk[r.N], y, size, full, v.over.Row == i && v.inside)
+			continue
+		case Declared:
+			v.paintPeek(p, th, face, size, i, y, full, v.over.Row == i && v.inside)
 			continue
 		case Head:
 			continue

@@ -132,6 +132,7 @@ type Answer struct {
 	Uses   *Uses
 	ByName bool  // found by the name alone, so it is the best guess
 	Why    error // why there is nothing better than a guess, when granska can tell
+	Peek   *Peek // for [Flow.Peek], what is at To
 }
 
 // File is a file to show, as it is before the change or after it, or of a library. It isn't changed once made.
@@ -371,6 +372,14 @@ func inBytes(s model.Spot, l string) model.Spot {
 func (f *Flow) Follow(ctx context.Context, from model.Spot, name string) (Answer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	return f.follow(ctx, from, name, func() (Answer, error) {
+		uses, err := f.usages(ctx, from, name)
+		return Answer{Uses: uses}, err
+	})
+}
+
+// follow finds where a name is declared. here answers at the declaration itself.
+func (f *Flow) follow(ctx context.Context, from model.Spot, name string, here func() (Answer, error)) (Answer, error) {
 	var found []model.Point
 	err := f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, err = s.Definition(ctx, p); return err })
 	if m := (*Missing)(nil); errors.As(err, &m) {
@@ -390,8 +399,7 @@ func (f *Flow) Follow(ctx context.Context, from model.Spot, name string) (Answer
 		to = inBytes(to, line(text, to.Line))
 		if to.Path != from.Path || to.Outside || !imports(text, to.Line) {
 			if to.Path == from.Path && to.Line == from.Line && from.Col >= to.Col && from.Col <= to.Col+to.Len {
-				uses, err := f.usages(ctx, from, name)
-				return Answer{Uses: uses}, err
+				return here()
 			}
 			return Answer{To: to}, nil
 		}

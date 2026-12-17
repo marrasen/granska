@@ -128,6 +128,9 @@ func (c *Colours) line(i int) []token {
 	return c.tokens[c.at[i]:c.at[i+1]]
 }
 
+// Paint gives a source its colours.
+func (s *Source) Paint(c *Colours) { s.colours = c }
+
 // Op is what a row is.
 type Op uint8
 
@@ -136,10 +139,11 @@ const (
 	Same Op = iota // a line on both sides
 	Add
 	Del
-	Gap  // lines left out, which a click shows
-	Head // a file's heading
-	Note // words about a file that has no lines to show
-	Talk // a line of what was said about the code line above. N is which of the file's Talk
+	Gap      // lines left out, which a click shows
+	Head     // a file's heading
+	Note     // words about a file that has no lines to show
+	Talk     // a line of what was said about the code line above. N is which of the file's Talk
+	Declared // a row of a [Peek], which the view puts in by itself. N is which
 )
 
 // Row is one row of the view. It holds no pointers, so a hundred thousand of them cost little.

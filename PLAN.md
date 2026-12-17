@@ -49,7 +49,7 @@ starts with the panes of the last one, without its files. The project tree has e
 
 **Ask** is one more tab, and so is **Search**.
 
-Main keys. `Enter` or ctrl+click: go to definition. `u`: usages, and `j` and `k` go through them. `Shift+U`: callers, each in its function, and again on one of them to climb. `i`: implementations. `Alt+Left` and `Alt+Right`:
+Main keys. `Enter` or ctrl+click: go to definition. `p`: the definition between the lines. `u`: usages, and `j` and `k` go through them. `Shift+U`: callers, each in its function, and again on one of them to climb. `i`: implementations. `Alt+Left` and `Alt+Right`:
 back and forward, also into tabs that were closed. `o`: the same line in the diff, or in the whole file. `s`: the tab beside
 the others. `Ctrl+P`: a file by name. `Ctrl+T`: a symbol by name. `Ctrl+Shift+F`: text in the project. `Ctrl+W`: close the tab.
 `Alt+1` to `Alt+6`: project, changed files, usages, search, overview, ask. `n`: next change. `v`: file viewed, go to the next.
