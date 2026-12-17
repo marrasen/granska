@@ -188,7 +188,12 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 	r.doing("reach it with git")
 	if !r.line("reach it with git", repo.Reach(ctx, address), "%s", took()) {
 		r.print("        Try it by hand, and answer what it asks: git ls-remote " + address + " HEAD")
-		return ""
+		if o.Reference == "" {
+			return ""
+		}
+		r.print("        Going on with what your own clone has. It is only read.")
+		address, o.Reference = o.Reference, ""
+		from = time.Now()
 	}
 	r.doing("clone")
 	rp, err := repo.Clone(ctx, address, filepath.Join(work, "repo.git"), o.Reference, r.progress)
@@ -199,7 +204,12 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 	head, base := g.mr.Refs.Head, g.mr.Refs.Base
 	err = rp.Fetch(ctx, head, base)
 	if !r.line("fetch the MR by its commits", err, "%s", took()) {
-		return ""
+		head, base = g.old.Refs.Head, g.old.Refs.Base
+		if head == "" || !r.line("use the old merged MR instead", rp.Fetch(ctx, head, base), "!%d", g.old.IID) {
+			r.print("        Give a merge request whose commits your clone has, such as one merged before your last pull.")
+			return ""
+		}
+		from = time.Now()
 	}
 	if old := g.old.Refs; old.Head != "" {
 		r.doing("fetch the old MR")

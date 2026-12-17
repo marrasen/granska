@@ -41,7 +41,9 @@ func fetch(ctx context.Context, quiet time.Duration, progress func(string), args
 		own, _ := proc.Run(ctx, proc.Spec{Kind: proc.GitFetch, Dir: os.TempDir(), Path: "git", Args: []string{"config", "core.sshCommand"}})
 		command = strings.TrimSpace(string(own))
 	}
-	if command == "" && os.Getenv("GIT_SSH") == "" {
+	if own := os.Getenv("GIT_SSH"); command == "" && own != "" {
+		command = `"` + filepath.ToSlash(own) + `"` // a program's path, where the other two are shell commands
+	} else if command == "" {
 		command = "ssh"
 	}
 	if openssh.MatchString(command) {
@@ -63,13 +65,14 @@ func local(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	return proc.Run(ctx, proc.Spec{Kind: proc.GitLocal, Dir: dir, Path: "git", Args: append(append([]string{}, safe...), args...)})
 }
 
-// Clone makes a bare clone in dir. A checkout the user has saves the download when reference names it.
+// Clone makes a bare clone in dir. A checkout the user has saves the download when reference names it. It is only
+// read, and shares no files with the clone, so deleting the clone can't touch it.
 func Clone(ctx context.Context, address, dir, reference string, progress func(string)) (Repo, error) {
 	r := Repo{dir, progress}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return r, err
 	}
-	args := []string{"clone", "--progress", "--bare"}
+	args := []string{"clone", "--progress", "--bare", "--no-hardlinks"}
 	if reference != "" {
 		args = append(args, "--reference", reference, "--dissociate")
 	}

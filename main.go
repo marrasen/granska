@@ -43,7 +43,7 @@ func run(began time.Time) error {
 	yes := f.Bool("yes", false, "download the language servers without asking")
 	f.BoolVar(&o.Write, "write", false, "also try the review mark: comment and react on the merge request, then take both away. The comment sends a mail")
 	f.BoolVar(&o.Window, "window", true, "also open a window with a large diff and measure it")
-	f.StringVar(&o.Reference, "checkout", "", "a folder with a clone of the same project, to save downloading it")
+	f.StringVar(&o.Reference, "checkout", "", "a folder with your clone of the same project. It is only read: it saves the download, and stands in for GitLab if ssh can't get in")
 	f.StringVar(&o.Address, "clone", "", "clone from this address instead of the project's ssh address")
 	f.Usage = func() { _, _ = fmt.Fprint(f.Output(), usage); f.PrintDefaults() }
 	if len(os.Args) < 2 || os.Args[1] != "probe" {
@@ -71,11 +71,15 @@ func run(began time.Time) error {
 		}
 	}
 	if !*yes {
-		fmt.Printf("It clones the project, and downloads the language servers it needs (gopls, TypeScript, PHPantom, and a newer Go to build\n"+
-			"gopls if yours is too old; up to about 300 MB) to %s. The clone is deleted at the end. Go on? [Y/n] ", o.Cache)
+		fmt.Printf("\ngranska makes its own copy of the project, and deletes only that copy at the end. It keeps everything in\n%s\n", o.Cache)
+		if o.Reference != "" {
+			fmt.Printf("Your clone in %s is only read. Nothing in it is changed or deleted.\n", o.Reference)
+		}
+		fmt.Print("It also downloads the language servers it needs there: gopls, TypeScript and PHPantom, up to about 300 MB\n" +
+			"with the newer Go that gopls may need.\nGo on? [Y/n] ")
 		a, err := in.ReadString('\n')
 		if err != nil {
-			return err
+			return errors.New("stopped before anything was done")
 		}
 		if a = strings.ToLower(strings.TrimSpace(a)); a != "" && a[0] != 'y' {
 			return nil
