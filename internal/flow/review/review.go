@@ -199,6 +199,36 @@ func (f *Flow) SetViewed(file int, on bool) error {
 	return f.keep.SetViewed(f.Change.MR, now)
 }
 
+// Lines are some lines of one side of a file, counted from 0, as a remark on them names them.
+func (c Change) Lines(file int, old bool, first, last int) *model.Lines {
+	f := c.Files[file]
+	line := func(n int) model.Line {
+		by := 0 // how much further down a line is after the change, from what came above it
+		for _, h := range f.Hunks {
+			from, to := h.NewFrom, h.NewTo
+			if old {
+				from, to = h.OldFrom, h.OldTo
+			}
+			switch {
+			case n < from:
+			case n < to && old:
+				return model.Line{Old: n + 1, New: h.NewFrom + 1, Went: true}
+			case n < to:
+				return model.Line{Old: h.OldTo + 1, New: n + 1, Came: true}
+			default:
+				by = h.NewTo - h.OldTo
+				continue
+			}
+			break
+		}
+		if old {
+			return model.Line{Old: n + 1, New: n + by + 1}
+		}
+		return model.Line{Old: n - by + 1, New: n + 1}
+	}
+	return &model.Lines{Old: f.Old, New: f.New, First: line(first), Last: line(last)}
+}
+
 // Reference is the text to paste into another chat about some lines of a file, counted from 0.
 func (c Change) Reference(file int, old bool, first, last int, code string) string {
 	f := c.Files[file]

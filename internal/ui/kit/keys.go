@@ -54,6 +54,8 @@ var keys = []struct {
 		KeySides,
 		{"Ctrl+F", "Find in this file or diff"},
 		{"y", "Copy a reference to the lines selected, for another chat"},
+		{"c", "Comment in GitLab on the lines selected"},
+		{"r", "Answer the thread at this line, or resolve it. A click on it does too"},
 		{"a", "Ask Claude about the lines selected, or about the whole change"},
 	}},
 	{"On a name in the code", Review, []Key{
@@ -84,6 +86,10 @@ var keys = []struct {
 		{"Enter", "Send the question"},
 		{"Shift+Enter", "Begin a new line"},
 		{"Esc", "Ask about the whole change instead of the lines chosen"},
+	}},
+	{"Writing a comment", Review, []Key{
+		{"Ctrl+Enter", "Send it"},
+		{"Esc", "Not now. What you wrote is kept while the merge request is open"},
 	}},
 	{"Everywhere", "", []Key{
 		KeyHelp,

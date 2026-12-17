@@ -130,12 +130,14 @@ Manually reviewed at `eddc845a8bef`.
 |-|-|-|
 | Projects | Project, Merge Request, Commit: Read | lists, MRs, threads |
 | Projects | Code: Download | git clone and fetch |
-| Projects | Work Item: Read, Create, Update, Delete | comments and reactions on MRs live here |
+| Projects | Work Item: Read, Create, Update, Delete | the mark: a comment and a reaction on the MR live here |
+| Projects | Merge Request: Create, Update | comments on lines and answers; resolving a thread |
 | User | User, Project, Merge Request, Event, Personal Access Token: Read | who you are, activity, when the token expires |
 | Instance | Metadata: Read | the server's version |
 
-Without Work Item: Create, Update and Delete you can read everything but not mark. It can't push, merge or approve. An older kind of
-token needs `read_api` and `read_repository` for steps 1 to 3. The token is stored with Windows' own encryption (DPAPI), in pure Go code you already have in another app.
+Without Work Item: Create, Update and Delete you can read everything but not mark, and without Merge Request: Create not comment;
+granska names the one that is missing. It can't push or merge. An older kind of token needs `read_api` and `read_repository`
+to read, or `api`. The token is stored with Windows' own encryption (DPAPI), in pure Go code you already have in another app.
 
 With such a token, a missing permission makes GitLab's GraphQL return an empty list *without an error*. So the lists come
 from REST, one project at a time, every 2 minutes, and **a project that could not be read says so in red instead of looking empty.**

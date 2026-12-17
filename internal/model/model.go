@@ -39,12 +39,35 @@ type Note struct {
 
 // Thread is a conversation about a merge request, or with a Path about a line of it.
 type Thread struct {
+	ID       string
 	Path     string
 	Old      bool // the line is as it was before the change
 	Line     int  // from 0
 	Head     string
 	Resolved bool
+	Closes   bool // it can be resolved, and opened again
 	Notes    []Note
+}
+
+// Remark is what the user says about a merge request: as a whole, about some lines, or in a Thread.
+type Remark struct {
+	Thread  string // its ID, or nothing for a new one
+	On      *Lines
+	Body    string
+	Resolve *bool // resolve the thread, or open it again, or nil to leave it
+}
+
+// Lines are some lines of a diff, for a remark on them.
+type Lines struct {
+	Old, New    string // the file's path before and after
+	First, Last Line
+}
+
+// Line is a line of a diff, its numbers from 1. One that came has the number of the old line it stands before, and one that
+// went that of the new.
+type Line struct {
+	Old, New   int
+	Came, Went bool
 }
 
 // Commit is one commit of a change.

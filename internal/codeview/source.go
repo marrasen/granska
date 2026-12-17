@@ -155,6 +155,7 @@ type Row struct {
 type Said struct {
 	Who, Text string
 	Quiet     bool // as of one that is settled
+	End       bool // the last line of it
 }
 
 // File is what the rows show.

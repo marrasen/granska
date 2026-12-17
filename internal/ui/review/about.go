@@ -33,6 +33,8 @@ type Overview struct {
 	Open func(at model.Spot, u *gunim.UI)
 	// File finds the file of the project that some words name.
 	File func(words string) (model.Spot, bool)
+	// Comment has the user write about the merge request, or in a thread.
+	Comment func(about kit.Topic, u *gunim.UI)
 
 	mr    model.MR
 	about *About
@@ -61,7 +63,7 @@ func (o *Overview) Set(a About, u *gunim.UI) {
 	for i := range a.Commits {
 		keys = append(keys, widget.Key("c"+strconv.Itoa(i)))
 	}
-	if len(a.Threads) > 0 {
+	if len(a.Threads) > 0 || o.mr.Server != "" {
 		keys = append(keys, "t")
 	}
 	for i := range a.Threads {
@@ -122,7 +124,7 @@ func (o *Overview) part(k widget.Key) gunim.Node {
 	case k == "c":
 		return heading(count(len(a.Commits), "commit"))
 	case k == "t":
-		return heading("What was said")
+		return o.said()
 	case k[0] == 'c' && err == nil:
 		c := a.Commits[i]
 		title := widget.NewLabel(c.Title)
@@ -143,6 +145,23 @@ func (o *Overview) prose(quiet bool) kit.Prose {
 	return kit.Prose{Open: o.Open, File: o.File, Colour: tsx.ForName, Quiet: quiet}
 }
 
+// said is the heading of the threads, with a way to begin one.
+func (o *Overview) said() gunim.Node {
+	words := widget.NewLabel("What was said")
+	words.Face = widget.MediumFont
+	if o.mr.Server == "" {
+		return padded(words, 16, 2)
+	}
+	write := widget.NewLink("Write a comment")
+	write.OnClick = func(u *gunim.UI) gunim.Intent {
+		o.Comment(kit.Topic{Title: "Comment on the merge request", About: o.mr.Title}, u)
+		return nil
+	}
+	row := widget.Row(words, write)
+	row.Gap = theme.Fixed[float32](14)
+	return padded(row, 16, 2)
+}
+
 func (o *Overview) thread(t model.Thread) gunim.Node {
 	var parts []gunim.Node
 	if t.Path != "" {
@@ -154,7 +173,7 @@ func (o *Overview) thread(t model.Thread) gunim.Node {
 		words := ""
 		switch {
 		case t.Resolved:
-			words = "settled"
+			words = "resolved"
 		case t.Head != o.mr.Head:
 			words = "about an earlier version"
 		}
@@ -168,6 +187,12 @@ func (o *Overview) thread(t model.Thread) gunim.Node {
 		row := widget.Row(who, quiet(day(n.At)))
 		row.Gap = theme.Fixed[float32](10)
 		parts = append(parts, row, kit.Markdown(n.Body, o.prose(t.Resolved)))
+	}
+	if t.ID != "" {
+		l := widget.NewLink("Answer")
+		l.OnClick = func(u *gunim.UI) gunim.Intent { o.Comment(reply(&t), u); return nil }
+		row := widget.Row(l)
+		parts = append(parts, row)
 	}
 	col := widget.Column(parts...)
 	col.Gap, col.Cross = theme.Fixed[float32](4), widget.CrossStretch
@@ -192,11 +217,11 @@ const wide = 100
 
 // SetThreads shows what was said about lines of the version on screen under those lines.
 func (s *Diff) SetThreads(all []model.Thread, u *gunim.UI) {
-	s.talk = make([]talks, len(s.files))
+	s.talk, s.whose = make([]talks, len(s.files)), make([][]*model.Thread, len(s.files))
 	for i := range s.files {
 		s.files[i].Talk = nil
 	}
-	for _, t := range all {
+	for n, t := range all {
 		at := s.file(model.Spot{Path: t.Path, Old: t.Old})
 		if at < 0 || t.Path == "" || t.Head != s.change.MR.Head || t.Old && s.change.Since || len(t.Notes) == 0 {
 			continue
@@ -212,6 +237,10 @@ func (s *Diff) SetThreads(all []model.Thread, u *gunim.UI) {
 				}
 			}
 		}
+		f.Talk[len(f.Talk)-1].End = true
+		for range len(f.Talk) - int(from) {
+			s.whose[at] = append(s.whose[at], &all[n])
+		}
 		if s.talk[at] == nil {
 			s.talk[at] = talks{}
 		}
@@ -219,6 +248,12 @@ func (s *Diff) SetThreads(all []model.Thread, u *gunim.UI) {
 		s.talk[at][l] = append(s.talk[at][l], [2]int32{from, int32(len(f.Talk))})
 	}
 	s.Set(u)
+}
+
+// reply is what there is to say in a thread.
+func reply(t *model.Thread) kit.Topic {
+	last := t.Notes[len(t.Notes)-1]
+	return kit.Topic{Title: "Answer " + last.Author + ", " + day(last.At), About: kit.Plain(last.Body), Closes: t.Closes, Closed: t.Resolved, Remark: model.Remark{Thread: t.ID}}
 }
 
 // wrap breaks a text into lines of up to n letters, between words where it can.

@@ -50,6 +50,8 @@ type Pane struct {
 	Tell  func(kit.Told, *gunim.UI)
 	Step  func(forward bool, u *gunim.UI)
 	Other func(at model.Spot, u *gunim.UI)
+	// Comment has the user write about some lines, from the place at on.
+	Comment func(at model.Spot, last int, u *gunim.UI)
 	// Question hears that the user wants to ask about some lines.
 	Question func(about *model.Quote, u *gunim.UI)
 
@@ -198,6 +200,12 @@ func (p *Pane) keys(e input.KeyPress, u *gunim.UI) bool {
 		p.Other(p.Where(), u)
 	case input.KeyY:
 		p.copy(u)
+	case input.KeyC:
+		if _, _, first, last, ok := p.view.Selected(); ok {
+			at := p.file.At
+			at.Line = first
+			p.Comment(at, last, u)
+		}
 	case input.KeyA:
 		if _, _, first, last, ok := p.view.Selected(); ok && p.file != nil {
 			src, at := codeview.NewSource(p.file.Text), p.file.At

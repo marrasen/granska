@@ -38,6 +38,6 @@ For any other chat, select some lines and press `y`. That copies the lines, wher
 
 A fine-grained token needs *Read* for Project, Merge Request, Commit, Event, User and Work Item, and *Code: Download*. That is enough to read.
 
-To mark merge requests as reviewed it also needs *Work Item: Create, Update and Delete*. It can't push, and can't merge.
+To mark merge requests as reviewed it also needs *Work Item: Create, Update and Delete*. To comment and answer it needs *Merge Request: Create*, and *Merge Request: Update* to resolve. What it lacks granska says when you try. It can't push, and can't merge.
 
 Change the token with the gear above the list. It is kept sealed on this computer.

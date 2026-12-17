@@ -29,6 +29,8 @@ type View struct {
 	OnFold, OnTick func(file int, u *gunim.UI) gunim.Intent
 	// OnGap runs when the lines left out at a row are asked for. All is set with Shift or Ctrl held.
 	OnGap func(row int, all bool, u *gunim.UI) gunim.Intent
+	// OnTalk runs when a row of a conversation is clicked.
+	OnTalk func(row int, u *gunim.UI) gunim.Intent
 	// OnName runs on a name that is clicked with Ctrl or Cmd held, or that the keys are on when Enter is pressed.
 	OnName func(at Pos, u *gunim.UI) gunim.Intent
 	// OnRest runs when the pointer has rested on a name for a moment. ShowCard shows the answer.
@@ -520,7 +522,7 @@ func (v *View) Access() access.Info {
 
 // Cursor implements [gunim.CursorShaper].
 func (v *View) Cursor(p geom.Point) input.Cursor {
-	if i, ok := v.hitRow(p); ok && (v.rows[i].Op == Head && !v.files[v.rows[i].File].Plain || v.rows[i].Op == Gap || v.link.in(v.posAt(p, v.leftAt(p.X)))) {
+	if i, ok := v.hitRow(p); ok && (v.rows[i].Op == Head && !v.files[v.rows[i].File].Plain || v.rows[i].Op == Gap || v.rows[i].Op == Talk && v.OnTalk != nil || v.link.in(v.posAt(p, v.leftAt(p.X)))) {
 		return input.CursorHand
 	}
 	return input.CursorText

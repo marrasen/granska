@@ -162,6 +162,8 @@ func New(st State) *Shell {
 	s.about, s.chat = review.NewOverview(st.Change.MR), ask.New(st.Chat)
 	s.about.Open, s.chat.Open = inDiff, inDiff
 	s.diff.Question, s.chat.Tell = s.ask, s.tell
+	write := func(t kit.Topic, u *gunim.UI) { s.Compose(s, t, u) }
+	s.diff.Comment, s.about.Comment = write, write
 	touched := map[string]byte{}
 	for _, f := range st.Change.Files {
 		if f.Status != 'D' {
@@ -266,7 +268,13 @@ func (s *Shell) file(id string) *code.Pane {
 	p := s.files[id]
 	if at, ok := fileOf(id); ok && p == nil {
 		p = code.NewPane(id, at)
-		p.Question = s.ask
+		p.Question, p.Comment = s.ask, func(at model.Spot, last int, u *gunim.UI) {
+			if !s.diff.Holds(at) {
+				s.tell(kit.Told{Title: "The change doesn't touch this file, so it can't be commented on", Kind: widget.ToastInfo}, u)
+				return
+			}
+			s.diff.CommentOn(at, last, u)
+		}
 		p.Tell, p.Step = s.tell, func(forward bool, u *gunim.UI) { s.steps.Step(forward, u) }
 		p.Other = func(at model.Spot, u *gunim.UI) {
 			if !s.diff.Holds(at) {
@@ -492,6 +500,7 @@ func Register(w *gunim.Window) {
 	gunim.RegisterPatch(w, name, (*Shell).list)
 	gunim.RegisterPatch(w, name, func(s *Shell, n code.Names, u *gunim.UI) { s.names.Set(n, u) })
 	gunim.RegisterPatch(w, name, (*Shell).tell)
+	gunim.RegisterPatch(w, name, func(s *Shell, d kit.Said, u *gunim.UI) { s.Said(d, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, b kit.Busy, u *gunim.UI) { s.busy.Set(b.Words, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, p kit.Progress, u *gunim.UI) { s.Wait(s, p, u) })
 }

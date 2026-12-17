@@ -42,6 +42,8 @@ type Diff struct {
 	Open  func(at model.Spot, u *gunim.UI)
 	// Question hears that the user wants to ask about some lines.
 	Question func(about *model.Quote, u *gunim.UI)
+	// Comment has the user write about some lines, or in a thread.
+	Comment func(about kit.Topic, u *gunim.UI)
 	// Moved hears that the reader has come to another file, or has viewed one, and Over that they have viewed the last.
 	Moved func(u *gunim.UI)
 	Over  func(u *gunim.UI)
@@ -50,9 +52,10 @@ type Diff struct {
 	change Change
 	files  []codeview.File
 	shown  []shown
-	talk   []talks         // what was said about the lines of each file
-	dirs   [][]string      // the folders each file is listed under, the outermost first
-	closed map[string]bool // folders shut in the list
+	talk   []talks           // what was said about the lines of each file
+	whose  [][]*model.Thread // the thread that each line of that is of
+	dirs   [][]string        // the folders each file is listed under, the outermost first
+	closed map[string]bool   // folders shut in the list
 
 	view     *codeview.View
 	tree     *widget.Tree
@@ -86,6 +89,9 @@ func New(id string, c Change) *Diff {
 	s.view.OnFold = func(file int, u *gunim.UI) gunim.Intent { s.fold(file, !s.shown[file].folded, u); return nil }
 	s.view.OnTick = func(file int, u *gunim.UI) gunim.Intent { return s.tick(file, !s.files[file].Ticked, u) }
 	s.view.OnGap = func(row int, all bool, u *gunim.UI) gunim.Intent { s.open(row, all, u); return nil }
+	if c.MR.Server != "" {
+		s.view.OnTalk = func(row int, u *gunim.UI) gunim.Intent { s.answer(row, u); return nil }
+	}
 	s.view.OnName = func(at codeview.Pos, u *gunim.UI) gunim.Intent {
 		return s.named(at, u, func(m model.Spot, name string) gunim.Intent { return kit.Follow{At: m, Name: name} })
 	}
@@ -251,6 +257,16 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 	case input.KeyA:
 		s.question(u)
 		return true
+	case input.KeyC:
+		file, old, first, last, ok := s.view.Selected()
+		if !ok {
+			file = -1
+		}
+		s.comment(file, old, first, last, u)
+		return true
+	case input.KeyR:
+		s.answer(s.view.Caret().Row, u)
+		return true
 	case input.KeyU:
 		if in := s.named(s.view.Here(), u, func(m model.Spot, name string) gunim.Intent { return kit.Usages{At: m, Name: name} }); in != nil {
 			u.Send(s.Pane, in)
@@ -329,6 +345,52 @@ func (s *Diff) question(u *gunim.UI) {
 		src, at = s.files[file].Old, model.Spot{Path: s.change.Files[file].Old, Line: first, Old: true}
 	}
 	s.Question(kit.NewQuote(at, src.Line, src.Lines(), first, last), u)
+}
+
+// comment has the user write about some lines of a file.
+func (s *Diff) comment(file int, old bool, first, last int, u *gunim.UI) {
+	no := ""
+	switch {
+	case s.change.MR.Server == "":
+		no = "This isn't a merge request, so there is nowhere to comment"
+	case s.change.Since:
+		no = "Show the whole change to comment on it"
+	case file < 0:
+		no = "Click the line to comment on first"
+	}
+	if no != "" {
+		s.Tell(kit.Told{Title: no, Kind: widget.ToastInfo}, u)
+		return
+	}
+	src := s.files[file].New
+	if old {
+		src = s.files[file].Old
+	}
+	name := s.files[file].Name
+	t := kit.Topic{Title: "Comment on " + kit.Lines(first, last) + " of " + name[strings.LastIndexByte(name, '/')+1:], About: strings.ReplaceAll(src.Text(first, last), "\t", "    "), Code: true,
+		Remark: model.Remark{On: s.change.Lines(file, old, first, last)}}
+	if old {
+		t.Title += " before the change"
+	}
+	s.Comment(t, u)
+}
+
+// CommentOn has the user write about some lines from the place at on.
+func (s *Diff) CommentOn(at model.Spot, last int, u *gunim.UI) {
+	s.comment(s.file(at), at.Old, at.Line, last, u)
+}
+
+// answer has the user answer the thread at a row: that of the row itself, or under its line.
+func (s *Diff) answer(row int, u *gunim.UI) {
+	all := s.view.RowsShown()
+	if row < len(all) && all[row].Op != codeview.Talk {
+		row++
+	}
+	if row >= len(all) || all[row].Op != codeview.Talk {
+		s.Tell(kit.Told{Title: "Nobody has commented on this line", Body: "Go to a line with comments under it, or press c to write the first.", Kind: widget.ToastInfo}, u)
+		return
+	}
+	s.Comment(reply(s.whose[all[row].File][all[row].N]), u)
 }
 
 // Holds reports whether the file of a spot is in the change.

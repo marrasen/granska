@@ -69,6 +69,37 @@ func (a *app) stand(ctx context.Context) {
 	}
 }
 
+// write has GitLab take what the user says, and reads what was said again.
+func (a *app) write(ctx context.Context, in kit.Say) {
+	w := a.work
+	a.apart(ctx, func() func() {
+		there, err := w.from.say(ctx, w.project.ID, w.mr, in.Remark)
+		return func() {
+			if a.review != w.review {
+				return
+			}
+			if err == nil {
+				a.tell(kit.Said{Key: in.Key, There: true})
+				a.tell(kit.Told{Title: "It is in GitLab now", Kind: widget.ToastSuccess})
+				a.discuss(ctx)
+				return
+			}
+			words := kit.Shorten(err.Error(), 400)
+			if needs := "Merge Request: Create and Update"; refused(err) {
+				if in.Thread == "" && in.On == nil {
+					needs = "Work Item: Create"
+				}
+				words += ". The token needs " + needs + ", which you can give it in GitLab"
+			}
+			a.tell(kit.Said{Key: in.Key, Failed: words, There: there})
+			if there {
+				a.tell(kit.Told{Title: "Your answer is there, but the thread isn't changed", Body: words, Kind: widget.ToastWarning})
+			}
+			a.discuss(ctx) // it may have got there without our hearing of it
+		}
+	})
+}
+
 // hearMark takes what the shell asks about the mark and the version. It returns false for anything else.
 func (a *app) hearMark(ctx context.Context, in gunim.Intent) bool {
 	if a.from == nil || a.home == nil {
@@ -102,6 +133,8 @@ func (a *app) hearMark(ctx context.Context, in gunim.Intent) bool {
 		})
 	}
 	switch in := in.(type) {
+	case kit.Say:
+		a.write(ctx, in)
 	case shell.Mark:
 		do("It isn't marked", func() error { return h.Mark(ctx, w.project, w.mr, in.Tested) })
 	case shell.Unmark:

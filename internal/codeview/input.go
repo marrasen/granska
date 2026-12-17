@@ -206,6 +206,12 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 		}, i, u)
 		return true
 	}
+	if v.rows[i].Op == Talk && v.OnTalk != nil {
+		v.caret = Pos{i, 0}
+		v.anchor = v.caret
+		run(v, v.OnTalk, i, u)
+		return true
+	}
 	left := v.leftAt(e.Pos.X)
 	if e.Mods.Has(input.ModShift) {
 		left = v.onLeft()

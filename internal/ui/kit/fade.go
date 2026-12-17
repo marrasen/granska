@@ -16,6 +16,7 @@ type Page struct {
 	in    *anim.Float
 	inner gunim.Node
 	wait  waiting
+	say   composing
 }
 
 // NewPage makes a page of what is on the screen.

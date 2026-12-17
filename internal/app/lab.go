@@ -1,7 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha1"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -225,6 +228,60 @@ func (l *lab) Erase(ctx context.Context, p model.Project, iid, note int) error {
 	return l.DeleteNote(ctx, p.ID, iid, note)
 }
 
+// say puts what the user says on the server. It returns whether the words are there, as a thread may take an answer and
+// still refuse to be resolved.
+func (l *lab) say(ctx context.Context, project int, mr model.MR, r model.Remark) (bool, error) {
+	if r.Thread != "" {
+		if r.Body != "" {
+			if err := l.Reply(ctx, project, mr.IID, r.Thread, r.Body); err != nil {
+				return false, err
+			}
+		}
+		if r.Resolve != nil {
+			return r.Body != "", l.Resolve(ctx, project, mr.IID, r.Thread, *r.Resolve)
+		}
+		return true, nil
+	}
+	if r.On == nil {
+		_, err := l.AddNote(ctx, project, mr.IID, r.Body)
+		return err == nil, err
+	}
+	all, err := l.Versions(ctx, project, mr.IID)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(all, func(v gitlab.Version) bool { return v.Head == mr.Head }) // the one on screen, which need not be the newest
+	if i < 0 {
+		return false, errors.New("GitLab no longer knows the version that you are reading")
+	}
+	end := func(n model.Line) gitlab.End {
+		path := r.On.New
+		if path == "" {
+			path = r.On.Old
+		}
+		e := gitlab.End{Code: fmt.Sprintf("%x_%d_%d", sha1.Sum([]byte(path)), n.Old, n.New), OldLine: n.Old, NewLine: n.New}
+		if n.Came {
+			e.Type, e.OldLine = "new", 0
+		}
+		if n.Went {
+			e.Type, e.NewLine = "old", 0
+		}
+		return e
+	}
+	first, last := end(r.On.First), end(r.On.Last)
+	at := gitlab.Position{Type: "text", Base: all[i].Base, Start: all[i].Start, Head: all[i].Head, OldPath: cmp.Or(r.On.Old, r.On.New), NewPath: cmp.Or(r.On.New, r.On.Old),
+		OldLine: last.OldLine, NewLine: last.NewLine}
+	if first != last {
+		at.Range = &gitlab.Range{Start: first, End: last}
+	}
+	err = l.AddDiscussion(ctx, project, mr.IID, r.Body, at)
+	if e := (*gitlab.Error)(nil); at.Range != nil && errors.As(err, &e) && e.Status == http.StatusBadRequest { // then about the last line alone
+		at.Range = nil
+		err = l.AddDiscussion(ctx, project, mr.IID, r.Body, at)
+	}
+	return err == nil, err
+}
+
 // about reads what there is to read about a merge request besides its code.
 func (l *lab) about(ctx context.Context, project, iid int) (a review.About) {
 	m, err := l.MR(ctx, project, iid)
@@ -237,7 +294,7 @@ func (l *lab) about(ctx context.Context, project, iid int) (a review.About) {
 		a.Failed = strings.TrimSpace(a.Failed + "\nThe comments can't be read. " + err.Error())
 	}
 	for _, d := range all {
-		var t model.Thread
+		t := model.Thread{ID: d.ID}
 		for _, n := range d.Notes {
 			if n.System {
 				continue
@@ -249,7 +306,7 @@ func (l *lab) about(ctx context.Context, project, iid int) (a review.About) {
 				}
 				t.Line = max(0, t.Line)
 			}
-			t.Resolved = n.Resolved
+			t.Resolved, t.Closes = n.Resolved, t.Closes || n.Resolvable
 			t.Notes = append(t.Notes, model.Note{Author: n.Author.Name, At: n.Created, Body: n.Body})
 		}
 		if len(t.Notes) > 0 {

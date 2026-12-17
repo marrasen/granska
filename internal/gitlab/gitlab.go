@@ -295,6 +295,7 @@ func (c *Client) Notes(ctx context.Context, project, iid int) ([]Note, error) {
 
 // Discussion is comments that belong together.
 type Discussion struct {
+	ID    string `json:"id"`
 	Notes []Note `json:"notes"`
 }
 
@@ -307,6 +308,7 @@ func (c *Client) Discussions(ctx context.Context, project, iid int) ([]Discussio
 type Version struct {
 	Head  string `json:"head_commit_sha"`
 	Base  string `json:"base_commit_sha"`
+	Start string `json:"start_commit_sha"`
 	Patch string `json:"patch_id_sha"`
 }
 
@@ -398,6 +400,56 @@ func (c *Client) AddNote(ctx context.Context, project, iid int, body string) (in
 	}
 	_, err := c.call(ctx, http.MethodPost, "v4/"+mr(project, iid)+"/notes", nil, map[string]string{"body": body}, &n)
 	return n.ID, err
+}
+
+// Position is the lines of a version's diff that a thread is about.
+type Position struct {
+	Type    string `json:"position_type"` // "text"
+	Base    string `json:"base_sha"`
+	Start   string `json:"start_sha"`
+	Head    string `json:"head_sha"`
+	OldPath string `json:"old_path"`
+	NewPath string `json:"new_path"`
+	OldLine int    `json:"old_line,omitempty"` // only for a line that was there before
+	NewLine int    `json:"new_line,omitempty"` // only for one that is there after
+	Range   *Range `json:"line_range,omitempty"`
+}
+
+// Range is the first and the last of several lines.
+type Range struct {
+	Start End `json:"start"`
+	End   End `json:"end"`
+}
+
+// End is an end of a range. Code names its line: the SHA-1 of the path, and both numbers.
+type End struct {
+	Code    string `json:"line_code"`
+	Type    string `json:"type,omitempty"` // "new" for a line that came and "old" for one that went
+	OldLine int    `json:"old_line,omitempty"`
+	NewLine int    `json:"new_line,omitempty"`
+}
+
+// AddDiscussion begins a thread about some lines.
+func (c *Client) AddDiscussion(ctx context.Context, project, iid int, body string, at Position) error {
+	in := map[string]any{"body": body, "position": at}
+	_, err := c.call(ctx, http.MethodPost, "v4/"+mr(project, iid)+"/discussions", nil, in, nil)
+	return err
+}
+
+func thread(project, iid int, id string) string {
+	return "v4/" + mr(project, iid) + "/discussions/" + url.PathEscape(id)
+}
+
+// Reply adds a comment to a thread.
+func (c *Client) Reply(ctx context.Context, project, iid int, id, body string) error {
+	_, err := c.call(ctx, http.MethodPost, thread(project, iid, id)+"/notes", nil, map[string]string{"body": body}, nil)
+	return err
+}
+
+// Resolve resolves a thread, or opens it again.
+func (c *Client) Resolve(ctx context.Context, project, iid int, id string, on bool) error {
+	_, err := c.call(ctx, http.MethodPut, thread(project, iid, id), nil, map[string]bool{"resolved": on}, nil)
+	return err
 }
 
 // EditNote changes a comment.

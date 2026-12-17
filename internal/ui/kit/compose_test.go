@@ -1,0 +1,60 @@
+package kit
+
+import (
+	"testing"
+	"time"
+
+	"github.com/marrasen/granska/internal/model"
+	"github.com/marrasen/gunim/geom"
+	"github.com/marrasen/gunim/gunimtest"
+	"github.com/marrasen/gunim/input"
+	"github.com/marrasen/gunim/widget"
+)
+
+// What was written is there until GitLab has it: after it was refused, and after the dialog was closed. The answer about one
+// comment is never taken for another's.
+func TestComposeKeepsWords(t *testing.T) {
+	g := NewPage(widget.NewLabel(""))
+	w, u := gunimtest.Show(t, geom.Sz(900, 700), &g)
+	pass := func() {
+		for range 30 {
+			w.Frame(time.Second / 60)
+		}
+	}
+	press := func(k input.Key, m input.Mods) { w.Input(input.KeyPress{Key: k, Mods: m}); pass() }
+	one, two := Topic{Title: "One", Remark: model.Remark{Thread: "1"}}, Topic{Title: "One", Remark: model.Remark{Thread: "2"}}
+	g.Compose(&g, one, u)
+	pass()
+	w.Input(input.TextInput{Text: "long words"})
+	press(input.KeyEnter, input.ModControl)
+	press(input.KeyEnter, input.ModControl) // not twice
+	said := (<-w.Client().Intents()).Intent.(Say)
+	if said.Body != "long words" || said.Thread != "1" {
+		t.Fatalf("sent %+v", said)
+	}
+	g.Said(Said{Key: said.Key, Failed: "no"}, u)
+	press(input.KeyEscape, 0)
+	g.Compose(&g, two, u)
+	pass()
+	w.Input(input.TextInput{Text: "others"})
+	g.Said(Said{Key: said.Key, Failed: "no"}, u)
+	if g.say.box == nil || g.say.words.Text() != "others" {
+		t.Error("the answer about one comment changed another")
+	}
+	press(input.KeyEscape, 0)
+	g.Compose(&g, one, u)
+	pass()
+	if got := g.say.words.Text(); got != "long words" {
+		t.Errorf("%q is left of what was written", got)
+	}
+	g.Said(Said{Key: said.Key, There: true}, u)
+	pass()
+	if g.say.box != nil || g.say.drafts[said.Key] != "" {
+		t.Error("what was sent is still to be sent")
+	}
+	select {
+	case e := <-w.Client().Intents():
+		t.Errorf("sent %v too", e.Intent)
+	default:
+	}
+}

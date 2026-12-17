@@ -71,8 +71,8 @@ func New(s State) *Screen {
 	tokens.OnClick = func(*gunim.UI) gunim.Intent { return Tokens{c.address.Text()} }
 	c.ask = widget.NewFold(part("Token", c.token,
 		"On a fine-grained token tick Read for Project, Merge Request, Commit, Event, User and Work Item, and Code: Download. To mark "+
-			"merge requests as reviewed it also needs Work Item: Create, Update and Delete. An older kind needs read_api and read_repository, "+
-			"or api to mark. It is kept sealed on this computer.", tokens), s.NeedToken || s.Change)
+			"merge requests as reviewed it also needs Work Item: Create, Update and Delete, and to comment Merge Request: Create and Update. An older kind needs read_api and read_repository, "+
+			"or api to mark and comment. It is kept sealed on this computer.", tokens), s.NeedToken || s.Change)
 
 	c.wrong.Color, c.wrong.Selectable = widget.FieldError, true
 
