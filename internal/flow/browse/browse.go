@@ -439,7 +439,7 @@ func (f *Flow) Usages(ctx context.Context, from model.Spot, name string) (*Uses,
 func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (*Uses, error) {
 	u, err := f.list(ctx, from, name, Used, func(s Server, p model.Point) ([]model.Point, Missing, error) { return s.Usages(ctx, p) })
 	if errors.Is(err, ErrLanguage) || errors.As(err, new(*Absent)) {
-		return f.named(ctx, from, name, nil)
+		return f.named(ctx, from, name)
 	}
 	var none *unused
 	if errors.As(err, &none) && len(none.unread) > 0 {
@@ -449,19 +449,36 @@ func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (*Uses,
 	if err != nil || len(u.Missing.Unread) == 0 {
 		return u, err
 	}
-	unread := map[string]bool{}
-	for _, p := range u.Missing.Unread {
-		unread[f.spot(model.Point{File: p}, from.Old).Path] = true
-	}
-	more, err := f.named(ctx, from, name, unread)
-	if err != nil {
+	if err := f.alsoNamed(ctx, u, from.Old, name); err != nil {
 		return nil, err
 	}
-	u.List, u.Guessed = append(u.List, more.List...), len(more.List)
-	if u.Total += u.Guessed; u.Total == 0 {
-		return nil, none
+	if u.Total == 0 {
+		return nil, &unused{name: name}
 	}
 	return u, nil
+}
+
+// alsoNamed adds to a list where the name stands in the files that the server didn't read.
+func (f *Flow) alsoNamed(ctx context.Context, u *Uses, old bool, name string) error {
+	var files []string
+	for _, p := range u.Missing.Unread {
+		files = append(files, f.spot(model.Point{File: p}, old).Path)
+	}
+	texts, err := f.world.Texts(ctx, f.commit(old), files)
+	if err != nil {
+		return err
+	}
+	for i, b := range texts {
+		for n, l := range strings.Split(string(b), "\n") {
+			for at := word(l, name, 0); at >= 0; at = word(l, name, at+len(name)) {
+				if u.Total++; u.Guessed < listed {
+					x := model.Spot{Path: files[i], Old: old, Line: n, Col: at, Len: len(name)}
+					u.List, u.Guessed = append(u.List, Use{At: x, Line: strings.TrimSpace(l), Changed: f.touched(x)}), u.Guessed+1
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // unused is the answer about a name that nothing uses, as far as the server has read.

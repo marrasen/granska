@@ -86,6 +86,8 @@ func (a *app) hearChat(ctx context.Context, in gunim.Intent) bool {
 		err = a.chat.Ask(ctx, in.Text, in.About, a.said.Description, in.Model)
 		if err == nil {
 			a.draft(a.mr, kit.Draft{Key: askui.DraftKey})
+		} else {
+			a.tell(askui.Again{Question: in})
 		}
 	case kit.Draft:
 		a.draft(a.mr, in)

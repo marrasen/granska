@@ -79,6 +79,7 @@ type app struct {
 	lookStop context.CancelFunc           // ends the lookup at hand
 	restStop context.CancelFunc           // ends the one for the name the pointer rests on
 	drafts   map[string]map[string]string // what was written about each merge request and not sent
+	going    map[string]map[string]string // and the comments on their way, by the same names
 	again    func()                       // the last question once more, when a download may give it a better answer
 
 	fetching  string // what is said of the download at hand, or nothing
@@ -118,7 +119,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	none := func() {}
 	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), later: make(chan func()), stop: none, end: none, o: o, free: make(chan struct{}),
-		drafts: map[string]map[string]string{}, looked: make(chan looked), lookStop: none, restStop: none, fetched: make(chan fetched), fetchStop: none, last: make(chan struct{})}
+		drafts: map[string]map[string]string{}, going: map[string]map[string]string{}, looked: make(chan looked), lookStop: none, restStop: none, fetched: make(chan fetched), fetchStop: none, last: make(chan struct{})}
 	close(a.last)
 	close(a.free)
 	if a.settings, err = a.store.Settings(); err != nil {
@@ -304,6 +305,12 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		return nil
 	}
 	a.state.Error = ""
+	switch in.(type) {
+	case homeui.Choose, homeui.Add, homeui.Drop, homeui.Clear:
+		if a.home == nil {
+			return nil // the last click in a list that is gone
+		}
+	}
 	switch in := in.(type) {
 	case start.Open:
 		a.begin(ctx, in)
@@ -433,11 +440,12 @@ func (a *app) leave() {
 	a.restStop()
 	a.endFetch()
 	if a.browse != nil {
-		done, b, c := make(chan struct{}), a.browse, a.chat
+		done, before, b, c := make(chan struct{}), a.last, a.browse, a.chat
 		a.last = done
 		go func() { // apart, as it waits for a lookup to end
 			c.Close()
 			b.Close()
+			<-before
 			close(done)
 		}()
 	}
@@ -465,12 +473,14 @@ func (a *app) show(ctx context.Context, d opened) error {
 	}
 	var unkept error
 	if a.from != nil && (a.home == nil || a.lab.server != a.from.server || a.lab.token != a.from.token) {
-		unkept = a.connect(a.from.server)
+		if unkept = a.connect(a.from.server); a.lab != nil && a.lab.server != a.from.server {
+			a.home, a.lab = nil, nil // no mark may go to the server of the list from before
+		}
 	}
 	if a.from != nil && a.home != nil {
 		unkept = errors.Join(unkept, a.home.Add(a.project))
 	}
-	st := shell.State{Change: d.review.Change, Split: a.settings.Split, Standing: a.standing(), Drafts: maps.Clone(a.drafts[topic(a.mr)]),
+	st := shell.State{Change: d.review.Change, Split: a.settings.Split, Standing: a.standing(), Drafts: maps.Clone(a.drafts[topic(a.mr)]), Going: maps.Clone(a.going[topic(a.mr)]),
 		Chat: askui.State{View: d.chat.View(), Model: ask.Model(a.settings.Model), URL: a.mr.URL, Draft: a.drafts[topic(a.mr)][askui.DraftKey]}}
 	if a.o.Measure == nil && a.o.Shot == "" { // those want the usual layout
 		st.Layout, st.Mine, _ = a.store.Layout(a.mr) // one that can't be read is made anew

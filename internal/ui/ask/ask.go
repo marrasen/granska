@@ -32,6 +32,9 @@ type State struct {
 // Which answers Elsewhere when it isn't known which thread made the change.
 type Which struct{}
 
+// Again gives a question back that can't be asked now.
+type Again struct{ Question }
+
 // DraftKey is what a [kit.Draft] of a question goes by.
 const DraftKey = "ask"
 
@@ -201,6 +204,14 @@ func (p *Pane) ask(u *gunim.UI) gunim.Intent {
 	p.Field.SetText("", u)
 	p.Quote(nil, u)
 	return q
+}
+
+// Again has the question in the field once more, unless another is begun.
+func (p *Pane) Again(a Again, u *gunim.UI) {
+	if p.Field.Text() == "" {
+		p.Field.SetText(a.Text, u)
+		p.Quote(a.About, u)
+	}
 }
 
 // Quote has the next question be about some lines, or about none.

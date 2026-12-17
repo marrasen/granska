@@ -122,14 +122,10 @@ func near(a, b string) int {
 	return n
 }
 
-// named lists where a name stands in files of the same language, whatever it stands for there. Unless in is nil, it lists
-// those in these files only.
-func (f *Flow) named(ctx context.Context, from model.Spot, name string, in map[string]bool) (*Uses, error) {
+// named lists where a name stands in files of the same language, whatever it stands for there.
+func (f *Flow) named(ctx context.Context, from model.Spot, name string) (*Uses, error) {
 	language := f.world.Engine("", from.Path).Language
 	u, err := f.search(ctx, from.Old, name, func(m *model.Match) bool {
-		if in != nil && !in[m.At.Path] {
-			return false
-		}
 		at := word(m.Text, name, m.At.Col)
 		if at >= 0 {
 			m.At.Col = at
@@ -191,6 +187,7 @@ func (f *Flow) search(ctx context.Context, old bool, text string, keep func(*mod
 
 var (
 	importing = regexp.MustCompile(`^\s*(?:import\b[^(]|use\s+[\w\\]|export\s*(?:type\s*)?\{)`)
+	comment   = regexp.MustCompile(`//.*|/\*.*?\*/`)
 	from      = regexp.MustCompile(`(?:from|import|require\()\s*["']([^"']+)["']`)
 )
 
@@ -198,7 +195,7 @@ var (
 func imports(text string, at int) bool {
 	lines := strings.Split(text, "\n")
 	for i := at; i >= 0 && i < len(lines) && i > at-100; i-- {
-		if i != at && strings.ContainsAny(lines[i], ";()='\"") {
+		if i != at && strings.ContainsAny(comment.ReplaceAllString(lines[i], ""), ";()='\"") {
 			return false // an import that ended, or something else
 		}
 		if importing.MatchString(lines[i]) {

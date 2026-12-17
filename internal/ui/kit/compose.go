@@ -55,7 +55,7 @@ type composing struct {
 	failed *widget.Fold
 	doing  *Doing
 	drafts map[string]string // what was written and not sent
-	going  map[string]bool   // what is on its way
+	going  map[string]string // what is on its way
 }
 
 // form is the dialog's body. Ctrl+Enter in it sends.
@@ -110,7 +110,8 @@ func (g *Page) Compose(on gunim.Node, t Topic, u *gunim.UI) {
 		}
 	}}, 660, true, true
 	c.box.SetButtons("Send", "Cancel")
-	c.busy(c.going[t.key()], nil)
+	_, going := c.going[t.key()]
+	c.busy(going, nil)
 	c.box.OnAccept = c.send
 	c.box.OnDismiss = func(*gunim.UI) gunim.Intent { c.box = nil; return nil }
 	u.Insert(on, c.box)
@@ -137,29 +138,33 @@ func (c *composing) send(u *gunim.UI) gunim.Intent {
 		return nil
 	}
 	if c.going == nil {
-		c.going = map[string]bool{}
+		c.going = map[string]string{}
 	}
-	c.going[c.topic.key()] = true
+	c.going[c.topic.key()] = r.Body
 	c.busy(true, u)
 	c.failed.SetOpen(false, u)
 	return Say{c.topic.key(), r}
 }
 
-// Drafts gives the page what was written before and not sent.
-func (g *Page) Drafts(all map[string]string) { g.say.drafts = all }
+// Drafts gives the page what was written before and not sent, and what is on its way.
+func (g *Page) Drafts(all, going map[string]string) { g.say.drafts, g.say.going = all, going }
 
 // Said tells the dialog how it went. It closes unless the words are still to be sent. The answer is false if there is no
 // dialog about them any more.
 func (g *Page) Said(s Said, u *gunim.UI) bool {
 	c := &g.say
+	newer := strings.TrimSpace(c.drafts[s.Key]) != c.going[s.Key] // written while the others were on their way
 	delete(c.going, s.Key)
-	if s.There {
+	if s.There && !newer {
 		delete(c.drafts, s.Key)
 	}
 	if c.box == nil || c.topic.key() != s.Key {
 		return false
 	}
 	c.busy(false, u)
+	if (s.Failed == "" || s.There) && newer {
+		return true
+	}
 	if s.Failed == "" || s.There {
 		c.box.Close(u)
 		c.box = nil

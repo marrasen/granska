@@ -59,14 +59,25 @@ func TestComposeKeepsWords(t *testing.T) {
 	if got := g.say.words.Text(); got != "long words" {
 		t.Errorf("%q is left of what was written", got)
 	}
+	press(input.KeyEnter, input.ModControl)
+	w.Input(input.TextInput{Text: " and more"}) // while the first are on their way
+	g.Said(Said{Key: said.Key, There: true}, u)
+	if g.say.box == nil || g.say.drafts[said.Key] != "long words and more" {
+		t.Error("words written while others were sent are gone")
+	}
+	press(input.KeyEnter, input.ModControl)
 	g.Said(Said{Key: said.Key, There: true}, u)
 	pass()
 	if g.say.box != nil || g.say.drafts[said.Key] != "" {
 		t.Error("what was sent is still to be sent")
 	}
+	more := 0
 	for len(w.Client().Intents()) > 0 {
-		if in, ok := (<-w.Client().Intents()).Intent.(Say); ok {
-			t.Errorf("sent %v too", in)
+		if _, ok := (<-w.Client().Intents()).Intent.(Say); ok {
+			more++
 		}
+	}
+	if more != 2 {
+		t.Errorf("sent %d more, not 2", more)
 	}
 }

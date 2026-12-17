@@ -127,3 +127,13 @@ func TestAnswers(t *testing.T) {
 		t.Errorf("Fill is %q, %q, %v; want %q", is, doc, err, want)
 	}
 }
+
+// Windows would log in to another computer that the code under review names.
+func TestLeaves(t *testing.T) {
+	for line, want := range map[string]bool{"replace x => ../y // \\\\host\\a": false, "require a.b/c v1.0.0//indirect": false, `replace x => \\host\share`: true,
+		`replace x => "\x2f\x2fhost/share"`: true, "replace x => `//host/share`": true, `use (/\host\share)`: true, `use "\\??\\UNC\\host\\share"`: true} {
+		if got := leaves("module m\n" + line + "\n"); got != want {
+			t.Errorf("%s leaves this computer: %v", line, got)
+		}
+	}
+}

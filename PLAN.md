@@ -4,9 +4,14 @@ A native app for reviewing GitLab merge requests. Read the diff, ctrl+click into
 the MR as reviewed by hand, also after it has merged. Built in Go on [gunim](https://github.com/marrasen/gunim).
 "granska" is Swedish for "to review" and a working name.
 
-Status, 2026-12-17: steps 1 to 5 are written, and step 6, the help window, is next. **Used on the laptop with the real GitLab:** opening an MR, reading its diff, and
-looking things up in Go. **Not yet:** the tabs, TypeScript and PHP, search, the list of MRs, the mark, and asking an AI. Those have
-been used in a window on the server, against a made-up GitLab and the real `claude`.
+Status, 2026-12-17: steps 1 to 7 are written, and the whole has been reviewed twice, with the findings fixed. **Used on the
+laptop with the real GitLab:** opening an MR, reading its diff, looking things up in Go, and a first look at the list of MRs.
+**Not yet:** the tabs, TypeScript and PHP, search, the mark, comments, approvals, callers and implementations, the help, and
+asking an AI. Those have been used in a window on the server, against a made-up GitLab, and with the real language servers and
+the real `claude`.
+
+Known to be left: the TypeScript and PHP servers read what an MR's own settings name. On Windows such a path may lead to another
+computer, where Windows logs in with the user's name. Go's files are checked for that, and the others aren't.
 
 Known about the setup: the laptop runs Windows with 32 GB, of which about 6 GB is free on a normal day. GitLab is 19.6, Free
 tier, self-hosted, and its hostname has no part that is exactly `gitlab`. Projects are in Go, TypeScript/React and PHP.

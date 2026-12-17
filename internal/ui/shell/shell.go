@@ -55,6 +55,7 @@ type State struct {
 	Split  bool       // the diff's two sides stand beside each other
 	Chat   ask.State
 	Drafts map[string]string // the comments begun before, as [kit.Draft] told of them
+	Going  map[string]string // those on their way to GitLab
 	Standing
 }
 
@@ -194,7 +195,7 @@ func New(st State) *Shell {
 	all.Cross, all.Gap = widget.CrossStretch, theme.Fixed[float32](0)
 	all.Grow(over, 1)
 	s.Page = kit.NewPage(all)
-	s.Drafts(st.Drafts)
+	s.Drafts(st.Drafts, st.Going)
 	return s
 }
 
@@ -473,6 +474,7 @@ func Register(w *gunim.Window) {
 	})
 	gunim.RegisterPatch(w, name, func(s *Shell, c ask.State, u *gunim.UI) { s.chat.Set(c.View, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, _ ask.Which, u *gunim.UI) { s.chat.Which(u) })
+	gunim.RegisterPatch(w, name, func(s *Shell, a ask.Again, u *gunim.UI) { s.chat.Again(a, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, st Standing, u *gunim.UI) { s.stand.set(st, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, a review.About, u *gunim.UI) {
 		s.about.Set(a, u)

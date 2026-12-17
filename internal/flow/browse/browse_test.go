@@ -17,7 +17,8 @@ var files = map[string]string{
 	"a.go": "func Hi() {}\n", "b.go": "  Hi()\n/*å*/Hi()\n",
 	"src/app.tsx":          "import {\n  Button as B,\n} from \"parts/Button\"\n<B/>\nopen()",
 	"src/parts/Button.tsx": "//\nexport function Button() {}\n", "old/parts/Button.tsx": "function open() {}",
-	"src/open.ts": "function open() {}", "other.go": "func open() {}",
+	"b_windows.go": "Hi(Hi, This)",
+	"src/open.ts":  "function open() {}", "other.go": "func open() {}",
 }
 
 func (w world) Engine(dir, file string) Engine {
@@ -54,7 +55,7 @@ func (w world) Definition(context.Context, model.Point) ([]model.Point, error) {
 	return []model.Point{w.at("a.go", 0, 5)}, nil
 }
 func (w world) Usages(context.Context, model.Point) ([]model.Point, Missing, error) {
-	return []model.Point{w.at("b.go", 0, 2), w.at("b.go", 1, 5)}, Missing{}, nil
+	return []model.Point{w.at("b.go", 0, 2), w.at("b.go", 1, 5)}, Missing{Unread: []string{filepath.Join(w.dir, "b_windows.go")}}, nil
 }
 func (w world) Implementations(context.Context, model.Point) ([]model.Point, Missing, error) {
 	return nil, Missing{}, nil
@@ -66,7 +67,8 @@ func (w world) Texts(_ context.Context, _ string, names []string) (out [][]byte,
 	return out, nil
 }
 
-// A name leads to its declaration, and the declaration to where it is used, with columns in bytes.
+// A name leads to its declaration, and the declaration to where it is used, with columns in bytes. What the server hasn't
+// read is looked through for the name.
 func TestThereAndBack(t *testing.T) {
 	ctx := context.Background()
 	f := New(model.MR{}, nil, world{t.TempDir()})
@@ -74,7 +76,7 @@ func TestThereAndBack(t *testing.T) {
 	if err != nil || to.Uses != nil || to.To != (model.Spot{Path: "a.go", Col: 5, Len: 2}) {
 		t.Fatalf("followed to %+v, %v", to, err)
 	}
-	if to, err = f.Follow(ctx, to.To, "Hi"); err != nil || to.Uses == nil || len(to.Uses.List) != 2 {
+	if to, err = f.Follow(ctx, to.To, "Hi"); err != nil || to.Uses == nil || len(to.Uses.List) != 4 || to.Uses.Guessed != 2 {
 		t.Fatalf("a click on the declaration gave %+v, %v", to, err)
 	}
 	if at := to.Uses.List[1].At; at != (model.Spot{Path: "b.go", Line: 1, Col: 6, Len: 2}) {
@@ -99,7 +101,7 @@ func TestByName(t *testing.T) {
 
 // What stands right after an import isn't one, and a name that is first a part of another is still found.
 func TestLines(t *testing.T) {
-	text := "import {\n  a as b,\n} from 'x'\nexport const c = {\n  d,\n}"
+	text := "import {\n  a as b, // don't\n} from 'x'\nexport const c = {\n  d,\n}"
 	for at, want := range []bool{true, true, true, false, false, false} {
 		if got := imports(text, at); got != want {
 			t.Errorf("line %d is in an import: %v", at+1, got)

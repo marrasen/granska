@@ -15,9 +15,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -65,9 +65,35 @@ func same(file string) string {
 	return filepath.Clean(file)
 }
 
-// remote is how the path of a folder on another computer begins. Windows would log in there with the user's name to look.
-// What follows // is a comment in go.mod unless it is quoted.
-var remote = regexp.MustCompile("\\\\[/\\\\]|/\\\\|[\"`]//")
+// leaves reports whether a go.mod or go.work names a folder on another computer. Windows would log in there with the user's
+// name to look.
+func leaves(text string) bool {
+	far := func(p string) bool {
+		p = strings.ReplaceAll(p, "/", `\`)
+		return strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, `\??\`)
+	}
+	for line := range strings.Lines(text) {
+		for rest := strings.TrimSpace(line); rest != "" && !strings.HasPrefix(rest, "//"); rest = strings.TrimSpace(rest) {
+			if rest[0] == '"' || rest[0] == '`' {
+				q, err := strconv.QuotedPrefix(rest)
+				if s, _ := strconv.Unquote(q); far(s) || err != nil && far(rest[1:]) {
+					return true
+				}
+				rest = rest[max(1, len(q)):]
+				continue
+			}
+			n := strings.IndexAny(rest, " \t(),\"`")
+			if n < 0 {
+				n = len(rest)
+			}
+			if far(rest[:n]) {
+				return true
+			}
+			rest = rest[max(1, n):]
+		}
+	}
+	return false
+}
 
 // afar refuses a project whose go.mod sends Go to another computer.
 func (e *Engine) afar() error {
@@ -76,11 +102,11 @@ func (e *Engine) afar() error {
 	}
 	var bad error
 	_ = filepath.WalkDir(e.root, func(at string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
+		if err != nil || d.IsDir() && d.Name() == ".git" {
 			return filepath.SkipDir
 		}
-		if d.Name() == "go.mod" || d.Name() == "go.work" {
-			if b, err := os.ReadFile(at); err == nil && remote.Match(b) {
+		if strings.EqualFold(d.Name(), "go.mod") || strings.EqualFold(d.Name(), "go.work") {
+			if b, err := os.ReadFile(at); err == nil && leaves(string(b)) {
 				bad = fmt.Errorf("%s names a folder on another computer, so Go isn't started", d.Name())
 				return filepath.SkipAll
 			}

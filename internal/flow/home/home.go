@@ -451,8 +451,11 @@ func (f *Flow) Sync(ctx context.Context) error {
 			if f.marked[place{p.Path, i.MR.IID}] { // while the server was being asked, so what came is out of date
 				if was != nil {
 					was.MR = i.MR
+					continue
 				}
-				continue
+				mr, mine := i.MR, i.Mine
+				i = f.aside[place{p.Path, mr.IID}]
+				i.MR, i.Mine = mr, mine
 			}
 			if was != nil {
 				*was = i

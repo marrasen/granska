@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,7 +17,7 @@ type fake struct {
 	asked   []string
 	started []string
 	lost    bool
-	running int
+	running atomic.Int32
 	replies chan model.Reply
 	kept    kept
 }
@@ -25,7 +26,7 @@ func (f *fake) Chat(_ model.MR, v any) error    { *v.(*kept) = f.kept; return ni
 func (f *fake) SetChat(_ model.MR, v any) error { f.kept = v.(kept); return nil }
 func (f *fake) Session() string                 { return "new" }
 func (f *fake) Replies() <-chan model.Reply     { return f.replies }
-func (f *fake) Stop()                           { f.running-- }
+func (f *fake) Stop()                           { f.running.Add(-1) }
 func (f *fake) Interrupt() error {
 	f.replies <- model.Reply{End: true}
 	return nil
@@ -36,7 +37,7 @@ func (f *fake) Start(_ context.Context, _, session string, resume bool, _ func(s
 		session += " again"
 	}
 	f.started = append(f.started, session)
-	f.running++
+	f.running.Add(1)
 	return f, nil
 }
 
@@ -92,8 +93,8 @@ func TestAsk(t *testing.T) {
 		}
 		time.Sleep(calm + time.Second)
 		synctest.Wait()
-		if w.running != 0 || len(w.kept.Messages) != 8 {
-			t.Errorf("%d still run, and %d messages are kept", w.running, len(w.kept.Messages))
+		if w.running.Load() != 0 || len(w.kept.Messages) != 8 {
+			t.Errorf("%d still run, and %d messages are kept", w.running.Load(), len(w.kept.Messages))
 		}
 	})
 }

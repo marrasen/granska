@@ -100,9 +100,9 @@ func (e *Engine) Implementations(ctx context.Context, at Place) (found []Place, 
 		for t := range fitting(n.v, own) {
 			found = append(found, e.place(t.Obj().Pos(), len(t.Obj().Name())))
 		}
-		if len(found) == 0 && own.TypeParams().Len() > 0 {
-			return nil, missing, fmt.Errorf("%s has type parameters, and what fits such a type isn't looked for", own.Obj().Name())
-		}
+	}
+	if len(found) == 0 && len(owners) > 0 && owners[0].TypeParams().Len() > 0 {
+		return nil, missing, fmt.Errorf("%s has type parameters, and what fits such a type is found only where they don't matter", owners[0].Obj().Name())
 	}
 	return inOrder(found), missing, ctx.Err()
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/marrasen/granska/internal/flow/home"
 	"github.com/marrasen/granska/internal/gitlab"
@@ -97,11 +98,16 @@ func (a *app) notice(mr model.MR, t kit.Told) {
 
 // write has GitLab take what the user says, and reads what was said again.
 func (a *app) write(ctx context.Context, in kit.Say) {
-	w := a.work
+	w, of := a.work, topic(a.mr)
+	if a.going[of] == nil {
+		a.going[of] = map[string]string{}
+	}
+	a.going[of][in.Key] = in.Body
 	a.apart(ctx, func() func() {
 		there, err := w.from.say(ctx, w.project.ID, w.mr, in.Remark)
 		return func() {
-			if there {
+			delete(a.going[of], in.Key)
+			if there && strings.TrimSpace(a.drafts[of][in.Key]) == in.Body { // else there are newer words
 				a.draft(w.mr, kit.Draft{Key: in.Key})
 			}
 			here := a.review != nil && topic(a.mr) == topic(w.mr)
@@ -170,10 +176,17 @@ func (a *app) approve(ctx context.Context, on bool) {
 
 // hearMark takes what the shell asks about the mark and the version. It returns false for anything else.
 func (a *app) hearMark(ctx context.Context, in gunim.Intent) bool {
-	if a.from == nil || a.home == nil {
+	if a.from == nil {
 		return false
 	}
 	h, w := a.home, a.work
+	switch in.(type) {
+	case shell.Mark, shell.Unmark, shell.Since:
+		if h == nil {
+			a.tell(kit.Told{Title: "That can't be done now", Body: "The list of merge requests on this computer can't be read, and it says which version you have reviewed.", Kind: widget.ToastWarning})
+			return true
+		}
+	}
 	do := func(failed string, work func() error) {
 		if a.marking {
 			return
