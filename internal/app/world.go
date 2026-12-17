@@ -80,12 +80,24 @@ func (w *world) Checkout(ctx context.Context, commit string, old bool) (string, 
 			for _, side := range []string{"head", "base"} {
 				_ = w.repo.Remove(ctx, filepath.Join(trees, e.Name(), side)) // one in use elsewhere stays
 			}
+			_ = os.Remove(filepath.Join(trees, e.Name(), patchFile))
 			_ = os.Remove(filepath.Join(trees, e.Name()))
 		}
 	}
 	dir := filepath.Join(mine, "head")
 	if old {
 		dir = filepath.Join(mine, "base")
+	}
+	if was := w.repo.At(ctx, dir); was != "" && was != commit {
+		files, err := w.repo.Files(ctx, was)
+		if err == nil {
+			err = nodelinks.Clear(dir, files)
+		}
+		if err != nil { // then all of it goes
+			if err := w.repo.Remove(ctx, dir); err != nil {
+				return "", err
+			}
+		}
 	}
 	if err := w.repo.Checkout(ctx, dir, commit); err != nil {
 		return "", err

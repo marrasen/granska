@@ -82,6 +82,7 @@ type Chat struct {
 	dir     string
 	replies chan model.Reply
 	mu      sync.Mutex // for writing
+	locked  bool       // it has said that it can only read
 	stopped bool       // the user has asked for the answer to end
 }
 
@@ -152,6 +153,7 @@ func (c *Chat) listen() {
 			return
 		}
 		c.mu.Lock()
+		c.locked = d.checked
 		if r.End && c.stopped {
 			r.Err = nil
 		}
@@ -290,7 +292,6 @@ func Check(ctx context.Context) error {
 	if err := c.Ask("Hello"); err != nil {
 		return err
 	}
-	checked := false
 wait:
 	for {
 		select {
@@ -298,7 +299,7 @@ wait:
 			if errors.Is(r.Err, ErrOpen) {
 				return ErrOpen
 			}
-			if checked = checked || ok; r.End || !ok {
+			if r.End || !ok {
 				break wait
 			}
 		case <-ctx.Done():
@@ -311,7 +312,9 @@ wait:
 			return ErrOpen
 		}
 	}
-	if !checked {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.locked { // or it never ran at all
 		return errors.New("claude didn't say whether it is locked to reading")
 	}
 	return nil

@@ -60,8 +60,9 @@ var ErrLanguage = errors.New("granska can look things up in Go, TypeScript, Java
 // ErrNothing is the answer where there is no name, or none that leads anywhere.
 var ErrNothing = errors.New("nothing to go to here")
 
-// Missing is the answer where packages aren't on this computer. A download may bring Packages, but not Lost.
-type Missing struct{ Packages, Lost []string }
+// Missing is the answer where packages aren't on this computer. A download may bring Packages, but not Lost. Unread are
+// files of the project that hold the name asked about, and that the server didn't read.
+type Missing struct{ Packages, Lost, Unread []string }
 
 func (m *Missing) Error() string {
 	if len(m.Packages) > 0 {
@@ -123,6 +124,7 @@ type Uses struct {
 	Total   int  // may be more than are listed
 	More    bool // and there are more than Total
 	Beside  int  // for Called, the usages that don't call it
+	Guessed int  // how many, the last of them, were found by the name alone, in files that the server doesn't read
 	Missing Missing
 }
 
@@ -437,10 +439,38 @@ func (f *Flow) Usages(ctx context.Context, from model.Spot, name string) (*Uses,
 func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (*Uses, error) {
 	u, err := f.list(ctx, from, name, Used, func(s Server, p model.Point) ([]model.Point, Missing, error) { return s.Usages(ctx, p) })
 	if errors.Is(err, ErrLanguage) || errors.As(err, new(*Absent)) {
-		return f.named(ctx, from, name)
+		return f.named(ctx, from, name, nil)
 	}
-	return u, err
+	var none *unused
+	if errors.As(err, &none) && len(none.unread) > 0 {
+		u, err = &Uses{Kind: Used, Of: name}, nil
+		u.Missing.Unread = none.unread
+	}
+	if err != nil || len(u.Missing.Unread) == 0 {
+		return u, err
+	}
+	unread := map[string]bool{}
+	for _, p := range u.Missing.Unread {
+		unread[f.spot(model.Point{File: p}, from.Old).Path] = true
+	}
+	more, err := f.named(ctx, from, name, unread)
+	if err != nil {
+		return nil, err
+	}
+	u.List, u.Guessed = append(u.List, more.List...), len(more.List)
+	if u.Total += u.Guessed; u.Total == 0 {
+		return nil, none
+	}
+	return u, nil
 }
+
+// unused is the answer about a name that nothing uses, as far as the server has read.
+type unused struct {
+	name   string
+	unread []string
+}
+
+func (u *unused) Error() string { return u.name + " isn't used anywhere in the project" }
 
 // Implementations finds what fits the interface at a spot, or the interfaces that the type or the method there fits.
 func (f *Flow) Implementations(ctx context.Context, from model.Spot, name string) (*Uses, error) {
@@ -469,7 +499,7 @@ func (f *Flow) list(ctx context.Context, from model.Spot, name string, kind Kind
 		if kind == Fitting {
 			return nil, fmt.Errorf("%s has no implementations in the project, and fits no interface of its own", name)
 		}
-		return nil, fmt.Errorf("%s isn't used anywhere in the project", name)
+		return nil, &unused{name, missing.Unread}
 	}
 	// The files' texts are read together, as git answers many at once about as fast as one.
 	var files []string

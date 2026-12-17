@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -118,15 +119,7 @@ const GoVersion = "1.27.5"
 // Go is the folder of a Go new enough for a project whose go.mod says need, such as 1.27: the user's own, or one that Go
 // fetches and checks. Lookups then run it by its path, since they may not fetch one themselves.
 func (d Dir) Go(ctx context.Context, need string) (string, error) {
-	switch strings.Count(need, ".") {
-	case 1:
-		need += ".0" // 1.27 alone was never released
-	case 0:
-		need = GoVersion
-	}
-	if !version.IsValid("go"+need) || version.Compare("go"+need, "go"+GoVersion) < 0 {
-		need = GoVersion
-	}
+	need = enough(need)
 	// Go picks by the go.mod of the folder it runs in, so it gets one of our own, not the merge request's.
 	at := filepath.Join(string(d), "go-"+need)
 	if err := os.MkdirAll(at, 0o755); err != nil {
@@ -137,6 +130,24 @@ func (d Dir) Go(ctx context.Context, need string) (string, error) {
 	}
 	out, err := proc.Run(ctx, proc.Spec{Kind: proc.GoDownload, Dir: at, Path: "go", Args: []string{"env", "GOROOT"}, Env: []string{"GOTOOLCHAIN=auto"}})
 	return strings.TrimSpace(string(out)), err
+}
+
+// released is how Go's versions look. The one asked for comes from the code under review and goes into a file's name, so
+// nothing else will do: Go itself takes 1.99.0-/../.. for a version.
+var released = regexp.MustCompile(`^1\.\d{1,3}(?:\.\d{1,3}|(?:rc|beta)\d{1,2})?$`)
+
+// enough is the version asked for, or the oldest that will do.
+func enough(need string) string {
+	if !released.MatchString(need) {
+		return GoVersion
+	}
+	if strings.Count(need, ".") == 1 && !strings.ContainsAny(need, "rb") {
+		need += ".0" // 1.27 alone was never released
+	}
+	if version.Compare("go"+need, "go"+GoVersion) < 0 {
+		return GoVersion
+	}
+	return need
 }
 
 func fetch(ctx context.Context, from map[string]archive, to, bin string, say func(string)) error {

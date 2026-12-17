@@ -40,8 +40,9 @@ func (f *Flow) Callers(ctx context.Context, from model.Spot, name string) (*Uses
 			declared[s.Path] = append(declared[s.Path], s)
 		}
 	}
-	calls := u.List[:0]
-	for _, x := range u.List {
+	calls, guessed := u.List[:0], len(u.List)-u.Guessed
+	u.Guessed = 0
+	for i, x := range u.List {
 		l := lines[x.At.Path]
 		if x.At.Line >= len(l) || !called(l[x.At.Line], x.At.Col, x.At.Len) {
 			u.Beside++
@@ -50,7 +51,9 @@ func (f *Flow) Callers(ctx context.Context, from model.Spot, name string) (*Uses
 		if s := around(l, declared[x.At.Path], x.At.Line); s != nil {
 			x.In, x.InAt = s.Name, model.Spot{Path: s.Path, Old: from.Old, Line: s.Line, Col: s.Col, Len: len(s.Name)}
 		}
-		calls = append(calls, x)
+		if calls = append(calls, x); i >= guessed {
+			u.Guessed++
+		}
 	}
 	u.Kind, u.List, u.More, u.Total = Called, calls, u.More || u.Total > listed, len(calls)
 	if len(calls) == 0 {

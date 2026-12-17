@@ -30,9 +30,6 @@ func rows(out []codeview.Row, at int, f review.File, s shown, newLines int, talk
 	if s.folded {
 		return out
 	}
-	if f.Note != "" {
-		return append(out, row(codeview.Note, -1, -1))
-	}
 	// said puts what was said about a line under it. Under a gap it says first which line it was.
 	said := func(o, n int, hidden bool) {
 		for _, t := range talk[line{n >= 0, max(n, o)}] {
@@ -45,6 +42,10 @@ func rows(out []codeview.Row, at int, f review.File, s shown, newLines int, talk
 				out = append(out, r)
 			}
 		}
+	}
+	said(-1, -1, true) // about the whole file
+	if f.Note != "" {
+		return append(out, row(codeview.Note, -1, -1))
 	}
 	o, n := 0, 0
 	same := func(k, to int) { // the lines before hunk k, up to new line to
@@ -104,7 +105,7 @@ func rows(out []codeview.Row, at int, f review.File, s shown, newLines int, talk
 }
 
 // line is a line of one side of a file, and talks the lines of conversation about each, from and up to which of the file's.
-// The first of them only says where the line is.
+// The first of them only says where the line is. What is about the whole file is at line -1 before the change.
 type (
 	line struct {
 		now bool // after the change

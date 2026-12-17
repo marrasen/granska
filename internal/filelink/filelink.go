@@ -3,6 +3,7 @@ package filelink
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,11 +25,12 @@ func Find(files []string, words string) (model.Spot, bool) {
 	name := strings.TrimPrefix(m[1], "./")
 	line, _ := strconv.Atoi(m[2])
 	at := model.Spot{Line: max(0, line-1)}
+	if slices.Contains(files, name) {
+		at.Path = name
+		return at, true
+	}
 	for _, f := range files {
 		switch {
-		case f == name:
-			at.Path = f
-			return at, true
 		case strings.HasSuffix(f, "/"+name), strings.HasPrefix(name, "/") && strings.HasSuffix(name, "/"+f) && strings.Contains(f, "/"):
 			if at.Path != "" {
 				return model.Spot{}, false

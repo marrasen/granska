@@ -43,6 +43,52 @@ func Own(dir string, files []string) (int, error) {
 	return n, nil
 }
 
+// Clear takes away the links that were put in dir when it held files. They must go before git puts other files there: on
+// Windows git would write through one, into the folder that it leads to.
+func Clear(dir string, files []string) error {
+	done := map[string]bool{}
+	drop := func(at string) error {
+		if _, err := os.Readlink(at); err != nil {
+			return nil // not a link, or not there
+		}
+		return os.Remove(at)
+	}
+	for _, f := range append([]string{"package.json"}, files...) { // the top has some even without one
+		sub := path.Dir(f)
+		if base := path.Base(f); done[sub] || base != "package.json" && !slices.Contains(locks, base) || !filepath.IsLocal(filepath.FromSlash(f)) {
+			continue
+		}
+		done[sub] = true
+		at := filepath.Join(dir, filepath.FromSlash(sub))
+		for _, in := range []string{"vendor", "node_modules"} {
+			if err := drop(filepath.Join(at, in)); err != nil {
+				return err
+			}
+		}
+		for _, in := range []string{"node_modules/*", "node_modules/@*/*"} {
+			found, err := glob(at, in)
+			if err != nil {
+				return err
+			}
+			for _, l := range found {
+				if err := drop(l); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// glob finds files below at, whose own name may hold anything.
+func glob(at, pattern string) ([]string, error) {
+	found, err := fs.Glob(os.DirFS(at), pattern)
+	for i, f := range found {
+		found[i] = filepath.Join(at, filepath.FromSlash(f))
+	}
+	return found, err
+}
+
 // locks are the files that say exactly which packages an install brings.
 var locks = []string{"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "composer.lock"}
 

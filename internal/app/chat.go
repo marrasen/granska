@@ -35,6 +35,9 @@ func (w *chatWorld) Session() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+// patchFile holds the change, beside the checkouts, for the assistant to read.
+const patchFile = "mr.diff"
+
 // Start implements [ask.World]. A claude of a version not seen before is first tried in a folder that has a trap in it.
 func (w *chatWorld) Start(ctx context.Context, llm, session string, resume bool, say func(string)) (ask.Talker, error) {
 	version, err := claude.Version(ctx)
@@ -63,7 +66,7 @@ func (w *chatWorld) Start(ctx context.Context, llm, session string, resume bool,
 		return nil, err
 	}
 	dir := filepath.Dir(head)
-	if err := os.WriteFile(filepath.Join(dir, "mr.diff"), patch, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, patchFile), patch, 0o600); err != nil {
 		return nil, err
 	}
 	return claude.Start(ctx, claude.Config{Dir: dir, Model: llm, Session: session, Resume: resume})

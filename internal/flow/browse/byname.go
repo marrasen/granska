@@ -122,18 +122,39 @@ func near(a, b string) int {
 	return n
 }
 
-// named lists where a name stands in files of the same language, whatever it stands for there.
-func (f *Flow) named(ctx context.Context, from model.Spot, name string) (*Uses, error) {
-	u, err := f.search(ctx, from.Old, name, func(m model.Match) bool {
-		l, from1 := m.Text, m.At.Col
-		to := from1 + m.At.Len
-		return l[from1:to] == name && (from1 == 0 || !letter(l[from1-1])) && (to == len(l) || !letter(l[to])) &&
-			f.world.Engine("", m.At.Path).Language == f.world.Engine("", from.Path).Language
+// named lists where a name stands in files of the same language, whatever it stands for there. Unless in is nil, it lists
+// those in these files only.
+func (f *Flow) named(ctx context.Context, from model.Spot, name string, in map[string]bool) (*Uses, error) {
+	language := f.world.Engine("", from.Path).Language
+	u, err := f.search(ctx, from.Old, name, func(m *model.Match) bool {
+		if in != nil && !in[m.At.Path] {
+			return false
+		}
+		at := word(m.Text, name, m.At.Col)
+		if at >= 0 {
+			m.At.Col = at
+		}
+		return at >= 0 && f.world.Engine("", m.At.Path).Language == language
 	})
 	if u != nil {
 		u.Kind, u.ByName = Used, true
 	}
 	return u, err
+}
+
+// word is where a name first stands by itself in a line, from a byte on, or -1.
+func word(l, name string, at int) int {
+	for {
+		i := strings.Index(l[min(at, len(l)):], name)
+		if i < 0 {
+			return -1
+		}
+		at += i
+		if to := at + len(name); (at == 0 || !letter(l[at-1])) && (to == len(l) || !letter(l[to])) {
+			return at
+		}
+		at++
+	}
 }
 
 func letter(b byte) bool {
@@ -142,17 +163,17 @@ func letter(b byte) bool {
 
 // Search finds a text in the project as it is after the change.
 func (f *Flow) Search(ctx context.Context, text string) (*Uses, error) {
-	return f.search(ctx, false, text, func(model.Match) bool { return true })
+	return f.search(ctx, false, text, func(*model.Match) bool { return true })
 }
 
-func (f *Flow) search(ctx context.Context, old bool, text string, keep func(model.Match) bool) (*Uses, error) {
+func (f *Flow) search(ctx context.Context, old bool, text string, keep func(*model.Match) bool) (*Uses, error) {
 	found, more, err := f.world.Search(ctx, f.commit(old), text, 20*listed)
 	if err != nil {
 		return nil, err
 	}
 	u := &Uses{Kind: Found, Of: text, More: more}
 	for _, m := range found {
-		if !keep(m) {
+		if !keep(&m) {
 			continue
 		}
 		if u.Total++; len(u.List) == listed {
@@ -177,11 +198,11 @@ var (
 func imports(text string, at int) bool {
 	lines := strings.Split(text, "\n")
 	for i := at; i >= 0 && i < len(lines) && i > at-100; i-- {
+		if i != at && strings.ContainsAny(lines[i], ";()='\"") {
+			return false // an import that ended, or something else
+		}
 		if importing.MatchString(lines[i]) {
 			return true
-		}
-		if i != at && strings.ContainsAny(lines[i], ";()=") {
-			return false
 		}
 	}
 	return false

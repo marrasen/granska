@@ -25,9 +25,10 @@ import (
 	"github.com/marrasen/granska/internal/ui/start"
 )
 
-// tokenFile is where the token for a server is kept.
+// tokenFile is where the token for a server is kept. One given for https is never sent where all can read it, as http://
+// with the same name would have it, so that is another server with a token of its own.
 func (a *app) tokenFile(base string) string {
-	return filepath.Join(a.store.Dir, "token-"+url.QueryEscape(strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://")))
+	return filepath.Join(a.store.Dir, "token-"+url.QueryEscape(strings.TrimPrefix(base, "https://")))
 }
 
 // connect gets ready to ask a server with the token kept for it. Without one, home stays as it is.
@@ -218,14 +219,15 @@ func fetchMR(ctx context.Context, l *lab, project string, iid int, token, folder
 		return w, err
 	}
 	w.from, w.project, w.mr = l, model.Project{ID: p.ID, Path: p.Path}, l.model(p.Path, m)
-	// The path comes from the server, so it must not lead out of the folder.
+	// The path comes from the server, so it must not lead out of the folder. The address that it gives for git is left alone,
+	// as the token goes nowhere but to the server that it was given for.
 	host, err := url.Parse(l.server)
 	if err != nil || !filepath.IsLocal(filepath.FromSlash(p.Path)) {
 		return w, fmt.Errorf("%q can't be the name of a folder", p.Path)
 	}
 	dir := filepath.Join(folder, strings.ReplaceAll(host.Host, ":", "_"), filepath.FromSlash(p.Path)+".git")
 	say(kit.Progress{Doing: "Getting its commits", Share: -1})
-	w.repo = repo.Repo{Dir: dir, Remote: repo.Remote{Address: p.HTTP, Token: token}, Progress: gitSays("Downloading its commits", say)}
+	w.repo = repo.Repo{Dir: dir, Remote: repo.Remote{Address: l.server + "/" + p.Path + ".git", Token: token}, Progress: gitSays("Downloading its commits", say)}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
 		words := "Downloading " + p.Path + ", only this first time"
 		say(kit.Progress{Doing: words, Count: "Waiting for GitLab to pack it", Share: -1})

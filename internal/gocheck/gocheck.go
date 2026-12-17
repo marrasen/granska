@@ -15,6 +15,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,6 +43,8 @@ type Engine struct {
 	latest []*view    // the views, the latest last
 	read   []*reading // the packages last asked about, the latest last
 	goroot string     // where Go's own source is, once it has been needed
+	near   bool       // no go.mod of it leads to another computer
+	source []string   // the project's Go files, once they have been needed
 }
 
 // New is an engine for the project in root.
@@ -243,7 +246,7 @@ func (e *Engine) builtin(ctx context.Context, n name) (Place, error) {
 
 // References are the places in the project where the name at a place is used, its declaration left out. For a method
 // they include the calls through an interface, which may be meant for another type. Code that
-// needs the missing packages may use it too, and not be in the list.
+// needs the missing packages may use it too, as may the files Unread, and neither are in the list.
 func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missing Missing, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -317,7 +320,48 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 		}
 		e.forget(files)
 	})
+	if within := n.what.Parent(); within == nil || within == n.what.Pkg().Scope() { // it isn't a function's own
+		in := ""
+		if local {
+			in = home
+		}
+		missing.Unread = e.unread(v, word, in)
+	}
 	return inOrder(slices.Concat(found...)), missing, ctx.Err()
+}
+
+// unread are the Go files of the project that have a word in them and were not read: those for other systems, behind build
+// tags, with C in them, or of another module. With in, only those in that folder.
+func (e *Engine) unread(v *view, word []byte, in string) (out []string) {
+	for _, f := range e.sources() {
+		if len(v.byFile[same(f)]) > 0 || in != "" && same(filepath.Dir(f)) != same(in) {
+			continue
+		}
+		if b, err := os.ReadFile(f); err == nil && bytes.Contains(b, word) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// sources are the project's Go files, as go build ./... would find them.
+func (e *Engine) sources() []string {
+	if e.source == nil {
+		e.source = []string{}
+		_ = filepath.WalkDir(e.root, func(at string, d fs.DirEntry, err error) error {
+			name := d.Name()
+			switch {
+			case err != nil:
+				return filepath.SkipDir
+			case d.IsDir() && at != e.root && (name[0] == '.' || name[0] == '_' || name == "testdata" || name == "vendor" || name == "node_modules"):
+				return filepath.SkipDir
+			case d.Type().IsRegular() && strings.HasSuffix(name, ".go"):
+				e.source = append(e.source, at)
+			}
+			return nil
+		})
+	}
+	return e.source
 }
 
 // inOrder sorts places, and leaves out those that come twice.

@@ -3,6 +3,7 @@ package gocheck
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/types"
 	"iter"
 	"path/filepath"
@@ -16,28 +17,40 @@ func (e *Engine) through(ctx context.Context, v *view, n name, declared Place, s
 	if !ok || f.Signature().Recv() == nil {
 		return nil, nil
 	}
-	in := v.byFile[same(declared.File)]
+	var out []Place
+	// Types that hold the one with the method inside them have it too.
+	owners, err := e.seen(ctx, v, declared.File, some, func(t *types.Named) bool {
+		m := method(t, f.Name())
+		return m != nil && e.place(m.Pos(), len(f.Name())) == declared
+	})
+	for _, own := range owners {
+		for t := range fitting(v, own) {
+			if m := method(t, f.Name()); m != nil {
+				out = append(out, e.place(m.Pos(), len(f.Name())))
+			}
+		}
+	}
+	return out, err
+}
+
+// seen are the types in the package of a file that fit is true for, as the other packages see them, and as the package's own
+// tests do, which go reads as a package by itself. What was read whole has types of its own, which fit nothing else.
+func (e *Engine) seen(ctx context.Context, v *view, file string, some []*pkg, fit func(*types.Named) bool) (out []*types.Named, err error) {
+	in := v.byFile[same(file)]
 	if len(in) == 0 {
 		return nil, nil
 	}
-	home := plain(in)
-	if err := e.declare(ctx, v, append([]*pkg{home}, some...)); err != nil {
+	if err := e.declare(ctx, v, append([]*pkg{plain(in)}, some...)); err != nil {
 		return nil, err
 	}
-	// The method as the other packages see it. What was read whole has types of its own, which fit nothing else.
-	var own *types.Named
-	for _, t := range named(home.api) {
-		if m := method(t, f.Name()); m != nil && e.place(m.Pos(), len(f.Name())) == declared {
-			own = t
+	for _, p := range in {
+		if p.api == nil {
+			continue
 		}
-	}
-	if own == nil {
-		return nil, nil
-	}
-	var out []Place
-	for t := range fitting(v, own) {
-		if m := method(t, f.Name()); m != nil {
-			out = append(out, e.place(m.Pos(), len(f.Name())))
+		for _, t := range named(p.api) {
+			if fit(t) {
+				out = append(out, t)
+			}
 		}
 	}
 	return out, nil
@@ -79,19 +92,16 @@ func (e *Engine) Implementations(ctx context.Context, at Place) (found []Place, 
 		found, err = e.through(ctx, n.v, n, declared, some)
 		return inOrder(found), missing, err
 	}
-	in := n.v.byFile[same(declared.File)]
-	if len(in) == 0 {
-		return nil, missing, nil
-	}
-	home := plain(in)
-	if err := e.declare(ctx, n.v, append([]*pkg{home}, some...)); err != nil {
+	owners, err := e.seen(ctx, n.v, declared.File, some, func(t *types.Named) bool { return e.place(t.Obj().Pos(), len(t.Obj().Name())) == declared })
+	if err != nil {
 		return nil, missing, err
 	}
-	for _, own := range named(home.api) { // the type as the other packages see it
-		if e.place(own.Obj().Pos(), len(own.Obj().Name())) == declared {
-			for t := range fitting(n.v, own) {
-				found = append(found, e.place(t.Obj().Pos(), len(t.Obj().Name())))
-			}
+	for _, own := range owners {
+		for t := range fitting(n.v, own) {
+			found = append(found, e.place(t.Obj().Pos(), len(t.Obj().Name())))
+		}
+		if len(found) == 0 && own.TypeParams().Len() > 0 {
+			return nil, missing, fmt.Errorf("%s has type parameters, and what fits such a type isn't looked for", own.Obj().Name())
 		}
 	}
 	return inOrder(found), missing, ctx.Err()
@@ -121,14 +131,29 @@ func fitting(v *view, own *types.Named) iter.Seq[*types.Named] {
 	}
 }
 
-// named are the types a package declares, those with type parameters left out.
+// named are the types a package declares. One with type parameters is as its own methods see it, which tells of those that
+// don't need to know what the parameters are.
 func named(p *types.Package) (out []*types.Named) {
 	for _, name := range p.Scope().Names() {
-		if t, ok := p.Scope().Lookup(name).(*types.TypeName); ok && !t.IsAlias() {
-			if t, ok := t.Type().(*types.Named); ok && t.TypeParams().Len() == 0 {
-				out = append(out, t)
+		o, ok := p.Scope().Lookup(name).(*types.TypeName)
+		if !ok || o.IsAlias() {
+			continue
+		}
+		t, ok := o.Type().(*types.Named)
+		if !ok {
+			continue
+		}
+		if n := t.TypeParams().Len(); n > 0 {
+			with := make([]types.Type, n)
+			for i := range with {
+				with[i] = t.TypeParams().At(i)
+			}
+			made, err := types.Instantiate(nil, t, with, false)
+			if t, ok = made.(*types.Named); err != nil || !ok {
+				continue
 			}
 		}
+		out = append(out, t)
 	}
 	return out
 }

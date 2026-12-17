@@ -280,6 +280,7 @@ type Note struct {
 	Resolvable bool      `json:"resolvable"`
 	Resolved   bool      `json:"resolved"`
 	Position   *struct {
+		Type    string `json:"position_type"`
 		Head    string `json:"head_sha"`
 		OldPath string `json:"old_path"`
 		NewPath string `json:"new_path"`
@@ -404,7 +405,7 @@ func (c *Client) AddNote(ctx context.Context, project, iid int, body string) (in
 
 // Position is the lines of a version's diff that a thread is about.
 type Position struct {
-	Type    string `json:"position_type"` // "text"
+	Type    string `json:"position_type"` // "text", or "file" for one about no line
 	Base    string `json:"base_sha"`
 	Start   string `json:"start_sha"`
 	Head    string `json:"head_sha"`

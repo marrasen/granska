@@ -180,7 +180,11 @@ func (o *Overview) said() gunim.Node {
 func (o *Overview) thread(t model.Thread) gunim.Node {
 	var parts []gunim.Node
 	if t.Path != "" {
-		l := widget.NewLink(fmt.Sprintf("%s:%d", path.Base(t.Path), t.Line+1))
+		name := path.Base(t.Path)
+		if !t.Whole {
+			name = fmt.Sprintf("%s:%d", name, t.Line+1)
+		}
+		l := widget.NewLink(name)
 		l.OnClick = func(u *gunim.UI) gunim.Intent {
 			o.Open(model.Spot{Path: t.Path, Old: t.Old, Line: t.Line}, u)
 			return nil
@@ -243,7 +247,11 @@ func (s *Diff) SetThreads(all []model.Thread, u *gunim.UI) {
 		}
 		f := &s.files[at]
 		from := int32(len(f.Talk))
-		f.Talk = append(f.Talk, codeview.Said{Text: fmt.Sprintf("On line %d", t.Line+1), Quiet: true})
+		l, where := line{!t.Old, t.Line}, fmt.Sprintf("On line %d", t.Line+1)
+		if t.Whole {
+			l, where = line{false, -1}, "On the whole file"
+		}
+		f.Talk = append(f.Talk, codeview.Said{Text: where, Quiet: true})
 		for _, n := range t.Notes {
 			f.Talk = append(f.Talk, codeview.Said{Who: n.Author, Text: day(n.At), Quiet: t.Resolved})
 			for l := range strings.SplitSeq(kit.Plain(n.Body), "\n") {
@@ -259,7 +267,6 @@ func (s *Diff) SetThreads(all []model.Thread, u *gunim.UI) {
 		if s.talk[at] == nil {
 			s.talk[at] = talks{}
 		}
-		l := line{!t.Old, t.Line}
 		s.talk[at][l] = append(s.talk[at][l], [2]int32{from, int32(len(f.Talk))})
 	}
 	s.Set(u)

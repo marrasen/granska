@@ -96,3 +96,16 @@ func TestByName(t *testing.T) {
 		t.Errorf("the name led to %+v, %v", a, err)
 	}
 }
+
+// What stands right after an import isn't one, and a name that is first a part of another is still found.
+func TestLines(t *testing.T) {
+	text := "import {\n  a as b,\n} from 'x'\nexport const c = {\n  d,\n}"
+	for at, want := range []bool{true, true, true, false, false, false} {
+		if got := imports(text, at); got != want {
+			t.Errorf("line %d is in an import: %v", at+1, got)
+		}
+	}
+	if at := word("userID, ID2, xID, ID", "ID", 4); at != 18 {
+		t.Errorf("the name is at %d", at)
+	}
+}

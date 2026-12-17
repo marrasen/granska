@@ -12,8 +12,10 @@ import (
 	"go/parser"
 	"go/types"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -63,8 +65,37 @@ func same(file string) string {
 	return filepath.Clean(file)
 }
 
+// remote is how the path of a folder on another computer begins. Windows would log in there with the user's name to look.
+// What follows // is a comment in go.mod unless it is quoted.
+var remote = regexp.MustCompile("\\\\[/\\\\]|/\\\\|[\"`]//")
+
+// afar refuses a project whose go.mod sends Go to another computer.
+func (e *Engine) afar() error {
+	if e.near {
+		return nil
+	}
+	var bad error
+	_ = filepath.WalkDir(e.root, func(at string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() && (d.Name() == ".git" || d.Name() == "node_modules") {
+			return filepath.SkipDir
+		}
+		if d.Name() == "go.mod" || d.Name() == "go.work" {
+			if b, err := os.ReadFile(at); err == nil && remote.Match(b) {
+				bad = fmt.Errorf("%s names a folder on another computer, so Go isn't started", d.Name())
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	e.near = bad == nil
+	return bad
+}
+
 // list adds what `go list` says about some packages and all they import.
 func (e *Engine) list(ctx context.Context, v *view, dir string, tests bool, what string) error {
+	if err := e.afar(); err != nil {
+		return err
+	}
 	args := []string{"list", "-e", "-deps", "-json=ImportPath,Dir,ForTest,GoFiles,Imports,ImportMap,DepOnly,Error", "-tags=" + v.tags}
 	if tests {
 		args = append(args, "-test")
@@ -164,8 +195,9 @@ func (e *Engine) all(ctx context.Context, v *view, file string) error {
 }
 
 // Missing is the answer where code needs packages that aren't on this computer. A download may bring Packages. Lost are
-// those that Go knows no place to get, such as generated code that isn't checked in.
-type Missing struct{ Packages, Lost []string }
+// those that Go knows no place to get, such as generated code that isn't checked in. Unread are the project's files that
+// hold the name asked about and were not read, as they are for another system or of another module.
+type Missing struct{ Packages, Lost, Unread []string }
 
 func (m *Missing) Error() string {
 	return "can't find " + strings.Join(slices.Concat(m.Packages, m.Lost), ", ")

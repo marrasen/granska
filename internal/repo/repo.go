@@ -230,6 +230,15 @@ func (r Repo) Has(ctx context.Context, commit string) bool {
 // hostile are files that make a language server run programs. They are left out of every checkout.
 var hostile = map[string]bool{".phpantom.toml": true}
 
+// At is the commit that a checkout is at, or nothing if dir has none.
+func (r Repo) At(ctx context.Context, dir string) string {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil { // git would look for one further up
+		return ""
+	}
+	b, _ := local(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD")
+	return strings.TrimSpace(string(b))
+}
+
 // Checkout puts a commit's files in dir, or moves dir to that commit.
 func (r Repo) Checkout(ctx context.Context, dir, commit string) error {
 	if !sha.MatchString(commit) {
@@ -322,17 +331,16 @@ func (r Repo) Commits(ctx context.Context, base, head string) ([]model.Commit, e
 const tooLarge = 4 << 20
 
 // Texts reads files as they are in a commit, in the order asked for, without a checkout. One that isn't there, isn't a
-// file or is larger than 4 MB is nil.
+// file, is larger than 4 MB or has a line break in its name, which git can't be asked for, is nil.
 func (r Repo) Texts(ctx context.Context, commit string, files []string) ([][]byte, error) {
 	if !sha.MatchString(commit) {
 		return nil, fmt.Errorf("%q is not a commit's full name", commit)
 	}
 	var ask bytes.Buffer
 	for _, f := range files {
-		if strings.ContainsAny(f, "\r\n") {
-			return nil, fmt.Errorf("%q: can't ask git for a name with a line break", f)
+		if !strings.ContainsAny(f, "\r\n") {
+			ask.WriteString(commit + ":" + f + "\n")
 		}
-		ask.WriteString(commit + ":" + f + "\n")
 	}
 	p, err := proc.Start(ctx, proc.Spec{Kind: proc.GitLocal, Dir: r.Dir, Path: "git", Args: append(append([]string{}, safe...), "cat-file", "--batch")})
 	if err != nil {
@@ -346,11 +354,15 @@ func (r Repo) Texts(ctx context.Context, commit string, files []string) ([][]byt
 	in := bufio.NewReaderSize(p.Out, 1<<16)
 	out := make([][]byte, 0, len(files))
 	for _, f := range files {
+		if strings.ContainsAny(f, "\r\n") {
+			out = append(out, nil)
+			continue
+		}
 		head, err := in.ReadString('\n')
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w: %s", f, err, p.Complaint())
 		}
-		if strings.HasSuffix(head, " missing\n") {
+		if strings.HasSuffix(head, " missing\n") || strings.HasSuffix(head, " submodule\n") {
 			out = append(out, nil)
 			continue
 		}

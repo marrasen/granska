@@ -183,10 +183,12 @@ func (s *Uses) set(uses *browse.Uses, u *gunim.UI) {
 		s.short.Text = fmt.Sprintf("There may be more: %s not found, such as %s", count(len(m.Packages)+len(m.Lost), "package"), slices.Concat(m.Packages, m.Lost)[0])
 	case uses.ByName:
 		s.short.Text = "Found by the name alone, so something else of that name may be among them"
+	case uses.Guessed > 0:
+		s.short.Text = fmt.Sprintf("The last %d were found by the name alone, in files for another system or of another module", uses.Guessed)
 	case uses.Beside > 0:
 		s.short.Text = fmt.Sprintf("It is also used in %s without being called there. Press u on the name to see them", count(uses.Beside, "place"))
 	}
-	s.fold.SetOpen(lacks || uses.ByName || uses.Beside > 0, u)
+	s.fold.SetOpen(lacks || uses.ByName || uses.Guessed+uses.Beside > 0, u)
 	s.keys(u)
 	if len(uses.List) == 0 {
 		return

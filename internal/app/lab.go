@@ -251,9 +251,10 @@ func (l *lab) say(ctx context.Context, project int, mr model.MR, r model.Remark)
 	if err != nil {
 		return false, err
 	}
-	i := slices.IndexFunc(all, func(v gitlab.Version) bool { return v.Head == mr.Head }) // the one on screen, which need not be the newest
+	// The one on screen, which need not be the newest. One with the same head may have been compared with another base.
+	i := slices.IndexFunc(all, func(v gitlab.Version) bool { return v.Head == mr.Head && v.Base == mr.Base })
 	if i < 0 {
-		return false, errors.New("GitLab no longer knows the version that you are reading")
+		return false, errors.New("GitLab no longer knows the version that you are reading. Show the new version to comment on it")
 	}
 	end := func(n model.Line) gitlab.End {
 		path := r.On.New
@@ -316,6 +317,9 @@ func (l *lab) about(ctx context.Context, project, iid int) (a review.About) {
 					t.Path, t.Line, t.Old = p.OldPath, p.OldLine-1, true
 				}
 				t.Line = max(0, t.Line)
+				if t.Whole = p.Type == "file"; t.Whole && p.NewPath != "" {
+					t.Path, t.Old = p.NewPath, false
+				}
 			}
 			t.Resolved, t.Closes = n.Resolved, t.Closes || n.Resolvable
 			t.Notes = append(t.Notes, model.Note{Author: n.Author.Name, At: n.Created, Body: n.Body})

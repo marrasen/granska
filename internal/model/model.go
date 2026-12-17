@@ -43,6 +43,7 @@ type Thread struct {
 	Path     string
 	Old      bool // the line is as it was before the change
 	Line     int  // from 0
+	Whole    bool // it is about all of the file, and no line
 	Head     string
 	Resolved bool
 	Closes   bool // it can be resolved, and opened again

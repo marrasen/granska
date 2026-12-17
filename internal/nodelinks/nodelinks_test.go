@@ -47,6 +47,15 @@ func TestLinks(t *testing.T) {
 			t.Errorf("%s leads to %s, not %s: %v", at, got, want, err)
 		}
 	}
+	if err := Clear(dir, files); err != nil {
+		t.Error(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "node_modules", "*", "a")); len(left) > 0 {
+		t.Errorf("%q are left, where git would write through them", left)
+	}
+	if _, err := os.Stat(filepath.Join(from, "node_modules", ".pnpm", "react", "index.d.ts")); err != nil {
+		t.Error("the lender's own files are gone too")
+	}
 	put(t, from, `pnpm-lock.yaml 2`)
 	if _, err := Borrow(dir, from, files); err != ErrOther {
 		t.Errorf("packages of other versions: %v", err)

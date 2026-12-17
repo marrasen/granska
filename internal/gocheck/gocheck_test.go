@@ -49,6 +49,8 @@ func use(f a.«Filler», v any) int {
 `,
 	"b/b_test.go":    "package b\n\nimport \"example.com/m/«a»\"\n\nfunc helper(b *a.Box) { b.Fill(4) }\n",
 	"b/b_windows.go": "package b\n\nfunc other() { _ = «use»; plan9() }\n",
+	"b/mock_test.go": "package b\n\ntype mock[T any] struct{}\n\nfunc (mock[T]) Fill(int) {}\n",
+	"b/b_js.go":      "package b\n\nfunc js(f interface{ Fill(int) }) { f.Fill(1) }\n",
 	"b/b_plan9.go":   "package b\n\nfunc plan9() {}\n",
 }
 
@@ -107,10 +109,10 @@ func TestAnswers(t *testing.T) {
 	if want := "b/b.go:7 b/b.go:8 b/b_test.go:5"; err != nil || strings.Join(got, " ") != want {
 		t.Errorf("Fill is used at %v, %v; want %s", got, err, want)
 	}
-	if got := fmt.Sprint(missing); got != "{[] [example.com/m/generated]}" {
-		t.Errorf("a download is offered for code that isn't checked in: %s", got)
+	if got := fmt.Sprint(missing); got != "{[] [example.com/m/generated] ["+filepath.Join(root, "b", "b_js.go")+"]}" {
+		t.Errorf("what wasn't read is %s", got)
 	}
-	for word, want := range map[string]string{"Filler": "[a/a.go:6]", "Box": "[a/a.go:10]", "Fill": "[a/a.go:10]"} {
+	for word, want := range map[string]string{"Filler": "[a/a.go:6 b/mock_test.go:3]", "Box": "[a/a.go:10]", "Fill": "[a/a.go:10]"} {
 		fits, _, err := e.Implementations(t.Context(), asked[word])
 		var got []string
 		for _, p := range fits {
