@@ -19,8 +19,8 @@ Not goals: editing code, merging, running pipelines, reviewing automatically, be
 
 ## 2. How a review goes
 
-**Home** is one keyboard list. *Continue* (the MR and line you left), *To review* (open MRs, and merged ones you have
-not marked, your own included, since an AI wrote many of them), and *Recent activity* with links to projects and MRs.
+**Home** is one keyboard list. *Continue* (the MR and line you left), *To review* (open and merged MRs that you have
+not marked, or that changed since, your own included, since an AI wrote many of them), and *Recent activity* with links to projects and MRs.
 Filters: project, mine or others', open or merged. Opening a project is Home filtered to it.
 
 **Review** shows one MR, open or merged. The file list is on the left, with the description, commits and threads as its
@@ -55,9 +55,9 @@ Main keys. `Enter` or ctrl+click: go to definition. `u`: usages. `Alt+Left`: bac
 |-|-|-|
 | 1 | **Mark = one comment with a hidden marker, plus one emoji reaction** | GitLab refuses approvals on merged MRs on every tier, so Premium doesn't change this. The comment holds the SHA. The emoji makes "merged, not marked by me" one request. |
 | 2 | **Local git makes every diff** | GitLab's API drops large files. With `--find-renames=30%`, 12 of 12 sampled MRs matched GitLab's own diff. |
-| 3 | **Fetch by exact SHA into our own bare clone** | GitLab deletes `refs/merge-requests/N/head` 14 days after merge, but the SHA can still be fetched (measured on gitlab.com). Your checkouts are never touched. |
-| 4 | **One folder per opened MR**, with a fixed path: `head/`, `base/` (made when first needed) and `mr.diff` | Language servers and the AI need real files. A worktree takes 0.1 s and 29 MB for a 400k-line repo. Keep the 10 last used. |
-| 5 | **Language servers: gopls, and TypeScript 7's own `tsc --lsp`**, through one small client | TS 7 is a native binary, needs no Node, and takes 0.2 to 0.3 GB on a 267k-line repo. vtsls took 3 times that or more. typescript-language-server ran code from the repo. Both servers are pinned versions, fetched once after asking: `tsc` from npm by checksum, gopls built with your Go (1.27 or newer). |
+| 3 | **Fetch by exact SHA into our own bare clone** | GitLab deletes `refs/merge-requests/N/head` 14 days after merge, but the SHA can still be fetched (measured on gitlab.com). Your checkouts are never touched. Adding a project clones it once, faster if you point to a checkout you have. |
+| 4 | **One folder per opened MR**, with a fixed path: `head/`, `base/` (made on the first jump from a removed line, or the first question) and `mr.diff` | Language servers and the AI need real files. A worktree takes 0.1 s and 29 MB for a 400k-line repo. Keep the 10 last used. |
+| 5 | **Language servers: gopls, and TypeScript 7's own `tsc --lsp`**, through one small client | TS 7 is a native binary, needs no Node, and takes 0.2 to 0.3 GB on a 267k-line repo. vtsls took 3 times that or more. typescript-language-server ran code from the repo. Both servers are pinned versions, fetched once after asking: `tsc` from npm by checksum, gopls built with your Go (1.27 or newer). gopls starts in the folder of the nearest `go.mod` or `go.work`, since from the top of a repo with `backend/` and `frontend/` it found nothing. |
 | 6 | **A small regex symbol index answers first or last** | It reads 400k lines in 0.1 s. Used while a server starts, or when it has no answer. Shown as "best match by name". |
 | 7 | **A new read-only `codeview` widget** for diffs and files | gunim's `CodeEditor` has one gutter, nothing between lines, and takes 188 ms to open a 30,000-line file. A 470-line spike drew 62,820 rows at 0.05 to 0.75 ms a frame. |
 | 8 | **Hand-written TSX tokenizer** | 0 of 513 Excalidraw files wrong, 25 of 19,516 in an unseen set. chroma got 162 of the 513 wrong and was 100 times slower. |
@@ -67,22 +67,28 @@ Main keys. `Enter` or ctrl+click: go to definition. `u`: usages. `Alt+Left`: bac
 
 ### Two decisions that may change
 
-- **gopls or our own engine.** A 300-line spike on `go/types` gave the same answer as gopls for 5,000 of 5,000 sampled
-  identifiers, in 1 s and under 200 MB, with no cache. It lacks hover and `go.work`, and I guess 1,000 lines to finish it.
-  gopls, limited to 500 MiB and never told that a file is open, settles at 0.4 to 0.6 GB. Its first jump took 6 s in a
-  repo it had never seen, **2.0 s in a newly opened MR**, and 0.6 s in one opened before. We start with gopls because it
-  exists and uses the same client as TypeScript. **Switch if a newly opened MR takes over 2.5 s on the laptop, or gopls
-  settles above 700 MB.** With 2.0 s on the server, that may well happen. Our engine would speak LSP too, so
-  nothing else changes. The symbol index answers while either one starts.
+- **gopls or our own engine.** We start with gopls because it exists and uses the same client as TypeScript. A 300-line
+  spike on `go/types` is the alternative. It agreed with gopls on 5,000 of 5,000 sampled identifiers, but lacks hover and
+  `go.work`. I guess 1,000 lines to finish it.
+
+  | First jump, 400k-line repo | gopls, limited to 500 MiB | Own engine |
+  |-|-|-|
+  | Repo never seen before | 6 s, peak 0.8 to 1.1 GB | 1 s |
+  | Newly opened MR | **2.0 s** | 1 s |
+  | MR opened before | 0.6 s | 1 s |
+  | Memory, settled | 0.4 to 0.6 GB | under 0.2 GB |
+
+  **Switch if a newly opened MR takes over 2.5 s on the laptop, or gopls settles above 700 MB.** With 2.0 s on the server,
+  that may well happen. Our engine would speak LSP too, so nothing else changes. The symbol index answers while either starts.
 - **Where `codeview` and the tokenizer live.** They belong in gunim, but gunim is public and its API would be pinned while
   it still moves. They start here as packages that import only gunim and the standard library, and move when the API has
   been still for a while.
 
 ### When an MR gets new commits while you read
 
-The version on screen stays until you press *Show new version*. Only then does `head/` move, and the servers are told which
-files changed. The mark always carries the SHA that was on screen. A jump from a removed line looks in `base/`, and Code
-then says *before this MR* at the top.
+The version on screen stays until you press *Show new version*. Then `head/`, `base/` and `mr.diff` move together, and the
+servers and the chat are told. The mark always carries the SHA that was on screen. A jump from a removed line looks in
+`base/`, and Code then says *before this MR* at the top.
 
 ## 4. The reviewed mark
 
@@ -95,7 +101,9 @@ Manually reviewed at `eddc845a8bef`.
 - Post the comment first (`/notes`, since a discussion can block merging), then the reaction. If the second fails, the next
   sync repairs it. The comment is the truth.
 - `tested` is a tick beside the button, since "read" and "tried it" are different claims.
-- If the head moves, the MR shows *changed since your review* with that diff one click away.
+- **If the head moves after your mark, the MR returns to *To review*** as *changed since your review*, with that diff one
+  click away. This holds also when it has since merged: the reaction alone would hide it, so sync compares the marked SHA with
+  the head. An MR that was only rebased, with the same diff against its own base, keeps its mark.
 - A new review edits the same comment. Only the first one sends mail to the MR's participants.
 - Only a marker written by the person shown counts. Maintainers can edit comments, so this is a work note, not an audit log.
 - The *To review* list for merged MRs starts 14 days before setup, with "clear everything older", so it doesn't begin as
@@ -106,8 +114,8 @@ token for writing. On GitLab 19.2 or newer, one fine-grained token limited to yo
 Older versions have no scope narrower than `api` for comments. Git uses your SSH key. Tokens are stored with the
 system's own key store (DPAPI, Secret Service, macOS Keychain), in pure Go code you already have in another app.
 
-With a fine-grained token, a missing permission makes GitLab's GraphQL return an empty list *without an error*. So each needed
-permission is tested with one REST call at login, and **a list that could not be read never shows as empty.**
+With a fine-grained token, a missing permission makes GitLab's GraphQL return an empty list *without an error*. So each
+needed permission is tested with one REST call at login, and **a list that could not be read never shows as empty.**
 
 ## 5. Asking about a change
 
@@ -120,9 +128,13 @@ claude -p --input-format stream-json --output-format stream-json --verbose --inc
 ```
 
 Needs claude 2.1.248 or newer. On every start the app checks that the tools are exactly those three and that no MCP server
-runs. A repo's hook can run *before* that check, so a claude version not seen before is first started once in a planted folder
-with a hook and an MCP server. If either runs, chat is refused. First text took 0.8 to 2.1 s with Haiku. The process takes about 130 MB, so it stops after 2 idle minutes and
-resumes when needed. `path:line` in an answer becomes a link if the file exists.
+runs. A repo's hook can run *before* that check, so a claude version not seen before is first started in a planted folder with
+a hook and an MCP server, and sent one message to a closed local port, which costs nothing. If either ran, chat is refused.
+With today's version neither did, also with hostile settings in `head/`.
+
+First text took 0.8 to 2.1 s with Haiku. The process takes about 130 MB, so it stops after 2 idle minutes and resumes when
+needed. You pick the model; Sonnet is the default. `path:line` in an answer becomes a link if the file exists. The chat can't
+read your Go modules or `node_modules`, and it ignores the repo's `CLAUDE.md`.
 
 **In the chat that made the change.** Each level works without the next one:
 1. **Copy reference.** Plain text with the MR, full SHA, file, line range, the code, and the git commands that show that
@@ -137,22 +149,28 @@ vetted.
 
 ## 6. Opening an MR must never run its code
 
-Much of the code is unreviewed, so it is treated as hostile. In tests, a planted repo got
-commands started through plain `claude -p` (hooks, `.mcp.json`), Go (`toolchain` line, cgo), pnpm and
-typescript-language-server.
+Much of the code is unreviewed, so it is treated as hostile. What you will notice: some jumps are marked as guesses, and
+downloading modules or installing packages is a button, never automatic. In tests, a planted repo got commands started
+through plain `claude -p` (hooks, `.mcp.json`), Go (`toolchain` line, cgo), pnpm and typescript-language-server.
 
-- **One package, `proc`, starts every program.** It holds one table: program, variables let through (such as `HOME` and
-  `SSH_AUTH_SOCK` for a git fetch), variables set. No other package may import `os/exec`. The GitLab token never reaches a
-  child process.
-- Go: `GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=off GOENV=off GOFLAGS=`, with your module cache's path let through. When a jump
-  needs a module that isn't there, the app says so and offers to download it. Files that use cgo get matches by name only.
-- TypeScript: empty `PATH`, since its "don't install types" setting did not stop it from starting `npm`.
-- git: fetch uses your config (SSH). Checkout ignores it, since a hook and a filter from it did run, and symlinks become
-  text files.
-- npm packages: the repo's own workspace packages are always linked into `head/`, or a jump from one to another stops at
+**One package, `proc`, starts every program,** from one table: program, variables let through, variables set. No other package
+may import `os/exec`. The GitLab token never reaches a child process. The rows that matter:
+
+| Program | Rule |
+|-|-|
+| Go lookups, gopls | `GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=off GOENV=off GOFLAGS=`, plus `PATH`, `HOME` and the module cache's path |
+| Go downloads, on a click | Your own `GOPROXY`, `GOPRIVATE` and SSH, read with `go env` outside the MR's folder. Otherwise private module names would go to the public proxy |
+| TypeScript | Empty `PATH`. Its "don't install types" setting did not stop it from starting `npm` |
+| git fetch | Your config, `HOME` and `SSH_AUTH_SOCK` |
+| git checkout | None of your config, since a hook and a filter from it did run. Symlinks become text files |
+| npm, pnpm, yarn, on a click | `--ignore-scripts`, and `--ignore-pnpmfile` for pnpm |
+
+- **Guesses are said to be guesses.** gopls doesn't load files that use cgo, are for another OS, or need a build tag. They get
+  matches by name, and *usages* adds those, marked. If a module is missing or the repo needs a newer Go, the app says so.
+- **npm packages.** The repo's own workspace packages are always linked into `head/`, or a jump from one to another stops at
   the import line. Outside packages are linked one by one from a checkout you name in settings, if its lockfile matches.
-  Otherwise *Install packages for types* is a button, with `--ignore-scripts --ignore-pnpmfile`. Linking a whole
-  `node_modules` folder opened files from the wrong checkout.
+  Linking a whole `node_modules` folder opened files from the wrong checkout. A package name that would place a link outside
+  `node_modules` is refused.
 - Answers from the AI can't mark, comment or approve.
 
 ## 7. Budgets
@@ -175,6 +193,7 @@ Servers start on the first ctrl+hover or jump, not when an MR opens, and stop af
 main.go              flags, calls app
 internal/app         connects the parts. No decisions.
 internal/model       MR, Project, Place, Thread: plain values
+internal/probe       step 0's report. May import any part
 
   pure parts: no files, network or programs. Import only model
 diff  mark  reference  filelink
@@ -188,12 +207,13 @@ flow/home  flow/review  flow/browse  flow/ask  flow/settings  flow/sync
   to move to gunim later: import only gunim and the standard library
 codeview  tsx
 
-  screens: import gunim, model, codeview, tsx, ui/kit and the flow of the same name (code uses browse). Never each other
+  screens: import gunim, model, pure parts, codeview, tsx, ui/kit and the flow of the same name (code uses browse).
+  Never each other
 ui/kit  ui/home  ui/review  ui/code  ui/ask  ui/settings  ui/shell (the only one that imports screens)
 ```
 
-- A flow says what it needs from the world as a small interface, and `app` hands it the real part. So a change in `gitlab` or `lsp` doesn't
-  rerun the tests of flows or screens.
+- A flow says what it needs from the world as a small interface, and `app` hands it the real part. So a change in `gitlab` or
+  `lsp` doesn't rerun the tests of flows or screens.
 - `model.Place` is a commit, path, line and column, or a file outside the repo (standard library, a Go module, a type
   file). Never a bare path on disk.
 - Storage is JSON files, one per MR, written atomically. No database.
@@ -206,7 +226,8 @@ Two earlier apps show what went wrong. Not the number of tests: **in one, 87% of
 and reruns in 85% of commits.
 
 - **Limits:** 0.5 s per test, 10 s for all tests added up, 3,000 lines of code per package, and at most 1 line of test for
-  every 2 lines of code (counted from 5,000 lines on; the two earlier apps have 0.87 and 1.11 for every 1). `make check` fails over them. Only you raise them.
+  every 2 lines of code (counted from 5,000 lines on; the two earlier apps have 0.87 and 1.11 for every 1). `make check`
+  fails over them. Only you raise them.
 - **No real clock in tests.** Timeouts run in `testing/synctest`. No sleeping, no polling.
 - **Real git, yes** (13 commands in 17 ms). **gopls, tsc, claude, GitLab, never** in normal tests: recorded messages instead.
   At most 5 end-to-end checks behind `make e2e`, run by hand.
@@ -225,10 +246,15 @@ and reruns in 85% of commits.
 Each step ends in something you can use. Sizes are guesses in lines of code.
 
 **0. Skeleton and probe** (1,500, much of it lifted from the spikes). Repo, `make check`, rules. `granska probe <MR URL>`
-runs on the laptop and prints a report: GitLab version, scopes, fetch by SHA of an old merged MR, time and memory of gopls
-(new repo, new MR, MR opened before) and tsc on your largest repos, frame time and memory of a window with a large diff. On
-Windows also: folder links, a 260-character path, and deleting a worktree a server is running in. It changes nothing on
-GitLab, except with `--write`, which tries the mark on an MR you name.
+runs on the laptop and prints a report:
+- GitLab: version, scopes, fetch by SHA of an old merged MR. It changes nothing, except with `--write`, which tries the mark
+  on an MR you name.
+- Language servers: time and memory of tsc, and of gopls for a new repo, a new MR and one opened before. On your largest
+  repos, and on one with Go in a subfolder.
+- Window: frame time and memory with a large diff.
+- On Windows: folder links, a 260-character path, deleting a worktree a server runs in, and that deleting an MR's folder
+  leaves the packages it links to alone.
+
 *Done when:* the report from your laptop is in, and the decisions in section 3 stand or have been changed.
 
 **1. Read a merge request** (4,000). `granska <MR URL>` opens a real MR, open or merged: file list, coloured unified diff,

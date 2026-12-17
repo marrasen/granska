@@ -41,7 +41,8 @@ check. If one is in your way, make the code or the test smaller, or ask.
 
 ## gunim
 
-- Use gunim's widgets. If one is missing, add it to gunim, following its `WIDGETS.md`.
+- Use gunim's widgets. If one is missing, add it to gunim, following its `WIDGETS.md`. Except `codeview` and `tsx`, which
+  start here. See `PLAN.md`, section 3.
 - Nothing slow on the window's goroutine: no file, process or network. That work belongs in a flow.
 - Everything that changes on screen moves to its new state.
 
