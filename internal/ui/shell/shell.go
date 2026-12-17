@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/marrasen/granska/internal/model"
+	"github.com/marrasen/granska/internal/ui/ask"
 	"github.com/marrasen/granska/internal/ui/code"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/granska/internal/ui/project"
@@ -49,6 +50,7 @@ type State struct {
 	Layout []byte     // as Arranged gave it, or nothing
 	Mine   bool       // whether the layout is of this change, so that its files are wanted too
 	At     model.Spot // where in the diff to start, or nothing
+	Chat   ask.State
 	Standing
 }
 
@@ -72,6 +74,7 @@ const (
 	usesPane    = "uses"
 	searchPane  = "search"
 	aboutPane   = "about"
+	askPane     = "ask"
 )
 
 // paneOf names the pane of a spot's file: each file has one as it is now, and one as it was before the change.
@@ -97,8 +100,8 @@ func reads(pane string) bool { return pane == diffPane || strings.Contains(pane,
 // Shell holds the panes.
 //
 // Keys: Alt+Left and Alt+Right, or a mouse's side buttons, go back and forward through the places read. Ctrl+P finds a file
-// by name and Ctrl+T anything declared, Ctrl+Shift+F finds a text in all files, Ctrl+W closes the tab, and s puts it beside the others, or back with them. Alt+1 to Alt+5 show the
-// project, the changed files, the usages, the search and the overview, or put them away. Ctrl+Page Up and Ctrl+Page Down go through the tabs, and
+// by name and Ctrl+T anything declared, Ctrl+Shift+F finds a text in all files, Ctrl+W closes the tab, and s puts it beside the others, or back with them. Alt+1 to Alt+6 show the
+// project, the changed files, the usages, the search, the overview and the conversation, or put them away. Ctrl+Page Up and Ctrl+Page Down go through the tabs, and
 // Ctrl+Tab through the panes.
 type Shell struct {
 	kit.Page
@@ -109,6 +112,7 @@ type Shell struct {
 
 	diff  *review.Diff
 	about *review.Overview
+	chat  *ask.Pane
 	stand stand
 	still func() // stops the wait for the reader to stay in a place
 	tree  *project.Pane
@@ -149,14 +153,17 @@ func New(st State) *Shell {
 		}
 		s.tell(t, u)
 	}
-	s.about = review.NewOverview(st.Change.MR)
-	s.about.Open = func(at model.Spot, u *gunim.UI) {
+	there := func(at model.Spot, u *gunim.UI) { s.jump(paneOf(at), &at, u) }
+	inDiff := func(at model.Spot, u *gunim.UI) {
 		if s.diff.Holds(at) {
 			s.jump(diffPane, &at, u)
 			return
 		}
-		s.jump(paneOf(at), &at, u)
+		there(at, u)
 	}
+	s.about, s.chat = review.NewOverview(st.Change.MR), ask.New(st.Chat)
+	s.about.Open, s.chat.Open = inDiff, inDiff
+	s.diff.Question, s.chat.Tell = s.ask, s.tell
 	touched := map[string]byte{}
 	for _, f := range st.Change.Files {
 		if f.Status != 'D' {
@@ -165,10 +172,9 @@ func New(st State) *Shell {
 	}
 	s.tree = project.New(touched)
 	s.tree.OnPick = func(path string, u *gunim.UI) { s.jump(paneOf(model.Spot{Path: path}), nil, u) }
-	s.about.File = s.tree.Find
+	s.about.File, s.chat.Find = s.tree.Find, s.tree.Find
 	s.uses, s.found, s.names = code.NewUses(), code.NewSearch(), code.NewFinder()
 	s.steps = s.uses
-	there := func(at model.Spot, u *gunim.UI) { s.jump(paneOf(at), &at, u) }
 	s.uses.OnPick, s.found.OnPick, s.names.OnPick = there, there, there
 
 	s.dock.Content, s.dock.Face, s.dock.OnChange = s.pane, s.face, s.changed
@@ -213,7 +219,8 @@ func (s *Shell) header() gunim.Node {
 	words.Gap = theme.Fixed[float32](2)
 	tools := widget.Row(button(icon.ScrollText, "Description, commits and comments (Alt+5)", toggles(aboutPane)), button(icon.FolderTree, "Project (Alt+1)", toggles(projectPane)), button(icon.GitCompare, "Changed files (Alt+2)", toggles(listPane)),
 		button(icon.Search, "Go to a file (Ctrl+P)", func(u *gunim.UI) gunim.Intent { s.find(u); return nil }),
-		button(icon.TextSearch, "Find in all files (Ctrl+Shift+F)", func(u *gunim.UI) gunim.Intent { s.search(u); return nil }))
+		button(icon.TextSearch, "Find in all files (Ctrl+Shift+F)", func(u *gunim.UI) gunim.Intent { s.search(u); return nil }),
+		button(icon.MessageSquare, "Ask about the change (a, or Alt+6)", toggles(askPane)))
 	if mr.URL != "" {
 		tools = widget.Row(tools, button(icon.ExternalLink, "Open in GitLab", widget.Sends(Browse{})))
 	}
@@ -249,6 +256,8 @@ func (s *Shell) pane(id string) gunim.Node {
 		return s.found
 	case aboutPane:
 		return s.about
+	case askPane:
+		return s.chat
 	}
 	return s.file(id)
 }
@@ -257,6 +266,7 @@ func (s *Shell) file(id string) *code.Pane {
 	p := s.files[id]
 	if at, ok := fileOf(id); ok && p == nil {
 		p = code.NewPane(id, at)
+		p.Question = s.ask
 		p.Tell, p.Step = s.tell, func(forward bool, u *gunim.UI) { s.steps.Step(forward, u) }
 		p.Other = func(at model.Spot, u *gunim.UI) {
 			if !s.diff.Holds(at) {
@@ -287,6 +297,8 @@ func (s *Shell) face(n *dock.Node) dock.Face {
 		return dock.Face{Title: "Search", Icon: icon.TextSearch, Closable: true}
 	case aboutPane:
 		return dock.Face{Title: "Overview", Icon: icon.ScrollText, Closable: true}
+	case askPane:
+		return dock.Face{Title: "Ask", Icon: icon.MessageSquare, Closable: true}
 	}
 	at, _ := fileOf(n.ID)
 	name := code.Name(at)
@@ -330,6 +342,12 @@ func (s *Shell) find(u *gunim.UI) {
 // search shows the search, ready to type in.
 func (s *Shell) search(u *gunim.UI) { s.show(searchPane, nil, u) }
 
+// ask has the user ask about some lines, or about the change as a whole.
+func (s *Shell) ask(about *model.Quote, u *gunim.UI) {
+	s.chat.Quote(about, u)
+	s.show(askPane, nil, u)
+}
+
 // list takes the project's files.
 func (s *Shell) list(f project.Files, u *gunim.UI) {
 	s.tree.Set(f, u)
@@ -367,7 +385,7 @@ func (s *Shell) list(f project.Files, u *gunim.UI) {
 // keys are the shell's own. Panes leave them alone, and it leaves theirs.
 func (s *Shell) keys(e input.KeyPress, u *gunim.UI) bool {
 	ctrl, alt := e.Mods.Has(input.ModControl), e.Mods.Has(input.ModAlt)
-	panel := map[input.Key]string{input.Key1: projectPane, input.Key2: listPane, input.Key3: usesPane, input.Key4: searchPane, input.Key5: aboutPane}[e.Key]
+	panel := map[input.Key]string{input.Key1: projectPane, input.Key2: listPane, input.Key3: usesPane, input.Key4: searchPane, input.Key5: aboutPane, input.Key6: askPane}[e.Key]
 	switch {
 	case ctrl && alt: // AltGr types letters
 		return false
@@ -433,6 +451,7 @@ func Register(w *gunim.Window) {
 			s.show(diffPane, &st.At, u)
 		}
 	})
+	gunim.RegisterPatch(w, name, func(s *Shell, c ask.State, u *gunim.UI) { s.chat.Set(c.View, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, st Standing, u *gunim.UI) { s.stand.set(st, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, a review.About, u *gunim.UI) {
 		s.about.Set(a, u)

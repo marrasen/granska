@@ -269,6 +269,14 @@ func (r Repo) Diff(ctx context.Context, base, head string) ([]byte, error) {
 	return local(ctx, r.Dir, "diff", "-U0", "--raw", "--no-abbrev", "-z", "--patch", "--find-renames=30%", "--no-ext-diff", "--no-textconv", "--no-color", base, head)
 }
 
+// Patch is the difference between two commits as people read it.
+func (r Repo) Patch(ctx context.Context, base, head string) ([]byte, error) {
+	if !sha.MatchString(base) || !sha.MatchString(head) {
+		return nil, fmt.Errorf("%q and %q are not two commits' full names", base, head)
+	}
+	return local(ctx, r.Dir, "diff", "--find-renames=30%", "--no-ext-diff", "--no-textconv", "--no-color", base, head)
+}
+
 // Changed are the paths of the files that differ between two commits and exist in head.
 func (r Repo) Changed(ctx context.Context, base, head string) ([]string, error) {
 	if !sha.MatchString(base) || !sha.MatchString(head) {

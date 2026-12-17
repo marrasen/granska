@@ -39,6 +39,8 @@ type Diff struct {
 	Front func(u *gunim.UI)
 	Pick  func(goThere func(), u *gunim.UI)
 	Open  func(at model.Spot, u *gunim.UI)
+	// Question hears that the user wants to ask about some lines.
+	Question func(about *model.Quote, u *gunim.UI)
 	// Moved hears that the reader has come to another file, or has viewed one, and Over that they have viewed the last.
 	Moved func(u *gunim.UI)
 	Over  func(u *gunim.UI)
@@ -231,6 +233,9 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 		return true
 	case input.KeyY:
 		s.copy(u)
+	case input.KeyA:
+		s.question(u)
+		return true
 	case input.KeyU:
 		if in := s.named(s.view.Here(), u, func(m model.Spot, name string) gunim.Intent { return kit.Usages{At: m, Name: name} }); in != nil {
 			u.Send(s.Pane, in)
@@ -295,6 +300,20 @@ func (s *Diff) copy(u *gunim.UI) {
 	u.SetClipboard(s.change.Reference(file, old, first, last, src.Text(first, last)))
 	name := s.files[file].Name
 	s.Tell(kit.Told{Title: "Copied a reference", Body: kit.Lines(first, last) + " of " + name[strings.LastIndexByte(name, '/')+1:], Kind: widget.ToastSuccess}, u)
+}
+
+// question has the user ask about the lines selected.
+func (s *Diff) question(u *gunim.UI) {
+	file, old, first, last, ok := s.view.Selected()
+	if !ok {
+		s.Question(nil, u)
+		return
+	}
+	src, at := s.files[file].New, model.Spot{Path: s.change.Files[file].New, Line: first}
+	if old {
+		src, at = s.files[file].Old, model.Spot{Path: s.change.Files[file].Old, Line: first, Old: true}
+	}
+	s.Question(kit.NewQuote(at, src.Line, src.Lines(), first, last), u)
 }
 
 // Holds reports whether the file of a spot is in the change.

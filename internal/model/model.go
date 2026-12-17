@@ -63,6 +63,22 @@ type Event struct {
 	Title   string
 }
 
+// Reply is a bit of what an assistant answers.
+type Reply struct {
+	Text  string // more of the answer
+	Looks string // what it looks at meanwhile, such as "Read app/main.go"
+	End   bool   // the answer is over
+	Lost  bool   // with End: it no longer knows the conversation
+	Err   error  // with End: why there is no more
+}
+
+// Quote is some lines that a question is about.
+type Quote struct {
+	At          Spot
+	First, Last int    // from 0
+	Code        string // with some of the lines round them, and their numbers
+}
+
 // Place is some lines of a file as they are in a commit. Lines count from 1.
 type Place struct {
 	Commit      string

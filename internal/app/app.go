@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/marrasen/granska/internal/codeview"
+	"github.com/marrasen/granska/internal/flow/ask"
 	"github.com/marrasen/granska/internal/flow/browse"
 	"github.com/marrasen/granska/internal/flow/home"
 	flow "github.com/marrasen/granska/internal/flow/review"
@@ -25,6 +26,7 @@ import (
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/repo"
 	"github.com/marrasen/granska/internal/store"
+	askui "github.com/marrasen/granska/internal/ui/ask"
 	homeui "github.com/marrasen/granska/internal/ui/home"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/granska/internal/ui/review"
@@ -85,6 +87,7 @@ type app struct {
 type work struct {
 	review  *flow.Flow
 	browse  *browse.Flow
+	chat    *ask.Flow
 	repo    repo.Repo
 	mr      model.MR // with its own base, also when only what changed since a review is shown
 	project model.Project
@@ -278,7 +281,7 @@ func (a *app) refresh(ctx context.Context) error {
 }
 
 func (a *app) hear(ctx context.Context, in gunim.Intent) error {
-	if a.review != nil && (a.hearCode(ctx, in) || a.hearMark(ctx, in)) {
+	if a.review != nil && (a.hearCode(ctx, in) || a.hearMark(ctx, in) || a.hearChat(ctx, in)) {
 		return nil
 	}
 	a.state.Error = ""
@@ -408,9 +411,10 @@ func (a *app) leave() {
 	a.restStop()
 	a.endFetch()
 	if a.browse != nil {
-		done, b := make(chan struct{}), a.browse
+		done, b, c := make(chan struct{}), a.browse, a.chat
 		a.last = done
 		go func() { // apart, as it waits for a lookup to end
+			c.Close()
 			b.Close()
 			close(done)
 		}()
@@ -438,7 +442,7 @@ func (a *app) show(ctx context.Context, d opened) error {
 			return fmt.Errorf("keeping the list of projects: %w", err)
 		}
 	}
-	st := shell.State{Change: d.review.Change, Standing: a.standing()}
+	st := shell.State{Change: d.review.Change, Standing: a.standing(), Chat: askui.State{View: d.chat.View(), Model: ask.Model(a.settings.Model)}}
 	if a.o.Measure == nil && a.o.Shot == "" { // those want the usual layout
 		st.Layout, st.Mine, _ = a.store.Layout(a.mr) // one that can't be read is made anew
 		if a.home != nil && !d.review.Change.Since {
@@ -522,6 +526,7 @@ func (a *app) endLooking() {
 	a.restStop()
 	a.fetchStop()
 	if a.browse != nil {
+		a.chat.Close()
 		a.browse.Close()
 	}
 }

@@ -38,6 +38,10 @@ const (
 	Server
 	// Self is granska starting itself.
 	Self
+	// Chat is claude, with the login it keeps itself.
+	Chat
+	// Remote is the user's own t3, here or over ssh.
+	Remote
 )
 
 // everywhere is let through for every program. Without the Windows ones, many programs there don't start at all.
@@ -61,6 +65,9 @@ var table = map[Kind]struct{ through, set []string }{
 	GoDownload: {through: append([]string{"GOPROXY", "GOPRIVATE", "GONOPROXY", "GONOSUMDB", "GOSUMDB", "GOMODCACHE", "GOPATH", "GOCACHE", "GOAUTH"}, ssh...),
 		set: []string{"GOTOOLCHAIN=local", "CGO_ENABLED=0", "GOFLAGS=", "GIT_TERMINAL_PROMPT=0"}},
 	Server: {},
+	Chat: {through: []string{"PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"}, set: []string{"DISABLE_AUTOUPDATER=1"}},
+	Remote: {through: append([]string{"T3CODE_HOME"}, ssh...)},
 	Self:   {through: []string{"PATH", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}},
 }
 

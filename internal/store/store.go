@@ -89,6 +89,21 @@ func (s Store) SetHome(server string, v any) error { return s.write(homeOf(serve
 
 func homeOf(server string) string { return "home-" + url.QueryEscape(server) + ".json" }
 
+// Chat reads the conversation about a merge request into v, and SetChat keeps it.
+func (s Store) Chat(mr model.MR, v any) error { return s.read(named("chats", mr), v) }
+
+// SetChat is told of with [Store.Chat].
+func (s Store) SetChat(mr model.MR, v any) error { return s.write(named("chats", mr), v) }
+
+// Checked is the version of claude that was last found to keep to reading, and SetChecked keeps it.
+func (s Store) Checked() (version string) {
+	_ = s.read("claude.json", &version) // without it claude is checked again
+	return version
+}
+
+// SetChecked is told of with [Store.Checked].
+func (s Store) SetChecked(version string) error { return s.write("claude.json", version) }
+
 // Layout is how the panes were arranged for a merge request, or else, with own false, for the one before. It is nil if
 // nothing was kept.
 func (s Store) Layout(mr model.MR) (layout json.RawMessage, own bool, err error) {

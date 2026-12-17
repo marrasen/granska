@@ -53,6 +53,8 @@ type Pane struct {
 	Tell  func(kit.Told, *gunim.UI)
 	Step  func(forward bool, u *gunim.UI)
 	Other func(at model.Spot, u *gunim.UI)
+	// Question hears that the user wants to ask about some lines.
+	Question func(about *model.Quote, u *gunim.UI)
 
 	id    string
 	want  model.Spot // where to be once the file is here
@@ -197,6 +199,12 @@ func (p *Pane) keys(e input.KeyPress, u *gunim.UI) bool {
 		p.Other(p.Where(), u)
 	case input.KeyY:
 		p.copy(u)
+	case input.KeyA:
+		if _, _, first, last, ok := p.view.Selected(); ok && p.file != nil {
+			src, at := codeview.NewSource(p.file.Text), p.file.At
+			at.Line, at.Col, at.Len = first, 0, 0
+			p.Question(kit.NewQuote(at, src.Line, src.Lines(), first, last), u)
+		}
 	default:
 		return false
 	}

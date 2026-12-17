@@ -32,7 +32,8 @@ type world struct {
 	remote repo.Remote // GitLab's, to fetch private modules from, or nothing
 	mu     sync.Mutex
 	tools  map[string]servers.GoTools
-	lender string // a checkout of the user's whose packages are used, or nothing
+	lender string     // a checkout of the user's whose packages are used, or nothing
+	trees  sync.Mutex // for the checkouts
 	listed sync.Mutex
 	files  map[string][]string // of the commits asked about
 }
@@ -58,6 +59,8 @@ const kept = 10
 
 // Checkout implements [browse.World].
 func (w *world) Checkout(ctx context.Context, commit string, old bool) (string, error) {
+	w.trees.Lock()
+	defer w.trees.Unlock()
 	trees := strings.TrimSuffix(w.repo.Dir, ".git") + ".trees"
 	mine := filepath.Join(trees, fmt.Sprint(w.mr.IID))
 	if err := os.MkdirAll(mine, 0o755); err != nil {

@@ -70,3 +70,21 @@ func Lines(first, last int) string {
 	}
 	return fmt.Sprintf("lines %d to %d", first+1, last+1)
 }
+
+// NewQuote quotes some lines of a text, with a few of those round them.
+func NewQuote(at model.Spot, line func(i int) string, count, first, last int) *model.Quote {
+	const round, most = 10, 150
+	var b strings.Builder
+	for i := max(0, first-round); i <= min(count-1, last+round); i++ {
+		if i == first+most && i < last {
+			fmt.Fprintf(&b, "  (%d more lines)\n", last-i)
+			i = last
+		}
+		mark := ' '
+		if i >= first && i <= last {
+			mark = '>'
+		}
+		fmt.Fprintf(&b, "%c %d  %s\n", mark, i+1, line(i))
+	}
+	return &model.Quote{At: at, First: first, Last: last, Code: b.String()}
+}

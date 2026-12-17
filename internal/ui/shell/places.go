@@ -25,10 +25,11 @@ type home struct {
 	share float32 // of the split it was a side of
 }
 
-// The shares of the room that the panes on the left, and the one at the bottom, start with.
+// The shares of the room that the panes on the left, the one at the bottom and the conversation start with.
 const (
 	left   = 0.22
 	bottom = 0.28
+	aside  = 0.38 // of the conversation
 )
 
 // arranged is the layout to open with: the one kept, or the usual one.
@@ -38,7 +39,7 @@ func arranged(st State) dock.Layout {
 		l.Grouped = true
 		l.Mend(func(pane string) bool {
 			_, file := fileOf(pane)
-			return pane == diffPane || pane == listPane || pane == projectPane || pane == aboutPane || file && st.Mine
+			return pane == diffPane || pane == listPane || pane == projectPane || pane == aboutPane || pane == askPane || file && st.Mine
 		})
 		if len(l.Windows) == 1 && l.Node(diffPane) != nil {
 			return l
@@ -84,6 +85,9 @@ func (s *Shell) focus(pane string, u *gunim.UI) {
 	if pane == searchPane {
 		n = s.found.Field
 		defer s.found.Field.Select(0, len(s.found.Field.Text()))
+	}
+	if pane == askPane {
+		n = s.chat.Field
 	}
 	if u.HasFocus(n) {
 		return
@@ -172,6 +176,9 @@ func (s *Shell) add(pane string) {
 	switch {
 	case pane == aboutPane:
 		l.Add(pane, dock.Target{At: diffPane, Index: 0})
+	case pane == askPane:
+		l.Add(pane, dock.Target{At: s.last, Side: dock.Right})
+		l.SetShare(split(l, pane), 1-aside)
 	case mate != "" && l.Node(mate) != nil:
 		l.Add(pane, dock.Target{At: mate, Index: -1})
 	case mate != "":

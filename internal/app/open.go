@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/marrasen/granska/internal/diff"
+	"github.com/marrasen/granska/internal/flow/ask"
 	"github.com/marrasen/granska/internal/flow/browse"
 	"github.com/marrasen/granska/internal/flow/home"
 	flow "github.com/marrasen/granska/internal/flow/review"
@@ -18,6 +19,7 @@ import (
 	"github.com/marrasen/granska/internal/keyseal"
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/repo"
+	askui "github.com/marrasen/granska/internal/ui/ask"
 	"github.com/marrasen/granska/internal/ui/review"
 	"github.com/marrasen/granska/internal/ui/start"
 )
@@ -244,6 +246,7 @@ func (a *app) ready(ctx context.Context, w work, err error) (work, error) {
 	for i, f := range c.Files {
 		files[i] = f.File
 	}
+	w.chat = ask.New(c.MR, files, c.Since, &chatWorld{code, a.store}, a.store, func(v ask.View) { a.tell(askui.State{View: v}) })
 	w.browse, w.said, w.marking = browse.New(c.MR, files, code), review.About{}, false
 	return w, nil
 }

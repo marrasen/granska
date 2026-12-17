@@ -10,6 +10,7 @@ import (
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/icon"
+	"github.com/marrasen/gunim/paint"
 	"github.com/marrasen/gunim/syntax"
 	"github.com/marrasen/gunim/text"
 	"github.com/marrasen/gunim/theme"
@@ -49,14 +50,99 @@ var (
 
 // Markdown shows a text with the marks that people and assistants use in comments: headings, lists, quotes, code, links and
 // strong words. What it doesn't know stays as it was written. Nothing is fetched.
-func Markdown(words string, how Prose) gunim.Node {
-	col := widget.Column(how.blocks(words)...)
-	col.Gap, col.Cross = theme.Fixed[float32](8), widget.CrossStretch
-	return col
+func Markdown(words string, how Prose) *Text {
+	t := &Text{how: how}
+	t.Set(words, nil)
+	return t
+}
+
+// Text is what [Markdown] shows. It may grow.
+type Text struct {
+	how   Prose
+	parts []string // the source of each child
+	kids  []gunim.Node
+}
+
+// space is the room between paragraphs.
+const space = 8
+
+// Set shows another text. The paragraphs that are the same stay as they are.
+func (t *Text) Set(words string, u *gunim.UI) {
+	now := chunks(words)
+	same := 0
+	for same < min(len(now), len(t.parts)) && now[same] == t.parts[same] {
+		same++
+	}
+	if u != nil {
+		for _, k := range t.kids[same:] {
+			u.Remove(k)
+		}
+	}
+	t.kids = t.kids[:same:same]
+	for _, c := range now[same:] {
+		col := widget.Column(t.how.blocks(c)...)
+		col.Gap, col.Cross = theme.Fixed[float32](space), widget.CrossStretch
+		t.kids = append(t.kids, col)
+		if u != nil {
+			u.Insert(t, col)
+		}
+	}
+	t.parts = now
+}
+
+// Children implements [gunim.Composite].
+func (t *Text) Children() []gunim.Node { return t.kids }
+
+// Layout implements [gunim.Node].
+func (t *Text) Layout(c gunim.Constraints, _ gunim.Frame, kids gunim.Children) geom.Size {
+	var y float32
+	for i := range kids.Len() {
+		if i > 0 {
+			y += space
+		}
+		kids.At(i).Place(geom.Pt(0, y))
+		y += kids.At(i).Layout(gunim.Constraints{Min: geom.Sz(c.Max.W, 0), Max: geom.Sz(c.Max.W, c.Max.H)}).H
+	}
+	return geom.Sz(c.Max.W, y)
+}
+
+// Paint implements [gunim.Node].
+func (t *Text) Paint(p *paint.Painter, _ gunim.Frame, _ geom.Size, kids gunim.Children) {
+	for i := range kids.Len() {
+		kids.At(i).Paint(p)
+	}
+}
+
+// chunks takes a text apart at its empty lines, save those within code.
+func chunks(words string) (out []string) {
+	var at []string
+	fence := ""
+	flush := func() {
+		if len(at) > 0 {
+			out, at = append(out, strings.Join(at, "\n")), nil
+		}
+	}
+	for l := range strings.SplitSeq(strings.ReplaceAll(comment.ReplaceAllString(words, ""), "\r", ""), "\n") {
+		t := strings.TrimSpace(l)
+		switch {
+		case fence != "":
+			if strings.HasPrefix(t, fence) {
+				fence = ""
+			}
+		case t == "":
+			flush()
+			continue
+		default:
+			fence = fenceOf(t)
+		}
+		at = append(at, l)
+	}
+	flush()
+	return out
 }
 
 func (how Prose) blocks(all string) (out []gunim.Node) {
-	lines := strings.Split(strings.ReplaceAll(comment.ReplaceAllString(all, ""), "\r", ""), "\n")
+	lines := strings.Split(all, "\n")
 	var para []string
 	flush := func() {
 		if words := strings.TrimSpace(strings.Join(para, " ")); words != "" {
