@@ -59,6 +59,23 @@ func (s Store) Settings() (v Settings, err error) { return v, s.read("settings.j
 // SetSettings writes them.
 func (s Store) SetSettings(v Settings) error { return s.write("settings.json", v) }
 
+// Thread is the T3 Code thread that made a merge request, as the user has said, and SetThread keeps it.
+func (s Store) Thread(mr model.MR) string {
+	var all map[string]string
+	_ = s.read("threads.json", &all) // without it the user is asked again
+	return all[mr.URL]
+}
+
+// SetThread is told of with [Store.Thread].
+func (s Store) SetThread(mr model.MR, name string) error {
+	all := map[string]string{}
+	if err := s.read("threads.json", &all); err != nil {
+		return err
+	}
+	all[mr.URL] = name
+	return s.write("threads.json", all)
+}
+
 // lenders are, by server and project, checkouts of the user's whose installed packages the code may use.
 const lenders = "lenders.json"
 

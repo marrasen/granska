@@ -40,8 +40,8 @@ const (
 	Self
 	// Chat is claude, with the login it keeps itself.
 	Chat
-	// Remote is the user's own t3, here or over ssh.
-	Remote
+	// Opener has the system open a link in the program it belongs to.
+	Opener
 )
 
 // everywhere is let through for every program. Without the Windows ones, many programs there don't start at all.
@@ -67,7 +67,7 @@ var table = map[Kind]struct{ through, set []string }{
 	Server: {},
 	Chat: {through: []string{"PATH", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy",
 		"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"}, set: []string{"DISABLE_AUTOUPDATER=1"}},
-	Remote: {through: append([]string{"T3CODE_HOME"}, ssh...)},
+	Opener: {through: []string{"PATH", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_DATA_DIRS", "DBUS_SESSION_BUS_ADDRESS"}},
 	Self:   {through: []string{"PATH", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}},
 }
 

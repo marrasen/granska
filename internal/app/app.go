@@ -442,7 +442,7 @@ func (a *app) show(ctx context.Context, d opened) error {
 			return fmt.Errorf("keeping the list of projects: %w", err)
 		}
 	}
-	st := shell.State{Change: d.review.Change, Standing: a.standing(), Chat: askui.State{View: d.chat.View(), Model: ask.Model(a.settings.Model)}}
+	st := shell.State{Change: d.review.Change, Standing: a.standing(), Chat: askui.State{View: d.chat.View(), Model: ask.Model(a.settings.Model), URL: a.mr.URL}}
 	if a.o.Measure == nil && a.o.Shot == "" { // those want the usual layout
 		st.Layout, st.Mine, _ = a.store.Layout(a.mr) // one that can't be read is made anew
 		if a.home != nil && !d.review.Change.Since {

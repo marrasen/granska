@@ -25,7 +25,11 @@ import (
 type State struct {
 	ask.View
 	Model string
+	URL   string // the merge request's, or nothing
 }
+
+// Which answers Elsewhere when it isn't known which thread made the change.
+type Which struct{}
 
 // What the pane asks of the application.
 type (
@@ -38,6 +42,13 @@ type (
 	Stop struct{}
 	// Clear begins a new conversation.
 	Clear struct{}
+	// Elsewhere has the question typed be a draft in the T3 Code thread that made the change. Link is the thread's, if the
+	// user has just given it, and Other has them asked for it again.
+	Elsewhere struct {
+		Text, Link string
+		About      *model.Quote
+		Other      bool
+	}
 )
 
 // Pane shows the conversation.
@@ -62,6 +73,8 @@ type Pane struct {
 	work   *widget.Fold
 	send   *widget.Button
 	llm    *widget.Dropdown
+	link   *widget.TextField
+	linked *widget.Fold
 }
 
 // names are what the models are called.
@@ -107,9 +120,20 @@ func New(st State) *Pane {
 	anew.KeepFocus, anew.OnClick = true, widget.Sends(Clear{})
 	room := widget.NewLabel("")
 	tools := widget.Row(anew, room, p.llm, p.send)
+	if st.URL != "" {
+		tools = widget.Row(anew, p.elsewhere(st.URL), room, p.llm, p.send)
+	}
 	tools.Grow(room, 1)
 	tools.Gap = theme.Fixed[float32](8)
-	foot := widget.Column(p.work, p.quoted, p.Field, tools)
+	p.link = widget.NewTextField()
+	p.link.Placeholder = "The T3 Code thread's link: Copy thread, and paste it here"
+	p.link.OnCommit = func(link string, u *gunim.UI) gunim.Intent {
+		p.link.SetText("", u)
+		p.linked.SetOpen(false, u)
+		return p.over(link, false)
+	}
+	p.linked = widget.NewFold(p.link, false)
+	foot := widget.Column(p.work, p.quoted, p.Field, p.linked, tools)
 	foot.Cross, foot.Gap, foot.PartGaps = widget.CrossStretch, theme.Fixed[float32](8), true
 	under := widget.NewBox(foot)
 	under.Padding = theme.Fixed(geom.Insets{Left: 12, Right: 12, Top: 10, Bottom: 10})
@@ -122,7 +146,38 @@ func New(st State) *Pane {
 	return p
 }
 
+// elsewhere is the button with the ways to the chat that made the change.
+func (p *Pane) elsewhere(url string) gunim.Node {
+	b := widget.NewMenuButton("", []widget.MenuItem{{Label: "Write it in the T3 Code thread that made this", Icon: icon.MessageSquareShare},
+		{Label: "Choose another T3 Code thread", Icon: icon.Link}, {Label: "Copy claude --from-pr", Icon: icon.SquareTerminal}})
+	b.Icon, b.Ghost, b.KeepFocus = icon.MessageSquareShare, true, true
+	b.OnPick = func(i int, u *gunim.UI) gunim.Intent {
+		if i < 2 {
+			return p.over("", i == 1)
+		}
+		u.SetClipboard("claude --from-pr " + url)
+		p.Tell(kit.Told{Title: "Copied the command", Body: "Run it in a checkout of the project. It goes on with the session that made the merge request, if that was Claude Code.", Kind: widget.ToastSuccess}, u)
+		return nil
+	}
+	return b
+}
+
+func (p *Pane) over(link string, other bool) gunim.Intent {
+	return Elsewhere{Text: strings.TrimSpace(p.Field.Text()), Link: link, About: p.about, Other: other}
+}
+
+// Which asks for the link to the thread.
+func (p *Pane) Which(u *gunim.UI) {
+	p.linked.SetOpen(true, u)
+	u.FocusFirstLaidOut(p.link)
+}
+
 func (p *Pane) keys(e input.KeyPress, u *gunim.UI) bool {
+	if e.Key == input.KeyEscape && p.linked.Open() {
+		p.linked.SetOpen(false, u)
+		u.Focus(p.Field)
+		return true
+	}
 	if e.Key == input.KeyEscape && p.about != nil {
 		p.Quote(nil, u)
 		return true

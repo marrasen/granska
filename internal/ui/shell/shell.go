@@ -452,6 +452,7 @@ func Register(w *gunim.Window) {
 		}
 	})
 	gunim.RegisterPatch(w, name, func(s *Shell, c ask.State, u *gunim.UI) { s.chat.Set(c.View, u) })
+	gunim.RegisterPatch(w, name, func(s *Shell, _ ask.Which, u *gunim.UI) { s.chat.Which(u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, st Standing, u *gunim.UI) { s.stand.set(st, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, a review.About, u *gunim.UI) {
 		s.about.Set(a, u)

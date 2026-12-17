@@ -24,7 +24,7 @@ func TestEnvironment(t *testing.T) {
 		if path := slices.Contains(env, "PATH=/bin"); path == (kind == Server) {
 			t.Errorf("kind %d: PATH let through: %v", kind, path)
 		}
-		if key := slices.Contains(env, "SSH_AUTH_SOCK=/ssh"); key != (kind == GitFetch || kind == GoDownload || kind == Remote) {
+		if key := slices.Contains(env, "SSH_AUTH_SOCK=/ssh"); key != (kind == GitFetch || kind == GoDownload) {
 			t.Errorf("kind %d: SSH agent let through: %v", kind, key)
 		}
 	}

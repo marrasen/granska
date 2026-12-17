@@ -6,10 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/marrasen/granska/internal/claude"
 	"github.com/marrasen/granska/internal/flow/ask"
+	"github.com/marrasen/granska/internal/model"
+	"github.com/marrasen/granska/internal/proc"
+	"github.com/marrasen/granska/internal/reference"
 	"github.com/marrasen/granska/internal/store"
+	"github.com/marrasen/granska/internal/t3"
 	askui "github.com/marrasen/granska/internal/ui/ask"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
@@ -80,6 +85,8 @@ func (a *app) hearChat(ctx context.Context, in gunim.Intent) bool {
 		a.chat.Stop()
 	case askui.Clear:
 		err = a.chat.Clear()
+	case askui.Elsewhere:
+		a.elsewhere(ctx, in)
 	default:
 		return false
 	}
@@ -87,4 +94,48 @@ func (a *app) hearChat(ctx context.Context, in gunim.Intent) bool {
 		a.tell(kit.Told{Title: "Not now", Body: err.Error(), Kind: widget.ToastWarning})
 	}
 	return true
+}
+
+// elsewhere opens the thread in T3 Code that made the change, with a question written in it. The user sends it.
+func (a *app) elsewhere(ctx context.Context, in askui.Elsewhere) {
+	name := a.store.Thread(a.mr)
+	if in.Link != "" {
+		var err error
+		if name, err = t3.Thread(in.Link); err == nil {
+			err = a.store.SetThread(a.mr, name)
+		}
+		if err != nil {
+			a.tell(kit.Told{Title: "Can't open the thread", Body: err.Error(), Kind: widget.ToastWarning})
+			return
+		}
+	}
+	if name == "" || in.Other {
+		a.tell(askui.Which{})
+		return
+	}
+	words := fmt.Sprintf("Merge request !%d: %s\n%s\n", a.mr.IID, a.mr.Title, a.mr.URL)
+	if q := in.About; q != nil {
+		p := model.Place{Commit: a.review.Change.MR.Head, Path: q.At.Path, First: q.First + 1, Last: q.Last + 1, Library: q.At.Outside}
+		if q.At.Old {
+			p.Commit = a.review.Change.MR.Base
+		}
+		words = reference.Text(a.review.Change.MR, p)
+	}
+	link, ok := t3.Draft(name, words+"\n"+in.Text)
+	if !ok {
+		a.tell(kit.Told{Title: "The question is too long to hand over", Body: "Shorten it, or copy it there yourself.", Kind: widget.ToastWarning})
+		return
+	}
+	go func() {
+		s := proc.Spec{Kind: proc.Opener, Dir: os.TempDir(), Path: "xdg-open", Args: []string{link}}
+		switch runtime.GOOS {
+		case "windows":
+			s.Path, s.Args = "rundll32", []string{"url.dll,FileProtocolHandler", link}
+		case "darwin":
+			s.Path = "open"
+		}
+		if _, err := proc.Run(ctx, s); err != nil {
+			a.tell(kit.Told{Title: "Can't open T3 Code", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
+		}
+	}()
 }
