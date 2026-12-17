@@ -27,6 +27,18 @@ type (
 	Leave struct{}
 	// Browse asks for the merge request's page in the browser.
 	Browse struct{}
+	// Mark says in GitLab that the user has reviewed the version on screen, and Unmark takes that back.
+	Mark   struct{ Tested bool }
+	Unmark struct{}
+	// Since asks for only what changed after the review, or for the whole change again.
+	Since struct{ On bool }
+	// Renew asks for the newest version.
+	Renew struct{}
+	// Reading says where in the diff the user is, and how many of its files they have viewed.
+	Reading struct {
+		At            model.Spot
+		Viewed, Files int
+	}
 	// Arranged says how the panes stand now, to have them so the next time.
 	Arranged struct{ Layout []byte }
 )
@@ -34,8 +46,19 @@ type (
 // State is what the shell opens with.
 type State struct {
 	Change review.Change
-	Layout []byte // as Arranged gave it, or nothing
-	Mine   bool   // whether the layout is of this change, so that its files are wanted too
+	Layout []byte     // as Arranged gave it, or nothing
+	Mine   bool       // whether the layout is of this change, so that its files are wanted too
+	At     model.Spot // where in the diff to start, or nothing
+	Standing
+}
+
+// Standing is how the merge request stands with the user.
+type Standing struct {
+	Reviewed bool // they have reviewed the version on screen
+	Tested   bool // and tried it
+	Changed  bool // they have reviewed an earlier one
+	Newer    bool // there is a newer one
+	Busy     bool // the mark is being changed
 }
 
 // Goto shows a spot in a tab of its file.
@@ -48,6 +71,7 @@ const (
 	projectPane = "project"
 	usesPane    = "uses"
 	searchPane  = "search"
+	aboutPane   = "about"
 )
 
 // paneOf names the pane of a spot's file: each file has one as it is now, and one as it was before the change.
@@ -73,8 +97,8 @@ func reads(pane string) bool { return pane == diffPane || strings.Contains(pane,
 // Shell holds the panes.
 //
 // Keys: Alt+Left and Alt+Right, or a mouse's side buttons, go back and forward through the places read. Ctrl+P finds a file
-// by name and Ctrl+T anything declared, Ctrl+Shift+F finds a text in all files, Ctrl+W closes the tab, and s puts it beside the others, or back with them. Alt+1 to Alt+4 show the
-// project, the changed files, the usages and the search, or put them away. Ctrl+Page Up and Ctrl+Page Down go through the tabs, and
+// by name and Ctrl+T anything declared, Ctrl+Shift+F finds a text in all files, Ctrl+W closes the tab, and s puts it beside the others, or back with them. Alt+1 to Alt+5 show the
+// project, the changed files, the usages, the search and the overview, or put them away. Ctrl+Page Up and Ctrl+Page Down go through the tabs, and
 // Ctrl+Tab through the panes.
 type Shell struct {
 	kit.Page
@@ -84,6 +108,9 @@ type Shell struct {
 	sent   string
 
 	diff  *review.Diff
+	about *review.Overview
+	stand stand
+	still func() // stops the wait for the reader to stay in a place
 	tree  *project.Pane
 	uses  *code.Uses
 	found *code.Uses
@@ -114,6 +141,22 @@ func New(st State) *Shell {
 	s.diff.Front = func(u *gunim.UI) { s.show(diffPane, nil, u) }
 	s.diff.Pick = func(goThere func(), u *gunim.UI) { s.going(diffPane, goThere, nil, u) }
 	s.diff.Open = func(at model.Spot, u *gunim.UI) { s.jump(paneOf(at), &at, u) }
+	s.diff.Moved, s.still = s.moved, func() {}
+	s.diff.Over = func(u *gunim.UI) {
+		t := kit.Told{Title: "You have viewed every file", Kind: widget.ToastSuccess}
+		if st.Change.MR.Server != "" && !s.stand.now.Reviewed {
+			t.Button, t.Do = "Mark as reviewed", Mark{s.stand.tested.Checked()}
+		}
+		s.tell(t, u)
+	}
+	s.about = review.NewOverview(st.Change.MR)
+	s.about.Open = func(at model.Spot, u *gunim.UI) {
+		if s.diff.Holds(at) {
+			s.jump(diffPane, &at, u)
+			return
+		}
+		s.jump(paneOf(at), &at, u)
+	}
 	touched := map[string]byte{}
 	for _, f := range st.Change.Files {
 		if f.Status != 'D' {
@@ -122,6 +165,7 @@ func New(st State) *Shell {
 	}
 	s.tree = project.New(touched)
 	s.tree.OnPick = func(path string, u *gunim.UI) { s.jump(paneOf(model.Spot{Path: path}), nil, u) }
+	s.about.File = s.tree.Find
 	s.uses, s.found, s.names = code.NewUses(), code.NewSearch(), code.NewFinder()
 	s.steps = s.uses
 	there := func(at model.Spot, u *gunim.UI) { s.jump(paneOf(at), &at, u) }
@@ -137,6 +181,7 @@ func New(st State) *Shell {
 	over := widget.NewOverlay(ground)
 	over.Add(s.toasts, widget.AtBottomRight, geom.Pt(-16, -16))
 	all := widget.Column(s.header(), over)
+	s.stand.set(st.Standing, nil)
 	all.Cross, all.Gap = widget.CrossStretch, theme.Fixed[float32](0)
 	all.Grow(over, 1)
 	s.Page = kit.NewPage(all)
@@ -166,16 +211,19 @@ func (s *Shell) header() gunim.Node {
 	}
 	words := widget.Column(title, about)
 	words.Gap = theme.Fixed[float32](2)
-	tools := widget.Row(button(icon.FolderTree, "Project (Alt+1)", toggles(projectPane)), button(icon.GitCompare, "Changed files (Alt+2)", toggles(listPane)),
+	tools := widget.Row(button(icon.ScrollText, "Description, commits and comments (Alt+5)", toggles(aboutPane)), button(icon.FolderTree, "Project (Alt+1)", toggles(projectPane)), button(icon.GitCompare, "Changed files (Alt+2)", toggles(listPane)),
 		button(icon.Search, "Go to a file (Ctrl+P)", func(u *gunim.UI) gunim.Intent { s.find(u); return nil }),
 		button(icon.TextSearch, "Find in all files (Ctrl+Shift+F)", func(u *gunim.UI) gunim.Intent { s.search(u); return nil }))
 	if mr.URL != "" {
 		tools = widget.Row(tools, button(icon.ExternalLink, "Open in GitLab", widget.Sends(Browse{})))
 	}
 	tools.Gap = theme.Fixed[float32](2)
-	ways := widget.Row(button(icon.House, "Open another merge request", widget.Sends(Leave{})), s.back, s.forward)
+	ways := widget.Row(button(icon.House, "Open another merge request", func(u *gunim.UI) gunim.Intent { s.still(); u.Send(s, s.place()); return Leave{} }), s.back, s.forward)
 	ways.Gap = theme.Fixed[float32](2)
 	row := widget.Row(ways, words, s.busy, s.diff.Viewed, tools)
+	if mr.Server != "" {
+		row = widget.Row(ways, words, s.busy, s.diff.Viewed, s.marks(), tools)
+	}
 	row.Grow(words, 1)
 	row.Gap = theme.Fixed[float32](12)
 	box := widget.NewBox(row)
@@ -199,6 +247,8 @@ func (s *Shell) pane(id string) gunim.Node {
 		return s.uses
 	case searchPane:
 		return s.found
+	case aboutPane:
+		return s.about
 	}
 	return s.file(id)
 }
@@ -232,8 +282,11 @@ func (s *Shell) face(n *dock.Node) dock.Face {
 	case usesPane:
 		return dock.Face{Title: "Usages", Icon: icon.ListTree, Closable: true}
 	}
-	if n.ID == searchPane {
+	switch n.ID {
+	case searchPane:
 		return dock.Face{Title: "Search", Icon: icon.TextSearch, Closable: true}
+	case aboutPane:
+		return dock.Face{Title: "Overview", Icon: icon.ScrollText, Closable: true}
 	}
 	at, _ := fileOf(n.ID)
 	name := code.Name(at)
@@ -280,6 +333,7 @@ func (s *Shell) search(u *gunim.UI) { s.show(searchPane, nil, u) }
 // list takes the project's files.
 func (s *Shell) list(f project.Files, u *gunim.UI) {
 	s.tree.Set(f, u)
+	s.about.Renew(u)
 	s.reveal(u)
 	names := make([]string, 0, len(f.List))
 	for _, c := range s.change.Files { // the changed ones first, as they are the likeliest
@@ -313,7 +367,7 @@ func (s *Shell) list(f project.Files, u *gunim.UI) {
 // keys are the shell's own. Panes leave them alone, and it leaves theirs.
 func (s *Shell) keys(e input.KeyPress, u *gunim.UI) bool {
 	ctrl, alt := e.Mods.Has(input.ModControl), e.Mods.Has(input.ModAlt)
-	panel := map[input.Key]string{input.Key1: projectPane, input.Key2: listPane, input.Key3: usesPane, input.Key4: searchPane}[e.Key]
+	panel := map[input.Key]string{input.Key1: projectPane, input.Key2: listPane, input.Key3: usesPane, input.Key4: searchPane, input.Key5: aboutPane}[e.Key]
 	switch {
 	case ctrl && alt: // AltGr types letters
 		return false
@@ -367,7 +421,7 @@ func (s *Shell) Overhear(e input.Event, _ *gunim.UI) {
 // Register makes the shell known to a window under the name shell.
 func Register(w *gunim.Window) {
 	const name = "shell"
-	gunim.RegisterView(w, name, New, func(s *Shell, _ State, u *gunim.UI) {
+	gunim.RegisterView(w, name, New, func(s *Shell, st State, u *gunim.UI) {
 		mr := s.change.MR
 		if mr.URL != "" {
 			mr.Title = fmt.Sprintf("!%d %s", mr.IID, mr.Title)
@@ -375,6 +429,14 @@ func Register(w *gunim.Window) {
 		u.SetTitle(mr.Title)
 		s.arrange(u)
 		s.focus(diffPane, u)
+		if st.At.Path != "" {
+			s.show(diffPane, &st.At, u)
+		}
+	})
+	gunim.RegisterPatch(w, name, func(s *Shell, st Standing, u *gunim.UI) { s.stand.set(st, u) })
+	gunim.RegisterPatch(w, name, func(s *Shell, a review.About, u *gunim.UI) {
+		s.about.Set(a, u)
+		s.diff.SetThreads(a.Threads, u)
 	})
 	gunim.RegisterPatch(w, name, func(s *Shell, g Goto, u *gunim.UI) { s.jump(paneOf(g.At), &g.At, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, l code.Listed, u *gunim.UI) {

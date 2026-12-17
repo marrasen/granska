@@ -39,11 +39,15 @@ type Diff struct {
 	Front func(u *gunim.UI)
 	Pick  func(goThere func(), u *gunim.UI)
 	Open  func(at model.Spot, u *gunim.UI)
+	// Moved hears that the reader has come to another file, or has viewed one, and Over that they have viewed the last.
+	Moved func(u *gunim.UI)
+	Over  func(u *gunim.UI)
 
 	id     string
 	change Change
 	files  []codeview.File
 	shown  []shown
+	talk   []talks         // what was said about the lines of each file
 	dirs   [][]string      // the folders each file is listed under, the outermost first
 	closed map[string]bool // folders shut in the list
 
@@ -58,6 +62,7 @@ type Diff struct {
 func New(id string, c Change) *Diff {
 	s := &Diff{id: id, change: c, closed: map[string]bool{}, view: codeview.New(), tree: widget.NewTree(), bar: widget.NewProgressBar(),
 		progress: widget.NewLabel("")}
+	s.Moved, s.Over = func(*gunim.UI) {}, func(*gunim.UI) {}
 	s.progress.Color = widget.Placeholder
 	s.find = codeview.NewFinder(s.view)
 	for _, f := range c.Files {
@@ -71,6 +76,7 @@ func New(id string, c Change) *Diff {
 		s.files = append(s.files, n)
 		s.shown = append(s.shown, shown{folded: n.Folded, open: map[int]int{}})
 	}
+	s.talk = make([]talks, len(s.files))
 	for i := range s.files {
 		s.dirs = append(s.dirs, s.folders(i))
 	}
@@ -87,7 +93,11 @@ func New(id string, c Change) *Diff {
 		}
 		return kit.Rest{In: s.id, At: m}
 	}
-	s.view.OnFile = func(file int, u *gunim.UI) gunim.Intent { s.tree.SetCursor(s.row(file), u); return nil }
+	s.view.OnFile = func(file int, u *gunim.UI) gunim.Intent {
+		s.tree.SetCursor(s.row(file), u)
+		s.Moved(u)
+		return nil
+	}
 	s.tree.Item, s.tree.OnActivate = s.item, s.pick
 	s.Pane = kit.NewPane(widget.NewScrollBars(s.view), s.find, s.keys)
 	s.List = kit.NewPane(s.tree, nil, s.keys)
@@ -110,7 +120,7 @@ func (s *Diff) set(keep int, u *gunim.UI) {
 	viewed := 0
 	for i, f := range s.change.Files {
 		s.files[i].Folded = s.shown[i].folded
-		all = rows(all, i, f, s.shown[i], s.files[i].New.Lines())
+		all = rows(all, i, f, s.shown[i], s.files[i].New.Lines(), s.talk[i])
 		if s.files[i].Ticked {
 			viewed++
 		}
@@ -126,6 +136,16 @@ func (s *Diff) set(keep int, u *gunim.UI) {
 
 // SetColours shows a file in colour.
 func (s *Diff) SetColours(c Coloured, u *gunim.UI) { s.view.SetColours(c.File, c.Old, c.New, u) }
+
+// Progress is how many of the files are viewed.
+func (s *Diff) Progress() (viewed, all int) {
+	for _, f := range s.files {
+		if f.Ticked {
+			viewed++
+		}
+	}
+	return viewed, len(s.files)
+}
 
 // head is the row of a file's heading.
 func (s *Diff) head(file int) int {
@@ -146,6 +166,7 @@ func (s *Diff) fold(file int, on bool, u *gunim.UI) {
 func (s *Diff) tick(file int, on bool, u *gunim.UI) gunim.Intent {
 	s.files[file].Ticked = on
 	s.fold(file, on, u)
+	s.Moved(u)
 	return Viewed{file, on}
 }
 
@@ -201,7 +222,7 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 		if to := s.next(file); to >= 0 {
 			s.view.ShowFile(to, u)
 		} else {
-			s.Tell(kit.Told{Title: "You have viewed every file", Kind: widget.ToastSuccess}, u)
+			s.Over(u)
 		}
 	case input.KeyX:
 		s.all(file, u)

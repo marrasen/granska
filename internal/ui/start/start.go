@@ -16,6 +16,7 @@ type State struct {
 	NeedToken bool   // there is no token for the address's server yet, or it was turned down
 	Working   string // what is being done, while something is
 	Error     string
+	Change    bool // there is a list to go back to: this is to change the server, the token or the folder
 }
 
 // What the screen asks of the application.
@@ -26,6 +27,8 @@ type (
 	Stop struct{}
 	// Choose asks for a folder to be chosen.
 	Choose struct{}
+	// Back asks for the list of merge requests.
+	Back struct{}
 	// Tokens asks for GitLab's page where tokens are made.
 	Tokens struct{ Address string }
 )
@@ -35,7 +38,7 @@ type Screen struct {
 	kit.Page
 	address, token, folder *widget.TextField
 	ask, work              *widget.Fold
-	open, stop             *widget.Button
+	open, stop, back       *widget.Button
 	doing, wrong           *widget.Label
 	shown                  State
 }
@@ -43,17 +46,22 @@ type Screen struct {
 // New makes the screen.
 func New(s State) *Screen {
 	c := &Screen{address: widget.NewTextField(), token: widget.NewTextField(), folder: widget.NewTextField(),
-		open: widget.NewButton("Open"), stop: widget.NewButton("Stop"), doing: widget.NewLabel(""), wrong: widget.NewLabel("")}
-	title := widget.NewLabel("Open a merge request")
+		open: widget.NewButton("Open"), stop: widget.NewButton("Stop"), back: widget.NewButton("Back"), doing: widget.NewLabel(""), wrong: widget.NewLabel("")}
+	title := widget.NewLabel("Which GitLab?")
 	title.Size = widget.HeadingSize
-	c.address.Placeholder = "https://gitlab.example.com/group/project/-/merge_requests/123"
+	c.address.Placeholder = "https://gitlab.example.com, or a merge request there"
 	c.address.SetText(s.Address, nil)
 	c.folder.SetText(s.Folder, nil)
 	c.token.Secret, c.token.EyeLabel, c.token.EyeHideLabel = true, "Show the token", "Hide the token"
 	send := func(string, *gunim.UI) gunim.Intent { return c.ready() }
 	c.address.OnCommit, c.token.OnCommit, c.folder.OnCommit = send, send, send
 	c.open.Kind, c.open.OnClick = widget.ButtonPrimary, func(*gunim.UI) gunim.Intent { return c.ready() }
-	c.stop.OnClick = widget.Sends(Stop{})
+	c.stop.OnClick, c.back.OnClick = widget.Sends(Stop{}), widget.Sends(Back{})
+	buttons := widget.Row(c.open, c.stop)
+	if s.Change {
+		buttons = widget.Row(c.open, c.stop, c.back)
+		c.token.Placeholder = "Leave empty to keep the one there is"
+	}
 
 	browse := widget.NewIconButton(icon.FolderOpen, "Choose a folder")
 	browse.OnClick = widget.Sends(Choose{})
@@ -63,8 +71,9 @@ func New(s State) *Screen {
 	tokens.Icon, tokens.IconAfter = icon.ExternalLink, true
 	tokens.OnClick = func(*gunim.UI) gunim.Intent { return Tokens{c.address.Text()} }
 	c.ask = widget.NewFold(part("Token", c.token,
-		"It needs to read projects, merge requests and code. On a fine-grained token that is Project, Merge Request, Commit and "+
-			"Code: Download. On an older kind it is read_api and read_repository. It is kept sealed on this computer.", tokens), s.NeedToken)
+		"On a fine-grained token tick Read for Project, Merge Request, Commit, Event, User and Work Item, and Code: Download. To mark "+
+			"merge requests as reviewed it also needs Work Item: Create, Update and Delete. An older kind needs read_api and read_repository, "+
+			"or api to mark. It is kept sealed on this computer.", tokens), s.NeedToken || s.Change)
 
 	c.doing.Color, c.doing.MaxLines = widget.Placeholder, 1
 	c.wrong.Color, c.wrong.Selectable = widget.FieldError, true
@@ -74,7 +83,7 @@ func New(s State) *Screen {
 
 	all := gap(widget.Column(title, part("Address", c.address, "", nil), c.ask,
 		part("Folder for granska's copies", folder, "granska clones projects here, and never touches your own checkouts.", nil),
-		widget.Row(c.open, c.stop), c.work, c.wrong), 18)
+		buttons, c.work, c.wrong), 18)
 	all.Cross, all.PartGaps = widget.CrossStretch, true
 	middle := widget.NewBox(widget.NewSized(all, 620, 0))
 	middle.Align = widget.AlignAt(0.5, 0.35)
@@ -119,7 +128,7 @@ func (s *Screen) Set(now State, u *gunim.UI) {
 	if now.Folder != s.shown.Folder {
 		s.folder.SetText(now.Folder, u)
 	}
-	s.ask.SetOpen(now.NeedToken, u)
+	s.ask.SetOpen(now.NeedToken || now.Change, u)
 	s.work.SetOpen(now.Working != "", u)
 	if now.Working != "" {
 		s.doing.Text = now.Working

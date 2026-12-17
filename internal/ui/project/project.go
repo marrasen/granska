@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/marrasen/granska/internal/codeview"
+	"github.com/marrasen/granska/internal/filelink"
+	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/icon"
@@ -62,6 +64,9 @@ func (p *Pane) Set(f Files, u *gunim.UI) {
 
 // Names are all files.
 func (p *Pane) Names() []string { return p.files }
+
+// Find is the place in one of the files that some words name.
+func (p *Pane) Find(words string) (model.Spot, bool) { return filelink.Find(p.files, words) }
 
 // Reveal opens the folders that a file is in, and puts the cursor on it.
 func (p *Pane) Reveal(file string, u *gunim.UI) {

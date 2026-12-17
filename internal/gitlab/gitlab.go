@@ -61,6 +61,18 @@ func ParseMR(address string) (base, project string, iid int, err error) {
 	return u.Scheme + "://" + u.Host, m[1], iid, err
 }
 
+// ParseServer is the server of an address, which may be only its name, such as gitlab.example.com.
+func ParseServer(address string) (string, error) {
+	if address = strings.TrimSpace(address); address != "" && !strings.Contains(address, "://") {
+		address = "https://" + address
+	}
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || !strings.ContainsAny(u.Host, ".:") && u.Host != "localhost" {
+		return "", fmt.Errorf("%q is not a server's address", address)
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
 // Error is an answer other than success.
 type Error struct {
 	Status  int
@@ -119,7 +131,7 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		return a.Header, err
 	}
 	if a.StatusCode >= 300 {
-		e := &Error{Status: a.StatusCode, Message: strings.TrimSpace(string(b[:min(len(b), 300)]))}
+		e := &Error{Status: a.StatusCode, Message: message(b)}
 		if s, err := strconv.Atoi(a.Header.Get("Retry-After")); err == nil {
 			e.Wait = time.Duration(s) * time.Second
 		}
@@ -129,6 +141,26 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		return a.Header, nil
 	}
 	return a.Header, json.Unmarshal(b, out)
+}
+
+// message is what an error answer says, which GitLab writes in several ways.
+func message(b []byte) string {
+	var m struct {
+		Message any    `json:"message"`
+		Error   string `json:"error"`
+		About   string `json:"error_description"`
+	}
+	_ = json.Unmarshal(b, &m)
+	if m.About != "" {
+		return m.About
+	}
+	if m.Message != nil {
+		return fmt.Sprint(m.Message)
+	}
+	if m.Error != "" {
+		return m.Error
+	}
+	return strings.TrimSpace(string(b[:min(len(b), 300)]))
 }
 
 func (c *Client) get(ctx context.Context, path string, query url.Values, out any) error {
@@ -163,6 +195,9 @@ type MR struct {
 	Title    string     `json:"title"`
 	State    string     `json:"state"`
 	Author   User       `json:"author"`
+	Draft    bool       `json:"draft"`
+	Updated  time.Time  `json:"updated_at"`
+	About    string     `json:"description"`
 	Source   string     `json:"source_branch"`
 	Target   string     `json:"target_branch"`
 	URL      string     `json:"web_url"`
@@ -203,9 +238,106 @@ func (c *Client) MR(ctx context.Context, project, iid int) (m MR, err error) {
 	return m, c.get(ctx, mr(project, iid), nil, &m)
 }
 
-// MRs is one page of a project's merge requests.
-func (c *Client) MRs(ctx context.Context, project int, query url.Values) (ms []MR, err error) {
-	return ms, c.get(ctx, fmt.Sprintf("projects/%d/merge_requests", project), query, &ms)
+// MRs are a project's merge requests that a query finds, up to most.
+func (c *Client) MRs(ctx context.Context, project int, query url.Values, most int) ([]MR, error) {
+	return pages[MR](ctx, c, fmt.Sprintf("projects/%d/merge_requests", project), query, most)
+}
+
+// pages gets every page of a list, up to most entries.
+func pages[T any](ctx context.Context, c *Client, path string, query url.Values, most int) ([]T, error) {
+	var all []T
+	q := url.Values{"per_page": {"100"}}
+	for k, v := range query {
+		q[k] = v
+	}
+	for page := "1"; page != ""; {
+		q.Set("page", page)
+		var some []T
+		h, err := c.call(ctx, http.MethodGet, "v4/"+path, q, nil, &some)
+		if err != nil {
+			return nil, err
+		}
+		if all = append(all, some...); len(all) >= most {
+			return all[:most], nil
+		}
+		page = h.Get("X-Next-Page")
+	}
+	return all, nil
+}
+
+// Projects are the projects the user is a member of, the one last active first.
+func (c *Client) Projects(ctx context.Context) ([]Project, error) {
+	return pages[Project](ctx, c, "projects", url.Values{"membership": {"true"}, "order_by": {"last_activity_at"}, "simple": {"true"}, "archived": {"false"}}, 1000)
+}
+
+// Note is a comment.
+type Note struct {
+	ID         int       `json:"id"`
+	Body       string    `json:"body"`
+	Author     User      `json:"author"`
+	Created    time.Time `json:"created_at"`
+	System     bool      `json:"system"`
+	Resolvable bool      `json:"resolvable"`
+	Resolved   bool      `json:"resolved"`
+	Position   *struct {
+		Head    string `json:"head_sha"`
+		OldPath string `json:"old_path"`
+		NewPath string `json:"new_path"`
+		OldLine int    `json:"old_line"`
+		NewLine int    `json:"new_line"`
+	} `json:"position"`
+}
+
+// Notes are a merge request's comments, the newest first.
+func (c *Client) Notes(ctx context.Context, project, iid int) ([]Note, error) {
+	return pages[Note](ctx, c, mr(project, iid)+"/notes", nil, 2000)
+}
+
+// Discussion is comments that belong together.
+type Discussion struct {
+	Notes []Note `json:"notes"`
+}
+
+// Discussions are a merge request's threads, the oldest first.
+func (c *Client) Discussions(ctx context.Context, project, iid int) ([]Discussion, error) {
+	return pages[Discussion](ctx, c, mr(project, iid)+"/discussions", nil, 1000)
+}
+
+// Version is what a merge request was after one push. Two with the same patch change the same lines.
+type Version struct {
+	Head  string `json:"head_commit_sha"`
+	Base  string `json:"base_commit_sha"`
+	Patch string `json:"patch_id_sha"`
+}
+
+// Versions are a merge request's, the newest first.
+func (c *Client) Versions(ctx context.Context, project, iid int) ([]Version, error) {
+	return pages[Version](ctx, c, mr(project, iid)+"/versions", nil, 500)
+}
+
+// Event is something that happened in a project.
+type Event struct {
+	Action string    `json:"action_name"`
+	At     time.Time `json:"created_at"`
+	Author User      `json:"author"`
+	Type   string    `json:"target_type"`
+	IID    int       `json:"target_iid"`
+	Title  string    `json:"target_title"`
+	Push   *struct {
+		Ref     string `json:"ref"`
+		Commits int    `json:"commit_count"`
+		Title   string `json:"commit_title"`
+	} `json:"push_data"`
+	Note *struct {
+		Type string `json:"noteable_type"`
+		IID  int    `json:"noteable_iid"`
+		Body string `json:"body"`
+	} `json:"note"`
+}
+
+// ProjectEvents are the newest things that happened in a project.
+func (c *Client) ProjectEvents(ctx context.Context, project int) (all []Event, err error) {
+	return all, c.get(ctx, fmt.Sprintf("projects/%d/events", project), url.Values{"per_page": {"50"}}, &all)
 }
 
 // Check asks for one page of something below a merge request, such as versions, notes or discussions, and tells how
@@ -280,13 +412,29 @@ func (c *Client) DeleteNote(ctx context.Context, project, iid, note int) error {
 	return err
 }
 
-// React adds a reaction to a merge request.
+// React adds a reaction to a merge request. It is no error if it is there already.
 func (c *Client) React(ctx context.Context, project, iid int, emoji string) (int, error) {
 	var a struct {
 		ID int `json:"id"`
 	}
 	_, err := c.call(ctx, http.MethodPost, "v4/"+mr(project, iid)+"/award_emoji", nil, map[string]string{"name": emoji}, &a)
+	var e *Error
+	if errors.As(err, &e) && strings.Contains(e.Message, "already been taken") {
+		return 0, nil
+	}
 	return a.ID, err
+}
+
+// Reaction is an emoji that somebody gave a merge request.
+type Reaction struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	User User   `json:"user"`
+}
+
+// Reactions are those of a merge request.
+func (c *Client) Reactions(ctx context.Context, project, iid int) ([]Reaction, error) {
+	return pages[Reaction](ctx, c, mr(project, iid)+"/award_emoji", nil, 1000)
 }
 
 // Unreact takes a reaction away.

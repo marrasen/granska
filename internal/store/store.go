@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -20,6 +21,8 @@ type Store struct{ Dir string }
 type Settings struct {
 	Folder string `json:"folder"` // where projects are cloned to
 	Last   string `json:"last"`   // the address opened last
+	Server string `json:"server"` // the GitLab whose merge requests are listed, or ""
+	Model  string `json:"model"`  // the one that answers questions, or ""
 }
 
 // write replaces a file whole, so a crash leaves the old one or the new one.
@@ -77,6 +80,14 @@ func (s Store) SetLender(mr model.MR, dir string) error {
 	all[lender(mr)] = dir
 	return s.write(lenders, all)
 }
+
+// Home reads what is known of a server's merge requests into v, and SetHome keeps it.
+func (s Store) Home(server string, v any) error { return s.read(homeOf(server), v) }
+
+// SetHome is told of with [Store.Home].
+func (s Store) SetHome(server string, v any) error { return s.write(homeOf(server), v) }
+
+func homeOf(server string) string { return "home-" + url.QueryEscape(server) + ".json" }
 
 // Layout is how the panes were arranged for a merge request, or else, with own false, for the one before. It is nil if
 // nothing was kept.

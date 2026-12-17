@@ -38,7 +38,7 @@ func arranged(st State) dock.Layout {
 		l.Grouped = true
 		l.Mend(func(pane string) bool {
 			_, file := fileOf(pane)
-			return pane == diffPane || pane == listPane || pane == projectPane || file && st.Mine
+			return pane == diffPane || pane == listPane || pane == projectPane || pane == aboutPane || file && st.Mine
 		})
 		if len(l.Windows) == 1 && l.Node(diffPane) != nil {
 			return l
@@ -47,6 +47,8 @@ func arranged(st State) dock.Layout {
 	l = dock.NewLayout(true, listPane, projectPane)
 	l.Add(diffPane, dock.Target{At: listPane, Side: dock.Right})
 	l.SetShare(split(&l, diffPane), left)
+	l.Add(aboutPane, dock.Target{At: diffPane, Index: 0})
+	l.Show(diffPane)
 	return l
 }
 
@@ -168,6 +170,8 @@ func (s *Shell) add(pane string) {
 	}
 	mate := map[string]string{projectPane: listPane, listPane: projectPane}[pane]
 	switch {
+	case pane == aboutPane:
+		l.Add(pane, dock.Target{At: diffPane, Index: 0})
 	case mate != "" && l.Node(mate) != nil:
 		l.Add(pane, dock.Target{At: mate, Index: -1})
 	case mate != "":

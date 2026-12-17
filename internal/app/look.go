@@ -28,8 +28,11 @@ type looked struct {
 // slow is how long a lookup takes before the window says that it is at work.
 const slow = 300 * time.Millisecond
 
-// tell hands the shell something. The window may have closed meanwhile, which ends the program anyway.
+// tell hands the shell something, from any goroutine. The window may have closed meanwhile, which ends the program anyway.
 func (a *app) tell(patch any) { _ = a.client.Patch("shell", patch) }
+
+// say hands it to the screen there is, whichever that is.
+func (a *app) say(patch any) { _ = a.client.Patch(a.screen, patch) }
 
 // look does a lookup apart from the window. Another one asked for meanwhile takes its place.
 func (a *app) look(ctx context.Context, words string, do func(context.Context) (browse.Answer, error)) {

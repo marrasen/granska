@@ -1,0 +1,239 @@
+package review
+
+import (
+	"fmt"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/marrasen/granska/internal/codeview"
+	"github.com/marrasen/granska/internal/model"
+	"github.com/marrasen/granska/internal/tsx"
+	"github.com/marrasen/granska/internal/ui/kit"
+	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/geom"
+	"github.com/marrasen/gunim/input"
+	"github.com/marrasen/gunim/theme"
+	"github.com/marrasen/gunim/widget"
+)
+
+// About is what there is to read about the change besides its code.
+type About struct {
+	Description string
+	Commits     []model.Commit
+	Threads     []model.Thread
+	Failed      string // why some of it is missing
+}
+
+// Overview shows the description, the commits and what was said.
+type Overview struct {
+	*kit.Pane
+	// Open shows the line that a thread is about.
+	Open func(at model.Spot, u *gunim.UI)
+	// File finds the file of the project that some words name.
+	File func(words string) (model.Spot, bool)
+
+	mr    model.MR
+	about *About
+	list  *widget.VirtualList
+	turn  int // counts what was shown
+}
+
+// NewOverview makes the pane for a merge request, with nothing in it yet.
+func NewOverview(mr model.MR) *Overview {
+	o := &Overview{mr: mr}
+	o.list = widget.NewVirtualList(o.part)
+	o.list.SetKeys([]widget.Key{"d"}, nil)
+	o.Pane = kit.NewPane(o.list, nil, func(input.KeyPress, *gunim.UI) bool { return false })
+	return o
+}
+
+// Set shows what is known.
+func (o *Overview) Set(a About, u *gunim.UI) {
+	o.about = &a
+	o.turn++
+	keys := []widget.Key{"D"}
+	if a.Failed != "" {
+		keys = append(keys, "f")
+	}
+	keys = append(keys, "c")
+	for i := range a.Commits {
+		keys = append(keys, widget.Key("c"+strconv.Itoa(i)))
+	}
+	if len(a.Threads) > 0 {
+		keys = append(keys, "t")
+	}
+	for i := range a.Threads {
+		keys = append(keys, widget.Key("t"+strconv.Itoa(i)))
+	}
+	for i := range keys { // a row is made once for each key
+		keys[i] += widget.Key("/" + strconv.Itoa(o.turn))
+	}
+	o.list.SetKeys(keys, u)
+}
+
+// Renew shows the same again, now that more may be known of what its words name.
+func (o *Overview) Renew(u *gunim.UI) {
+	if o.about != nil {
+		o.Set(*o.about, u)
+	}
+}
+
+func quiet(words string) *widget.Label {
+	l := widget.NewLabel(words)
+	l.Color = widget.Placeholder
+	return l
+}
+
+func padded(n gunim.Node, top, bottom float32) gunim.Node {
+	b := widget.NewBox(n)
+	b.Padding = theme.Fixed(geom.Insets{Left: 18, Right: 18, Top: top, Bottom: bottom})
+	return b
+}
+
+func heading(words string) gunim.Node {
+	l := widget.NewLabel(words)
+	l.Face = widget.MediumFont
+	return padded(l, 16, 2)
+}
+
+// part is the node of a row of the list.
+func (o *Overview) part(k widget.Key) gunim.Node {
+	if k == "d" {
+		return padded(quiet("Asking GitLab"), 16, 8)
+	}
+	a := o.about
+	words, _, _ := strings.Cut(string(k), "/")
+	k = widget.Key(words)
+	i, err := strconv.Atoi(words[1:])
+	switch {
+	case k == "D":
+		if strings.TrimSpace(a.Description) == "" {
+			return padded(quiet("It has no description"), 16, 8)
+		}
+		return padded(kit.Markdown(a.Description, o.prose(false)), 16, 8)
+	case k == "f":
+		l := widget.NewLabel(a.Failed)
+		l.Color, l.Selectable = widget.FieldError, true
+		return padded(l, 4, 4)
+	case k == "c":
+		return heading(count(len(a.Commits), "commit"))
+	case k == "t":
+		return heading("What was said")
+	case k[0] == 'c' && err == nil:
+		c := a.Commits[i]
+		title := widget.NewLabel(c.Title)
+		title.MaxLines = 1
+		sha := quiet(fmt.Sprintf("%.8s", c.SHA))
+		sha.Face = widget.MonoFont
+		row := widget.Row(sha, title, quiet(c.Author+" · "+day(c.At)))
+		row.Grow(title, 1)
+		row.Gap = theme.Fixed[float32](12)
+		return padded(row, 3, 3)
+	case k[0] == 't' && err == nil:
+		return o.thread(a.Threads[i])
+	}
+	return widget.NewLabel("")
+}
+
+func (o *Overview) prose(quiet bool) kit.Prose {
+	return kit.Prose{Open: o.Open, File: o.File, Colour: tsx.ForName, Quiet: quiet}
+}
+
+func (o *Overview) thread(t model.Thread) gunim.Node {
+	var parts []gunim.Node
+	if t.Path != "" {
+		l := widget.NewLink(fmt.Sprintf("%s:%d", path.Base(t.Path), t.Line+1))
+		l.OnClick = func(u *gunim.UI) gunim.Intent {
+			o.Open(model.Spot{Path: t.Path, Old: t.Old, Line: t.Line}, u)
+			return nil
+		}
+		words := ""
+		switch {
+		case t.Resolved:
+			words = "settled"
+		case t.Head != o.mr.Head:
+			words = "about an earlier version"
+		}
+		row := widget.Row(l, quiet(words))
+		row.Gap = theme.Fixed[float32](10)
+		parts = append(parts, row)
+	}
+	for _, n := range t.Notes {
+		who := widget.NewLabel(n.Author)
+		who.Face = widget.MediumFont
+		row := widget.Row(who, quiet(day(n.At)))
+		row.Gap = theme.Fixed[float32](10)
+		parts = append(parts, row, kit.Markdown(n.Body, o.prose(t.Resolved)))
+	}
+	col := widget.Column(parts...)
+	col.Gap, col.Cross = theme.Fixed[float32](4), widget.CrossStretch
+	card := widget.NewBox(col)
+	card.Padding = theme.Fixed(geom.Insets{Left: 14, Right: 14, Top: 10, Bottom: 10})
+	card.Fill, card.Edge, card.Sides = codeview.CardFill, widget.DividerInk, widget.EdgeTop|widget.EdgeRight|widget.EdgeBottom|widget.EdgeLeft
+	return padded(card, 5, 5)
+}
+
+// day writes a time the way a reader wants it.
+func day(t time.Time) string { return t.Local().Format("2 Jan 2006 15:04") }
+
+func count(n int, of string) string {
+	if n == 1 {
+		return "1 " + of
+	}
+	return fmt.Sprintf("%d %ss", n, of)
+}
+
+// wide is how many letters of a conversation stand on a line in the diff.
+const wide = 100
+
+// SetThreads shows what was said about lines of the version on screen under those lines.
+func (s *Diff) SetThreads(all []model.Thread, u *gunim.UI) {
+	s.talk = make([]talks, len(s.files))
+	for i := range s.files {
+		s.files[i].Talk = nil
+	}
+	for _, t := range all {
+		at := s.file(model.Spot{Path: t.Path, Old: t.Old})
+		if at < 0 || t.Path == "" || t.Head != s.change.MR.Head || t.Old && s.change.Since || len(t.Notes) == 0 {
+			continue
+		}
+		f := &s.files[at]
+		from := int32(len(f.Talk))
+		f.Talk = append(f.Talk, codeview.Said{Text: fmt.Sprintf("On line %d", t.Line+1), Quiet: true})
+		for _, n := range t.Notes {
+			f.Talk = append(f.Talk, codeview.Said{Who: n.Author, Text: day(n.At), Quiet: t.Resolved})
+			for l := range strings.SplitSeq(kit.Plain(n.Body), "\n") {
+				for _, l := range wrap(l, wide) {
+					f.Talk = append(f.Talk, codeview.Said{Text: l, Quiet: t.Resolved})
+				}
+			}
+		}
+		if s.talk[at] == nil {
+			s.talk[at] = talks{}
+		}
+		l := line{!t.Old, t.Line}
+		s.talk[at][l] = append(s.talk[at][l], [2]int32{from, int32(len(f.Talk))})
+	}
+	s.Set(u)
+}
+
+// wrap breaks a text into lines of up to n letters, between words where it can.
+func wrap(text string, n int) (out []string) {
+	line := ""
+	for _, w := range strings.Fields(text) {
+		for len([]rune(w)) > n {
+			out, w = append(out, strings.TrimSpace(line+" "+string([]rune(w)[:n]))), string([]rune(w)[n:])
+			line = ""
+		}
+		if line != "" && len([]rune(line))+1+len([]rune(w)) > n {
+			out, line = append(out, line), ""
+		}
+		line = strings.TrimSpace(line + " " + w)
+	}
+	if line != "" {
+		out = append(out, line)
+	}
+	return out
+}

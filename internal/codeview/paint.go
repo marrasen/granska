@@ -266,6 +266,9 @@ func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, siz
 		case Note:
 			widget.Font.Get(th).Shape(v.files[r.File].Note, size).Paint(p, geom.Pt(2*v.col, y+lift), faint(quiet, full))
 			continue
+		case Talk:
+			v.paintTalk(p, th, v.files[r.File].Talk[r.N], y, size, full, i+1 < len(v.rows) && v.rows[i+1].Op == Talk)
+			continue
 		case Head:
 			continue
 		}
@@ -282,6 +285,29 @@ func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, siz
 			face.Shape(sign, size).Paint(p, geom.Pt(v.gutter-1.5*v.col, y+lift), faint(ink, full))
 		}
 	}
+}
+
+// paintTalk draws a line of a conversation, on a ground of its own with a bar at its left.
+func (v *View) paintTalk(p *paint.Painter, th *theme.Live, s Said, y, size, full float32, more bool) {
+	h := v.line
+	if !more {
+		h-- // a sliver of the code's ground parts two
+	}
+	p.RRect(geom.Rc(v.gutter, y, v.view.W-v.gutter, h), 0, paint.Solid(faint(CardFill.Get(th), full)))
+	ink, bar := widget.Ink.Get(th), widget.Accent.Get(th)
+	if s.Quiet {
+		ink, bar = widget.Placeholder.Get(th), widget.Placeholder.Get(th)
+	}
+	p.RRect(geom.Rc(v.gutter, y, 3, h), 0, paint.Solid(faint(bar, full)))
+	x, room := v.gutter+2*v.col, v.view.W-2*v.col
+	if s.Who != "" {
+		who := widget.MediumFont.Get(th).Fit(s.Who, size, room-x)
+		who.Paint(p, geom.Pt(x, y+(v.line-who.Height())/2), faint(ink, full))
+		x += who.Advance + v.col
+		ink = widget.Placeholder.Get(th)
+	}
+	words := widget.Font.Get(th).Fit(s.Text, size, room-x)
+	words.Paint(p, geom.Pt(x, y+(v.line-words.Height())/2), faint(ink, full))
 }
 
 // paintCode draws the code itself, clipped to its part of the view, as it scrolls sideways.

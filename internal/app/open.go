@@ -2,21 +2,23 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/marrasen/granska/internal/diff"
 	"github.com/marrasen/granska/internal/flow/browse"
+	"github.com/marrasen/granska/internal/flow/home"
 	flow "github.com/marrasen/granska/internal/flow/review"
 	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/keyseal"
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/repo"
-	"github.com/marrasen/granska/internal/store"
+	"github.com/marrasen/granska/internal/ui/review"
 	"github.com/marrasen/granska/internal/ui/start"
 )
 
@@ -25,28 +27,109 @@ func (a *app) tokenFile(base string) string {
 	return filepath.Join(a.store.Dir, "token-"+url.QueryEscape(strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://")))
 }
 
-func (a *app) hasToken(address string) bool {
-	base, _, _, err := gitlab.ParseMR(address)
-	if err != nil {
-		return false
+// connect gets ready to ask a server with the token kept for it. Without one, home stays as it is.
+func (a *app) connect(server string) error {
+	if server == "" {
+		return nil
 	}
-	t, err := keyseal.Read(a.tokenFile(base))
-	return err == nil && t != ""
+	token, err := keyseal.Read(a.tokenFile(server))
+	if err != nil {
+		return fmt.Errorf("the kept token can't be read: %w", err)
+	}
+	if token == "" {
+		return nil
+	}
+	l, err := newLab(server, token)
+	if err != nil {
+		return err
+	}
+	h, err := home.New(server, l, a.store, time.Now)
+	if err != nil {
+		return err
+	}
+	a.lab, a.home = l, h
+	if a.settings.Server != server {
+		a.settings.Server = server
+		return a.store.SetSettings(a.settings)
+	}
+	return nil
 }
 
-func (a *app) openMR(ctx context.Context, in start.Open) {
+// begin takes what was typed in the start screen: the address of a merge request, or only of a server.
+func (a *app) begin(ctx context.Context, in start.Open) {
 	in.Address, in.Token, in.Folder = strings.TrimSpace(in.Address), strings.TrimSpace(in.Token), strings.TrimSpace(in.Folder)
 	a.state.Address, a.state.Folder = in.Address, in.Folder
-	base, project, iid, err := gitlab.ParseMR(in.Address)
-	switch {
-	case err != nil:
-		a.state.Error = "That isn't a merge request's address. It looks like https://gitlab.example.com/group/project/-/merge_requests/123"
-		return
-	case !filepath.IsAbs(in.Folder):
+	if !filepath.IsAbs(in.Folder) {
 		a.state.Error = "The folder needs its whole path, such as " + a.settings.Folder
 		return
 	}
+	a.settings.Folder = in.Folder
+	if err := a.store.SetSettings(a.settings); err != nil {
+		a.state.Error = err.Error()
+		return
+	}
+	if _, _, _, err := gitlab.ParseMR(in.Address); err == nil {
+		a.openMR(ctx, in.Address, in.Token)
+		return
+	}
+	server, err := gitlab.ParseServer(in.Address)
+	if err != nil {
+		a.state.Error = "That isn't an address. It looks like https://gitlab.example.com, or is that of a merge request there"
+		return
+	}
 	token := in.Token
+	if token == "" {
+		if token, err = keyseal.Read(a.tokenFile(server)); err != nil || token == "" {
+			a.state.NeedToken = true
+			return
+		}
+	}
+	a.stop()
+	a.turn++
+	turn := a.turn
+	ctx, a.stop = context.WithCancel(ctx)
+	a.state.Working = "Asking GitLab who you are"
+	a.apart(ctx, func() func() {
+		l, err := newLab(server, token)
+		if err == nil {
+			_, err = l.me(ctx)
+		}
+		if err == nil && in.Token != "" {
+			err = keyseal.Write(a.tokenFile(server), token)
+		}
+		return func() {
+			if turn != a.turn {
+				return
+			}
+			if a.state.Working = ""; err == nil {
+				err = a.connect(server)
+			}
+			if err != nil {
+				a.state.Error, a.state.NeedToken = err.Error(), a.state.NeedToken || refused(err)
+				_ = a.refresh(ctx)
+				return
+			}
+			a.state.NeedToken, a.state.Change = false, false
+			_ = a.front(context.WithoutCancel(ctx))
+		}
+	})
+}
+
+// refused reports whether another token might help.
+func refused(err error) bool {
+	var e *gitlab.Error
+	return errors.As(err, &e) && e.Token() || errors.Is(err, repo.ErrToken)
+}
+
+// openMR opens a merge request by its address, with a new token or the one kept.
+func (a *app) openMR(ctx context.Context, address, given string) {
+	a.state.Address = address
+	base, project, iid, err := gitlab.ParseMR(address)
+	if err != nil {
+		a.state.Error = "That isn't a merge request's address. It looks like https://gitlab.example.com/group/project/-/merge_requests/123"
+		return
+	}
+	token := given
 	if token == "" {
 		if token, err = keyseal.Read(a.tokenFile(base)); err != nil {
 			a.state.Error, a.state.NeedToken = "The kept token can't be read: "+err.Error(), true
@@ -57,14 +140,18 @@ func (a *app) openMR(ctx context.Context, in start.Open) {
 		a.state.NeedToken = true
 		return
 	}
-	a.settings = store.Settings{Folder: in.Folder, Last: in.Address}
+	a.settings.Last = address
 	settings := a.settings
 	a.open(ctx, func(ctx context.Context, say func(string)) (work, error) {
 		if err := a.store.SetSettings(settings); err != nil {
 			return work{}, err
 		}
-		mr, r, err := fetchMR(ctx, base, project, iid, token, settings.Folder, say, func() error {
-			if in.Token == "" {
+		l, err := newLab(base, token)
+		if err != nil {
+			return work{}, err
+		}
+		w, err := fetchMR(ctx, l, project, iid, token, settings.Folder, say, func() error {
+			if given == "" {
 				return nil
 			}
 			return keyseal.Write(a.tokenFile(base), token)
@@ -72,44 +159,40 @@ func (a *app) openMR(ctx context.Context, in start.Open) {
 		if err != nil {
 			return work{}, err
 		}
-		return a.load(ctx, mr, r)
+		w.review, err = flow.Load(ctx, w.mr, w.repo, a.store)
+		return a.ready(ctx, w, err)
 	})
 }
 
 // fetchMR asks GitLab about a merge request and sees to it that the project is cloned in folder. It calls accepted once
 // the token has got in, so that only one that works is kept.
-func fetchMR(ctx context.Context, base, project string, iid int, token, folder string, say func(string), accepted func() error) (mr model.MR, r repo.Repo, err error) {
-	c, err := gitlab.New(base, token, http.DefaultTransport)
-	if err != nil {
-		return mr, r, err
-	}
+func fetchMR(ctx context.Context, l *lab, project string, iid int, token, folder string, say func(string), accepted func() error) (w work, err error) {
 	say("Asking GitLab about !" + fmt.Sprint(iid))
-	p, err := c.Project(ctx, project)
+	p, err := l.Project(ctx, project)
 	if err != nil {
-		return mr, r, err
+		return w, err
 	}
 	if err := accepted(); err != nil {
-		return mr, r, fmt.Errorf("keeping the token: %w", err)
+		return w, fmt.Errorf("keeping the token: %w", err)
 	}
-	m, err := c.MR(ctx, p.ID, iid)
+	m, err := l.MR(ctx, p.ID, iid)
 	if err != nil {
-		return mr, r, err
+		return w, err
 	}
-	mr = model.MR{Server: base, Project: p.Path, IID: iid, Title: m.Title, State: m.State, Author: m.Author.Name, Source: m.Source, Target: m.Target,
-		URL: m.URL, Base: m.Refs.Base, Head: m.Refs.Head}
+	w.from, w.project, w.mr = l, model.Project{ID: p.ID, Path: p.Path}, l.model(p.Path, m)
 	// The path comes from the server, so it must not lead out of the folder.
-	host, err := url.Parse(base)
+	host, err := url.Parse(l.server)
 	if err != nil || !filepath.IsLocal(filepath.FromSlash(p.Path)) {
-		return mr, r, fmt.Errorf("%q can't be the name of a folder", p.Path)
+		return w, fmt.Errorf("%q can't be the name of a folder", p.Path)
 	}
 	dir := filepath.Join(folder, strings.ReplaceAll(host.Host, ":", "_"), filepath.FromSlash(p.Path)+".git")
-	r = repo.Repo{Dir: dir, Remote: repo.Remote{Address: p.HTTP, Token: token}, Progress: func(s string) { say("Fetching !" + fmt.Sprint(iid) + ": " + s) }}
+	w.repo = repo.Repo{Dir: dir, Remote: repo.Remote{Address: p.HTTP, Token: token}, Progress: func(s string) { say("Fetching !" + fmt.Sprint(iid) + ": " + s) }}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
 		say("Cloning " + p.Path + ", this first time")
-		r, err = repo.Clone(ctx, r.Remote, dir, "", func(s string) { say("Cloning " + p.Path + ", this first time: " + s) })
-		return mr, r, err
+		w.repo, err = repo.Clone(ctx, w.repo.Remote, dir, "", func(s string) { say("Cloning " + p.Path + ", this first time: " + s) })
+		return w, err
 	}
-	return mr, r, nil
+	return w, nil
 }
 
 // local compares two commits of a repository on this computer.
@@ -118,30 +201,49 @@ func (a *app) local(ctx context.Context, args []string) (work, error) {
 	if err != nil {
 		return work{}, err
 	}
-	r := repo.Repo{Dir: dir}
-	mr := model.MR{Project: dir, Title: fmt.Sprintf("%s: %s to %s", filepath.Base(dir), args[1], args[2])}
-	if mr.Base, err = r.Resolve(ctx, args[1]); err != nil {
+	w := work{repo: repo.Repo{Dir: dir}, mr: model.MR{Project: dir, Title: fmt.Sprintf("%s: %s to %s", filepath.Base(dir), args[1], args[2])}}
+	if w.mr.Base, err = w.repo.Resolve(ctx, args[1]); err != nil {
 		return work{}, err
 	}
-	if mr.Head, err = r.Resolve(ctx, args[2]); err != nil {
+	if w.mr.Head, err = w.repo.Resolve(ctx, args[2]); err != nil {
 		return work{}, err
 	}
-	return a.load(ctx, mr, r)
+	w.review, err = flow.Load(ctx, w.mr, w.repo, a.store)
+	return a.ready(ctx, w, err)
 }
 
-// load reads a change, and gets ready to look around in its code.
-func (a *app) load(ctx context.Context, mr model.MR, r repo.Repo) (work, error) {
-	f, err := flow.Load(ctx, mr, r, a.store)
+// since shows what changed after the review, or the whole change again.
+func (a *app) since(ctx context.Context, on bool) {
+	w := a.work
+	i, _ := a.home.Item(w.mr.Project, w.mr.IID)
+	if on && i.Mark == nil {
+		return
+	}
+	a.open(ctx, func(ctx context.Context, _ func(string)) (work, error) {
+		var err error
+		if on {
+			w.review, err = flow.Since(ctx, w.mr, i.Mark.Head, w.repo, a.store)
+		} else {
+			w.review, err = flow.Load(ctx, w.mr, w.repo, a.store)
+		}
+		return a.ready(ctx, w, err)
+	})
+}
+
+// ready gets a change that was read ready to look around in.
+func (a *app) ready(ctx context.Context, w work, err error) (work, error) {
 	if err != nil {
 		return work{}, err
 	}
-	w, err := newWorld(ctx, mr, r, a.store.Lender(mr))
+	c := w.review.Change
+	code, err := newWorld(ctx, c.MR, w.repo, a.store.Lender(c.MR))
 	if err != nil {
 		return work{}, err
 	}
-	files := make([]diff.File, len(f.Change.Files))
-	for i, c := range f.Change.Files {
-		files[i] = c.File
+	files := make([]diff.File, len(c.Files))
+	for i, f := range c.Files {
+		files[i] = f.File
 	}
-	return work{f, browse.New(mr, files, w)}, nil
+	w.browse, w.said, w.marking = browse.New(c.MR, files, code), review.About{}, false
+	return w, nil
 }

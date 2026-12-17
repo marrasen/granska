@@ -37,10 +37,15 @@ func MeasureGo(ctx context.Context, address string, w, live io.Writer) error {
 	if token == "" || a.settings.Folder == "" {
 		return errors.New("open a merge request of this project in the window first, so that granska has the token and the clone")
 	}
-	mr, r, err := fetchMR(ctx, base, project, iid, token, a.settings.Folder, func(string) {}, func() error { return nil })
+	l, err := newLab(base, token)
 	if err != nil {
 		return err
 	}
+	got, err := fetchMR(ctx, l, project, iid, token, a.settings.Folder, func(string) {}, func() error { return nil })
+	if err != nil {
+		return err
+	}
+	mr, r := got.mr, got.repo
 	r.Progress = nil
 	self, err := os.Executable()
 	if err != nil {

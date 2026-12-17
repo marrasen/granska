@@ -44,6 +44,7 @@ type File struct {
 type Change struct {
 	MR    model.MR
 	Files []File
+	Since bool // it is only what changed after a review, so that the MR's Base is the commit reviewed
 }
 
 // Flow is the work behind the screen.
@@ -56,8 +57,39 @@ type Flow struct {
 // key names a file by its path and content, so that it counts as viewed until the content changes.
 func key(f diff.File) string { return f.Path() + " " + f.OldBlob + " " + f.NewBlob }
 
+// Since reads what has changed in a merge request after a commit that was reviewed. What its target branch brought in
+// meanwhile is left out, save in the files that the merge request changes too.
+func Since(ctx context.Context, mr model.MR, reviewed string, from Source, keep Keeper) (*Flow, error) {
+	if err := from.Fetch(ctx, mr.Head, mr.Base, reviewed); err != nil {
+		return nil, fmt.Errorf("getting the version that you reviewed: %w", err)
+	}
+	b, err := from.Diff(ctx, mr.Base, mr.Head)
+	if err != nil {
+		return nil, err
+	}
+	all, err := diff.Parse(b)
+	if err != nil {
+		return nil, err
+	}
+	own := map[string]bool{}
+	for _, f := range all {
+		own[f.Old], own[f.New] = true, true
+	}
+	mr.Base = reviewed
+	f, err := load(ctx, mr, from, keep, func(d diff.File) bool { return own[d.Old] || own[d.New] })
+	if err != nil {
+		return nil, err
+	}
+	f.Change.Since = true
+	return f, nil
+}
+
 // Load reads a change.
 func Load(ctx context.Context, mr model.MR, from Source, keep Keeper) (*Flow, error) {
+	return load(ctx, mr, from, keep, func(diff.File) bool { return true })
+}
+
+func load(ctx context.Context, mr model.MR, from Source, keep Keeper, fits func(diff.File) bool) (*Flow, error) {
 	if mr.Base == "" || mr.Head == "" {
 		return nil, errors.New("GitLab has no diff for this merge request, perhaps as it has no commits")
 	}
@@ -72,6 +104,7 @@ func Load(ctx context.Context, mr model.MR, from Source, keep Keeper) (*Flow, er
 	if err != nil {
 		return nil, err
 	}
+	found = slices.DeleteFunc(found, func(d diff.File) bool { return !fits(d) })
 	slices.SortStableFunc(found, func(a, b diff.File) int { return compare(a.Path(), b.Path()) })
 	viewed, err := keep.Viewed(mr)
 	if err != nil {

@@ -278,6 +278,22 @@ func (r Repo) Changed(ctx context.Context, base, head string) ([]string, error) 
 	return split(b), err
 }
 
+// Commits are those that head has and base doesn't, the newest first, up to 500.
+func (r Repo) Commits(ctx context.Context, base, head string) ([]model.Commit, error) {
+	if !sha.MatchString(base) || !sha.MatchString(head) {
+		return nil, fmt.Errorf("%q and %q are not two commits' full names", base, head)
+	}
+	b, err := local(ctx, r.Dir, "log", "-z", "-n", "500", "--no-color", "--format=%H%n%aI%n%an%n%s", base+".."+head)
+	var out []model.Commit
+	for _, c := range split(b) {
+		if p := strings.SplitN(c, "\n", 4); len(p) == 4 {
+			at, _ := time.Parse(time.RFC3339, p[1])
+			out = append(out, model.Commit{SHA: p[0], At: at, Author: p[2], Title: p[3]})
+		}
+	}
+	return out, err
+}
+
 // tooLarge is the size from which a file is left out of Texts.
 const tooLarge = 4 << 20
 

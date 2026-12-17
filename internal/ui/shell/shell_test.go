@@ -33,7 +33,7 @@ func TestPlaces(t *testing.T) {
 	s.toggle(projectPane, true, u)
 	kept := marshal(s.layout)
 	if mine, other := arranged(State{Layout: []byte(kept), Mine: true}), arranged(State{Layout: []byte(kept)}); !slices.Equal(mine.Items(), s.layout.Items()) ||
-		!slices.Equal(other.Items(), []string{listPane, diffPane}) {
+		!slices.Equal(other.Items(), []string{listPane, aboutPane, diffPane}) {
 		t.Errorf("the next time come %q, and for another change %q", mine.Items(), other.Items())
 	}
 }

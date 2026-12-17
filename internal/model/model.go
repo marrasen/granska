@@ -1,7 +1,10 @@
 // Package model holds the plain values that the parts, the flows and the screens hand each other.
 package model
 
-import "unicode/utf8"
+import (
+	"time"
+	"unicode/utf8"
+)
 
 // MR is a merge request, or a change between two commits of a local repository, which has no Server.
 type MR struct {
@@ -16,6 +19,48 @@ type MR struct {
 	URL     string
 	Base    string // commits' full names
 	Head    string
+	Draft   bool
+	Updated time.Time
+	Merged  time.Time // or zero
+}
+
+// Project is a project on the server.
+type Project struct {
+	ID   int
+	Path string // such as group/app
+}
+
+// Note is something said about a merge request.
+type Note struct {
+	Author string
+	At     time.Time
+	Body   string
+}
+
+// Thread is a conversation about a merge request, or with a Path about a line of it.
+type Thread struct {
+	Path     string
+	Old      bool // the line is as it was before the change
+	Line     int  // from 0
+	Head     string
+	Resolved bool
+	Notes    []Note
+}
+
+// Commit is one commit of a change.
+type Commit struct {
+	SHA, Title, Author string
+	At                 time.Time
+}
+
+// Event is something that happened in a project.
+type Event struct {
+	At      time.Time
+	Who     string
+	What    string // such as "merged"
+	Project string
+	IID     int // of the merge request it is about, or 0
+	Title   string
 }
 
 // Place is some lines of a file as they are in a commit. Lines count from 1.

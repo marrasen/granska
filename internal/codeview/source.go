@@ -139,6 +139,7 @@ const (
 	Gap  // lines left out, which a click shows
 	Head // a file's heading
 	Note // words about a file that has no lines to show
+	Talk // a line of what was said about the code line above. N is which of the file's Talk
 )
 
 // Row is one row of the view. It holds no pointers, so a hundred thousand of them cost little.
@@ -150,6 +151,12 @@ type Row struct {
 	Op       Op
 }
 
+// Said is a line of a conversation about the code. Who begins what somebody said.
+type Said struct {
+	Who, Text string
+	Quiet     bool // as of one that is settled
+}
+
 // File is what the rows show.
 type File struct {
 	Name           string
@@ -159,6 +166,7 @@ type File struct {
 	Folded         bool // only its heading is among the rows
 	Ticked         bool // as viewed
 	Note           string
+	Talk           []Said
 	Plain          bool // a file to look things up in: its heading neither folds nor ticks
 }
 

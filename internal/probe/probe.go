@@ -131,7 +131,7 @@ func (r *report) gitlab(ctx context.Context, c *gitlab.Client, name string, iid 
 
 	// GitLab deletes the refs 14 days after a merge. The commits should still be there.
 	ms, err := c.MRs(ctx, id, url.Values{"state": {"merged"}, "per_page": {"1"}, "order_by": {"updated_at"},
-		"updated_before": {time.Now().AddDate(0, 0, -30).Format(time.RFC3339)}})
+		"updated_before": {time.Now().AddDate(0, 0, -30).Format(time.RFC3339)}}, 1)
 	switch {
 	case err != nil:
 		r.line("an old merged MR", err, "")

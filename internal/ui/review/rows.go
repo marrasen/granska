@@ -22,7 +22,7 @@ type shown struct {
 }
 
 // rows are the rows of one file.
-func rows(out []codeview.Row, at int, f review.File, s shown, newLines int) []codeview.Row {
+func rows(out []codeview.Row, at int, f review.File, s shown, newLines int, talk talks) []codeview.Row {
 	row := func(op codeview.Op, o, n int) codeview.Row {
 		return codeview.Row{File: int32(at), Old: int32(o), New: int32(n), Op: op}
 	}
@@ -32,6 +32,19 @@ func rows(out []codeview.Row, at int, f review.File, s shown, newLines int) []co
 	}
 	if f.Note != "" {
 		return append(out, row(codeview.Note, -1, -1))
+	}
+	// said puts what was said about a line under it. Under a gap it says first which line it was.
+	said := func(o, n int, hidden bool) {
+		for _, t := range talk[line{n >= 0, max(n, o)}] {
+			if !hidden {
+				t[0]++
+			}
+			for i := t[0]; i < t[1]; i++ {
+				r := row(codeview.Talk, o, n)
+				r.N = i
+				out = append(out, r)
+			}
+		}
 	}
 	o, n := 0, 0
 	same := func(k, to int) { // the lines before hunk k, up to new line to
@@ -52,33 +65,35 @@ func rows(out []codeview.Row, at int, f review.File, s shown, newLines int) []co
 				r := row(codeview.Gap, o+i, n+i)
 				r.N = int32(hidden)
 				out = append(out, r)
+				for k := 0; k < hidden && len(talk) > 0; k++ {
+					said(-1, n+i+k, true)
+				}
 				i += hidden - 1
 				continue
 			}
 			out = append(out, row(codeview.Same, o+i, n+i))
+			said(-1, n+i, false)
 		}
 		o, n = o+count, n+count
 	}
+	var was, now []int // the rows of a hunk's lines
 	for k, h := range f.Hunks {
 		same(k, h.NewFrom)
-		gone, came := h.OldTo-h.OldFrom, h.NewTo-h.NewFrom
-		pairs := min(gone, came)
-		if gone >= 1<<15 {
-			pairs = 0
+		was, now = was[:0], now[:0]
+		for i := h.OldFrom; i < h.OldTo; i++ {
+			was = append(was, len(out))
+			out = append(out, row(codeview.Del, i, -1))
+			said(i, -1, false)
 		}
-		for i := range gone {
-			r := row(codeview.Del, h.OldFrom+i, -1)
-			if i < pairs {
-				r.Pair = int16(gone)
-			}
-			out = append(out, r)
+		for i := h.NewFrom; i < h.NewTo; i++ {
+			now = append(now, len(out))
+			out = append(out, row(codeview.Add, -1, i))
+			said(-1, i, false)
 		}
-		for i := range came {
-			r := row(codeview.Add, -1, h.NewFrom+i)
-			if i < pairs {
-				r.Pair = int16(-gone)
+		for i := range min(len(was), len(now)) {
+			if by := now[i] - was[i]; by < 1<<15 {
+				out[was[i]].Pair, out[now[i]].Pair = int16(by), int16(-by)
 			}
-			out = append(out, r)
 		}
 		o, n = h.OldTo, h.NewTo
 	}
@@ -87,6 +102,16 @@ func rows(out []codeview.Row, at int, f review.File, s shown, newLines int) []co
 	}
 	return out
 }
+
+// line is a line of one side of a file, and talks the lines of conversation about each, from and up to which of the file's.
+// The first of them only says where the line is.
+type (
+	line struct {
+		now bool // after the change
+		n   int
+	}
+	talks map[line][][2]int32
+)
 
 // before is the hunk that a gap starting at new line n stands before.
 func before(f review.File, n int) int {
