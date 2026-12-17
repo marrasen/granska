@@ -4,7 +4,7 @@ A native app for reviewing GitLab merge requests. Read the diff, ctrl+click into
 the MR as reviewed by hand, also after it has merged. Built in Go on [gunim](https://github.com/marrasen/gunim).
 "granska" is Swedish for "to review" and a working name.
 
-Status, 2026-12-17: steps 1 to 5 are written. **Used on the laptop with the real GitLab:** opening an MR, reading its diff, and
+Status, 2026-12-17: steps 1 to 5 are written, and step 6, the help window, is next. **Used on the laptop with the real GitLab:** opening an MR, reading its diff, and
 looking things up in Go. **Not yet:** the tabs, TypeScript and PHP, search, the list of MRs, the mark, and asking an AI. Those have
 been used in a window on the server, against a made-up GitLab and the real `claude`.
 
@@ -322,7 +322,13 @@ replace the detour through GoLand.
 **5. Ask** (written). The chat panel, and *Open in T3 Code*.
 *Done when:* you ask about a selection and follow a link in the answer without touching the mouse.
 
-That is version 1, about 16,500 lines. Then: GitHub repo and CI, replying to threads and line comments, peeking
+**6. Help** (300). A help window, opened with `F1`, `?` or a button on every screen. It has two parts: every shortcut, with those for the screen
+you are on first and a field to filter them, and short how-tos: reviewing an MR from the list to the mark, looking things up, the
+tabs, asking Claude, handing a question to a T3 Code thread, and what the token needs. The shortcuts are listed in one place in the code, which
+the help and the buttons' tips both read, so the help can't fall behind.
+*Done when:* you find out how to ask Claude about some lines from the app alone.
+
+That is version 1, about 16,800 lines. Then: GitHub repo and CI, replying to threads and line comments, peeking
 at a definition between the lines, implementations and callers, approve on open MRs.
 
 Cut for good unless you miss it: tabs in windows of their own, completion and rename, merging, automatic AI review.
