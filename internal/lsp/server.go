@@ -35,7 +35,8 @@ func Start(ctx context.Context, s proc.Spec, root string) (*Server, error) {
 		"rootUri":          URI(root),
 		"workspaceFolders": []any{map[string]string{"uri": URI(root), "name": filepath.Base(root)}},
 		"capabilities": map[string]any{
-			"workspace": map[string]any{"configuration": true, "workspaceFolders": true},
+			"workspace":    map[string]any{"configuration": true, "workspaceFolders": true},
+			"textDocument": map[string]any{"hover": map[string]any{"contentFormat": []string{"markdown", "plaintext"}}},
 		},
 	}, nil)
 	if err == nil {

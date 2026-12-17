@@ -42,6 +42,20 @@ type Point struct {
 	Line, Col, Len int
 }
 
+// Symbol is something that a file declares, found by how the line looks and not by what it means.
+type Symbol struct {
+	Name      string
+	Path      string // in the repository
+	Line, Col int    // from 0, Col in bytes
+	Type      bool   // a type, a class or an interface
+}
+
+// Match is a place where a text was found.
+type Match struct {
+	At   Spot
+	Text string // the line's
+}
+
 // Units is the UTF-16 column of byte col in line, and Bytes the way back.
 func Units(line string, col int) int {
 	n := 0

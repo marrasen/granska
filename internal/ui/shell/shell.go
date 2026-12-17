@@ -47,6 +47,7 @@ const (
 	listPane    = "files"
 	projectPane = "project"
 	usesPane    = "uses"
+	searchPane  = "search"
 )
 
 // paneOf names the pane of a spot's file: each file has one as it is now, and one as it was before the change.
@@ -72,8 +73,8 @@ func reads(pane string) bool { return pane == diffPane || strings.Contains(pane,
 // Shell holds the panes.
 //
 // Keys: Alt+Left and Alt+Right, or a mouse's side buttons, go back and forward through the places read. Ctrl+P finds a file
-// by name, Ctrl+W closes the tab, and s puts it beside the others, or back with them. Alt+1, Alt+2 and Alt+3 show the
-// project, the changed files and the usages, or put them away. Ctrl+Page Up and Ctrl+Page Down go through the tabs, and
+// by name and Ctrl+T anything declared, Ctrl+Shift+F finds a text in all files, Ctrl+W closes the tab, and s puts it beside the others, or back with them. Alt+1 to Alt+4 show the
+// project, the changed files, the usages and the search, or put them away. Ctrl+Page Up and Ctrl+Page Down go through the tabs, and
 // Ctrl+Tab through the panes.
 type Shell struct {
 	kit.Page
@@ -85,6 +86,8 @@ type Shell struct {
 	diff  *review.Diff
 	tree  *project.Pane
 	uses  *code.Uses
+	found *code.Uses
+	steps *code.Uses // the list that j and k go through: the one filled last
 	files map[string]*code.Pane
 	homes map[string]home // where panes put away stood
 
@@ -96,6 +99,7 @@ type Shell struct {
 	back, forward *widget.IconButton
 	toasts        *widget.Toasts
 	palette       *widget.Palette
+	names         *code.Finder
 }
 
 // New makes the shell.
@@ -118,8 +122,10 @@ func New(st State) *Shell {
 	}
 	s.tree = project.New(touched)
 	s.tree.OnPick = func(path string, u *gunim.UI) { s.jump(paneOf(model.Spot{Path: path}), nil, u) }
-	s.uses = code.NewUses()
-	s.uses.OnPick = func(at model.Spot, u *gunim.UI) { s.jump(paneOf(at), &at, u) }
+	s.uses, s.found, s.names = code.NewUses(), code.NewSearch(), code.NewFinder()
+	s.steps = s.uses
+	there := func(at model.Spot, u *gunim.UI) { s.jump(paneOf(at), &at, u) }
+	s.uses.OnPick, s.found.OnPick, s.names.OnPick = there, there, there
 
 	s.dock.Content, s.dock.Face, s.dock.OnChange = s.pane, s.face, s.changed
 	s.dock.Keys, s.dock.Maximize = true, true
@@ -161,7 +167,8 @@ func (s *Shell) header() gunim.Node {
 	words := widget.Column(title, about)
 	words.Gap = theme.Fixed[float32](2)
 	tools := widget.Row(button(icon.FolderTree, "Project (Alt+1)", toggles(projectPane)), button(icon.GitCompare, "Changed files (Alt+2)", toggles(listPane)),
-		button(icon.Search, "Go to a file (Ctrl+P)", func(u *gunim.UI) gunim.Intent { s.find(u); return nil }))
+		button(icon.Search, "Go to a file (Ctrl+P)", func(u *gunim.UI) gunim.Intent { s.find(u); return nil }),
+		button(icon.TextSearch, "Find in all files (Ctrl+Shift+F)", func(u *gunim.UI) gunim.Intent { s.search(u); return nil }))
 	if mr.URL != "" {
 		tools = widget.Row(tools, button(icon.ExternalLink, "Open in GitLab", widget.Sends(Browse{})))
 	}
@@ -190,6 +197,8 @@ func (s *Shell) pane(id string) gunim.Node {
 		return s.tree
 	case usesPane:
 		return s.uses
+	case searchPane:
+		return s.found
 	}
 	return s.file(id)
 }
@@ -198,7 +207,7 @@ func (s *Shell) file(id string) *code.Pane {
 	p := s.files[id]
 	if at, ok := fileOf(id); ok && p == nil {
 		p = code.NewPane(id, at)
-		p.Tell, p.Step = s.tell, s.uses.Step
+		p.Tell, p.Step = s.tell, func(forward bool, u *gunim.UI) { s.steps.Step(forward, u) }
 		p.Other = func(at model.Spot, u *gunim.UI) {
 			if !s.diff.Holds(at) {
 				s.tell(kit.Told{Title: "The change doesn't touch this file", Kind: widget.ToastInfo}, u)
@@ -222,6 +231,9 @@ func (s *Shell) face(n *dock.Node) dock.Face {
 		return dock.Face{Title: "Project", Icon: icon.FolderTree, Closable: true}
 	case usesPane:
 		return dock.Face{Title: "Usages", Icon: icon.ListTree, Closable: true}
+	}
+	if n.ID == searchPane {
+		return dock.Face{Title: "Search", Icon: icon.TextSearch, Closable: true}
 	}
 	at, _ := fileOf(n.ID)
 	name := code.Name(at)
@@ -262,6 +274,9 @@ func (s *Shell) find(u *gunim.UI) {
 	s.palette.Open(s, geom.Rc(0, 90, at.Size().W, 0), u)
 }
 
+// search shows the search, ready to type in.
+func (s *Shell) search(u *gunim.UI) { s.show(searchPane, nil, u) }
+
 // list takes the project's files.
 func (s *Shell) list(f project.Files, u *gunim.UI) {
 	s.tree.Set(f, u)
@@ -298,7 +313,7 @@ func (s *Shell) list(f project.Files, u *gunim.UI) {
 // keys are the shell's own. Panes leave them alone, and it leaves theirs.
 func (s *Shell) keys(e input.KeyPress, u *gunim.UI) bool {
 	ctrl, alt := e.Mods.Has(input.ModControl), e.Mods.Has(input.ModAlt)
-	panel := map[input.Key]string{input.Key1: projectPane, input.Key2: listPane, input.Key3: usesPane}[e.Key]
+	panel := map[input.Key]string{input.Key1: projectPane, input.Key2: listPane, input.Key3: usesPane, input.Key4: searchPane}[e.Key]
 	switch {
 	case ctrl && alt: // AltGr types letters
 		return false
@@ -308,6 +323,11 @@ func (s *Shell) keys(e input.KeyPress, u *gunim.UI) bool {
 		s.toggle(panel, s.dock.Active() == panel, u)
 	case ctrl && e.Key == input.KeyP:
 		s.find(u)
+	case ctrl && e.Key == input.KeyT:
+		at, _ := u.Bounds(s)
+		s.names.Open(s, geom.Rc(0, 90, at.Size().W, 0), u)
+	case ctrl && e.Key == input.KeyF && e.Mods.Has(input.ModShift):
+		s.search(u)
 	case ctrl && (e.Key == input.KeyW || e.Key == input.KeyF4):
 		s.close(s.dock.Active(), u)
 	case !ctrl && !alt && e.Key == input.KeyS && reads(s.dock.Active()) && !u.FocusTakesText():
@@ -358,6 +378,11 @@ func Register(w *gunim.Window) {
 	})
 	gunim.RegisterPatch(w, name, func(s *Shell, g Goto, u *gunim.UI) { s.jump(paneOf(g.At), &g.At, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, l code.Listed, u *gunim.UI) {
+		if s.steps = s.uses; l.Found() {
+			s.steps = s.found
+			s.found.Set(l.Uses, u)
+			return
+		}
 		s.uses.Set(l.Uses, u)
 		s.show(usesPane, nil, u)
 	})
@@ -375,6 +400,7 @@ func Register(w *gunim.Window) {
 	})
 	gunim.RegisterPatch(w, name, func(s *Shell, c review.Coloured, u *gunim.UI) { s.diff.SetColours(c, u) })
 	gunim.RegisterPatch(w, name, (*Shell).list)
+	gunim.RegisterPatch(w, name, func(s *Shell, n code.Names, u *gunim.UI) { s.names.Set(n, u) })
 	gunim.RegisterPatch(w, name, (*Shell).tell)
 	gunim.RegisterPatch(w, name, func(s *Shell, b kit.Busy, _ *gunim.UI) { s.busy.Text = b.Words })
 }

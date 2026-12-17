@@ -47,16 +47,16 @@ var languages = []language{
 		name: "TypeScript", ends: []string{".tsx", ".ts"}, roots: []string{"tsconfig.json", "package.json"},
 		name1: []*regexp.Regexp{regexp.MustCompile(`<([A-Z]\w+)[\s/>]`), regexp.MustCompile(`\b(use[A-Z]\w+)\(`), regexp.MustCompile(`= ([a-z]\w+)\(`)},
 		start: func(ctx context.Context, d servers.Dir, _ string) (proc.Spec, error) {
-			bin, err := d.TypeScript(ctx)
-			return proc.Spec{Kind: proc.Server, Path: bin, Args: []string{"--lsp", "--stdio"}}, err
+			s := d.TypeScript()
+			return s.Spec, s.Get(ctx, nil)
 		},
 	},
 	{
 		name: "PHP", ends: []string{".php"}, roots: []string{"composer.json"},
 		name1: []*regexp.Regexp{regexp.MustCompile(`\$this->(\w+)\(`), regexp.MustCompile(`\bnew ([A-Z]\w+)`), regexp.MustCompile(`\b([A-Z]\w+)::`)},
 		start: func(ctx context.Context, d servers.Dir, _ string) (proc.Spec, error) {
-			bin, err := d.PHPantom(ctx)
-			return proc.Spec{Kind: proc.Server, Path: bin}, err
+			s := d.PHPantom()
+			return s.Spec, s.Get(ctx, nil)
 		},
 	},
 }

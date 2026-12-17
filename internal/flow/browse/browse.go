@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -24,21 +25,35 @@ type Server interface {
 	Stop()
 }
 
+// Engine names a language server: the family of languages it knows, and the folder it runs in.
+type Engine struct{ Language, Root string }
+
 // World is what the flow needs from outside.
 type World interface {
 	// Checkout puts a commit's files in a folder, if they aren't there, and returns it.
 	Checkout(ctx context.Context, commit string, old bool) (string, error)
-	// Start starts the server for a file in a checkout, or returns ErrLanguage.
-	Start(ctx context.Context, dir, file string) (Server, error)
+	// Engine is the server for a file in a checkout. One with no Language knows nothing of such a file.
+	Engine(dir, file string) Engine
+	// Start starts a server for a file, or returns [Absent].
+	Start(ctx context.Context, dir string, e Engine, file string) (Server, error)
+	// Install downloads the server for a language.
+	Install(ctx context.Context, language string, say func(string)) error
 	// Fetch downloads the packages that a file's project needs.
 	Fetch(ctx context.Context, dir, file string, say func(string)) error
 	Texts(ctx context.Context, commit string, files []string) ([][]byte, error)
 	Files(ctx context.Context, commit string) ([]string, error)
+	// Lend has the checkouts use the packages installed in a checkout of the user's, and Lent reports whether they do.
+	Lend(ctx context.Context, from string) error
+	Lent() bool
+	// Symbols are what a commit's files declare, by how their lines look.
+	Symbols(ctx context.Context, commit string) ([]model.Symbol, error)
+	// Search finds a text, in up to most places.
+	Search(ctx context.Context, commit, text string, most int) (found []model.Match, more bool, err error)
 	Read(file string) ([]byte, error)
 }
 
 // ErrLanguage is the answer for a file in a language that can't be looked things up in.
-var ErrLanguage = errors.New("granska can only look things up in Go code so far")
+var ErrLanguage = errors.New("granska can look things up in Go, TypeScript, JavaScript and PHP, and this is none of them")
 
 // ErrNothing is the answer where there is no name, or none that leads anywhere.
 var ErrNothing = errors.New("nothing to go to here")
@@ -51,6 +66,20 @@ func (m *Missing) Error() string {
 		return "The code needs packages that aren't on this computer: " + some(m.Packages)
 	}
 	return "Go can't find " + some(m.Lost) + ". A download won't help. It may be generated code that isn't checked in, or missing from go.mod or go.sum"
+}
+
+// Absent is the answer where the language's server has not been downloaded yet.
+type Absent struct{ Language, Name, Size string }
+
+func (a *Absent) Error() string {
+	return "With " + a.Name + " granska finds the right one. It is " + a.Size + ", and downloaded once"
+}
+
+// Unpacked is the answer where a name may come from a package, and no packages are in granska's copy of the project.
+type Unpacked struct{ Name string }
+
+func (u *Unpacked) Error() string {
+	return u.Name + " may be in one. If you have them installed in a checkout of your own, granska can use those"
 }
 
 // some are the first of a list.
@@ -68,12 +97,33 @@ type Use struct {
 	Changed bool // the change touched this line
 }
 
-// Uses is the answer to where a name is used.
+// Kind says what a list of places is of.
+type Kind int
+
+// The kinds of list.
+const (
+	Used     Kind = iota // where a name is used
+	Declared             // where a name may be declared
+	Found                // where a text was found
+)
+
+// Uses is a list of places.
 type Uses struct {
-	Of      string
+	Kind    Kind
+	Of      string // the name or the text
+	ByName  bool   // found by the name alone, so that other things of the same name are among them
 	List    []Use
-	Total   int // may be more than are listed
+	Total   int  // may be more than are listed
+	More    bool // and there are more than Total
 	Missing Missing
+}
+
+// Answer is where a name leads: to a spot, or else to a list of places.
+type Answer struct {
+	To     model.Spot
+	Uses   *Uses
+	ByName bool  // found by the name alone, so it is the best guess
+	Why    error // why there is nothing better than a guess, when granska can tell
 }
 
 // File is a file to show, as it is before the change or after it, or of a library. It isn't changed once made.
@@ -92,7 +142,7 @@ type Flow struct {
 
 	mu      sync.Mutex
 	dirs    [2]string // the checkouts: after the change, and before
-	servers [2]Server
+	servers map[seat]Server
 	idle    *time.Timer
 	last    string // the project's file looked up from last
 	lastOld bool
@@ -101,10 +151,21 @@ type Flow struct {
 
 	reading sync.Mutex // apart from the other, as a file must open also while a lookup takes its time
 	texts   map[string]string
+
+	indexing sync.Mutex // and an index takes its time too
+	symbols  [2][]model.Symbol
+	files1   [2][]string
 }
 
-// offer is what a download is to bring, and the file that needs it.
+// seat is a server's place among those that run.
+type seat struct {
+	old bool
+	Engine
+}
+
+// offer is what a download is to bring: a language's server, or packages, and the file that needs them.
 type offer struct {
+	language  string
 	dir, file string
 	packages  []string
 }
@@ -126,7 +187,7 @@ func (f *Flow) sort(m *Missing) {
 
 // New makes the flow for a change.
 func New(mr model.MR, files []diff.File, w World) *Flow {
-	return &Flow{mr: mr, files: files, world: w, texts: map[string]string{}, tried: map[string]bool{}}
+	return &Flow{mr: mr, files: files, world: w, texts: map[string]string{}, tried: map[string]bool{}, servers: map[seat]Server{}}
 }
 
 // rest is how long a server may be idle before it is stopped, as it holds much memory.
@@ -148,6 +209,9 @@ func (f *Flow) commit(old bool) string {
 	}
 	return f.mr.Head
 }
+
+// Knows reports whether names in a file can be looked up.
+func (f *Flow) Knows(file string) bool { return f.world.Engine("", file).Language != "" }
 
 // Prepare makes the checkout before it is asked for, so that the first jump is sooner.
 func (f *Flow) Prepare(ctx context.Context) error {
@@ -184,13 +248,28 @@ func (f *Flow) ask(ctx context.Context, at model.Spot, question func(Server, mod
 		p.File = filepath.Join(dir, filepath.FromSlash(at.Path))
 		f.last, f.lastOld = p.File, at.Old
 	}
-	i := side(at.Old)
+	i := seat{at.Old, f.world.Engine(dir, p.File)}
+	if i.Language == "" {
+		return ErrLanguage
+	}
+	if at.Outside { // the server that led there knows of it
+		i.Root = dir
+		for k := range f.servers {
+			if k.old == at.Old && k.Language == i.Language {
+				i = k
+			}
+		}
+	}
 	for again := true; ; again = false {
 		if f.servers[i] == nil {
-			if f.servers[i], err = f.world.Start(ctx, dir, p.File); err != nil {
-				f.servers[i] = nil
+			s, err := f.world.Start(ctx, dir, i.Engine, p.File)
+			if a := (*Absent)(nil); errors.As(err, &a) {
+				f.offer = offer{language: a.Language}
+			}
+			if err != nil {
 				return err
 			}
+			f.servers[i] = s
 		}
 		err = question(f.servers[i], p)
 		if f.idle != nil {
@@ -201,7 +280,7 @@ func (f *Flow) ask(ctx context.Context, at model.Spot, question func(Server, mod
 			return err
 		}
 		f.servers[i].Stop()
-		f.servers[i] = nil
+		delete(f.servers, i)
 		if !again {
 			return err
 		}
@@ -213,10 +292,8 @@ func (f *Flow) Close() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i, s := range f.servers {
-		if s != nil {
-			s.Stop()
-			f.servers[i] = nil
-		}
+		s.Stop()
+		delete(f.servers, i)
 	}
 }
 
@@ -281,31 +358,57 @@ func inBytes(s model.Spot, l string) model.Spot {
 	return s
 }
 
-// Follow finds where the name at a spot is declared. At the declaration itself it finds the usages instead.
-func (f *Flow) Follow(ctx context.Context, from model.Spot, name string) (to model.Spot, uses *Uses, err error) {
+// Follow finds where the name at a spot is declared. At the declaration itself it finds the usages instead. Where no server
+// can tell, the name alone gives a guess.
+func (f *Flow) Follow(ctx context.Context, from model.Spot, name string) (Answer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var found []model.Point
-	err = f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, err = s.Definition(ctx, p); return err })
+	err := f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, err = s.Definition(ctx, p); return err })
 	if m := (*Missing)(nil); errors.As(err, &m) {
 		f.sort(m)
+		return Answer{}, err
 	}
-	if err != nil {
-		return to, nil, err
+	if ctx.Err() != nil {
+		return Answer{}, ctx.Err()
 	}
-	if len(found) == 0 {
-		return to, nil, ErrNothing
+	at := from // where the name comes from as far as is known
+	if err == nil && len(found) > 0 {
+		to := f.spot(found[0], from.Old)
+		text, err := f.text(ctx, to)
+		if err != nil {
+			return Answer{}, err
+		}
+		to = inBytes(to, line(text, to.Line))
+		if to.Path != from.Path || to.Outside || !imports(text, to.Line) {
+			if to.Path == from.Path && to.Line == from.Line && from.Col >= to.Col && from.Col <= to.Col+to.Len {
+				uses, err := f.usages(ctx, from, name)
+				return Answer{Uses: uses}, err
+			}
+			return Answer{To: to}, nil
+		}
+		at = to
 	}
-	to = f.spot(found[0], from.Old)
-	text, err := f.text(ctx, to)
-	if err != nil {
-		return to, nil, err
+	if err == nil {
+		err = ErrNothing
 	}
-	to = inBytes(to, line(text, to.Line))
-	if to.Path == from.Path && to.Line == from.Line && from.Col >= to.Col && from.Col <= to.Col+to.Len {
-		uses, err = f.usages(ctx, from, name)
+	a, ok, err2 := f.guess(ctx, at, from, name)
+	switch {
+	case err2 != nil:
+		return Answer{}, err2
+	case !ok && errors.Is(err, ErrNothing) && !f.world.Lent() && f.world.Engine("", from.Path).Language != "go":
+		err = &Unpacked{name}
 	}
-	return to, uses, err
+	switch {
+	case !ok && at != from: // the import is all there is
+		return Answer{To: at, Why: err}, nil
+	case !ok:
+		return Answer{}, err
+	}
+	if !errors.Is(err, ErrNothing) && !errors.Is(err, ErrLanguage) {
+		a.Why = err
+	}
+	return a, nil
 }
 
 // Usages finds where the name at a spot is used.
@@ -321,6 +424,9 @@ func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (*Uses,
 	err := f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, missing, err = s.Usages(ctx, p); return err })
 	if m := (*Missing)(nil); errors.As(err, &m) {
 		f.sort(m)
+	}
+	if errors.Is(err, ErrLanguage) || errors.As(err, new(*Absent)) {
+		return f.named(ctx, from, name)
 	}
 	if err != nil {
 		return nil, err
@@ -365,11 +471,19 @@ func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (*Uses,
 			s.At = inBytes(s.At, l[s.At.Line])
 			s.Line = strings.TrimSpace(l[s.At.Line])
 		}
-		for _, r := range f.changed(s.At) {
-			s.Changed = s.Changed || s.At.Line >= r[0] && s.At.Line < r[1]
-		}
+		s.Changed = f.touched(s.At)
 	}
 	return u, nil
+}
+
+// touched reports whether the change touched a spot's line.
+func (f *Flow) touched(at model.Spot) bool {
+	for _, r := range f.changed(at) {
+		if at.Line >= r[0] && at.Line < r[1] {
+			return true
+		}
+	}
+	return false
 }
 
 // Open reads a file to show.
@@ -417,13 +531,19 @@ func (f *Flow) Hover(ctx context.Context, at model.Spot) (code, doc string, err 
 	if err := f.ask(ctx, at, func(s Server, p model.Point) (err error) { text, err = s.Hover(ctx, p); return err }); err != nil {
 		return "", "", err
 	}
-	if rest, ok := strings.CutPrefix(text, "```"); ok {
-		_, rest, _ = strings.Cut(rest, "\n")
-		code, doc, _ = strings.Cut(rest, "\n```")
-		return fold(code), strings.TrimSpace(doc), nil
+	before, rest, ok := strings.Cut("\n"+text, "\n```")
+	if !ok {
+		return "", strings.TrimSpace(text), nil
 	}
-	return "", strings.TrimSpace(text), nil
+	_, rest, _ = strings.Cut(rest, "\n")
+	code, doc, _ = strings.Cut(rest, "\n```")
+	code = strings.TrimSpace(strings.TrimPrefix(code, "<?php"))
+	doc = tag.ReplaceAllString(doc, "$1")
+	return fold(code), strings.TrimSpace(strings.TrimSpace(before) + "\n\n" + strings.TrimSpace(doc)), nil
 }
+
+// tag is a word such as @param as TypeScript writes it in Markdown.
+var tag = regexp.MustCompile(`\*(@\w+)\*`)
 
 // fold breaks lines of code that are too long for a card, after a comma where there is one.
 func fold(code string) string {
@@ -445,11 +565,23 @@ func fold(code string) string {
 	return strings.Join(out, "\n")
 }
 
-// Fetch downloads the packages last said to be missing. The servers start anew, to see them.
+// Lend has the code use the packages installed in a checkout of the user's. The servers start anew, to see them.
+func (f *Flow) Lend(ctx context.Context, from string) error {
+	if err := f.world.Lend(ctx, from); err != nil {
+		return err
+	}
+	f.Close()
+	return nil
+}
+
+// Fetch downloads the server or the packages last said to be missing. The servers start anew, to see packages.
 func (f *Flow) Fetch(ctx context.Context, say func(string)) error {
 	f.mu.Lock()
 	o := f.offer
 	f.mu.Unlock()
+	if o.language != "" {
+		return f.world.Install(ctx, o.language, say)
+	}
 	if o.file == "" {
 		return ErrNothing
 	}
@@ -471,9 +603,9 @@ func Name(s model.Spot) string {
 		return s.Path
 	}
 	p := filepath.ToSlash(s.Path)
-	for _, before := range []string{"/pkg/mod/", "/src/"} {
-		if _, after, ok := strings.Cut(p, before); ok {
-			return after
+	for _, before := range []string{"/pkg/mod/", "/node_modules/", "/vendor/", "/src/"} {
+		if i := strings.LastIndex(p, before); i >= 0 {
+			return p[i+len(before):]
 		}
 	}
 	return p

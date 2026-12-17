@@ -135,7 +135,7 @@ func (a *app) load(ctx context.Context, mr model.MR, r repo.Repo) (work, error) 
 	if err != nil {
 		return work{}, err
 	}
-	w, err := newWorld(ctx, mr, r)
+	w, err := newWorld(ctx, mr, r, a.store.Lender(mr))
 	if err != nil {
 		return work{}, err
 	}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/marrasen/granska/internal/codeview"
 	"github.com/marrasen/granska/internal/flow/browse"
@@ -19,35 +20,79 @@ import (
 	"github.com/marrasen/gunim/widget"
 )
 
-// Listed answers [kit.Usages].
-type Listed struct{ *browse.Uses }
+type (
+	// Listed answers [kit.Usages] and [Find].
+	Listed struct{ *browse.Uses }
+	// Find asks where a text is in the project.
+	Find struct{ Text string }
+)
 
-// Uses lists where a name is used. A click, Enter, or j and k go there.
+// Found reports whether the list answers [Find].
+func (l Listed) Found() bool { return l.Kind == browse.Found }
+
+// Uses lists places, such as where a name is used. A click, Enter, or j and k go there.
 type Uses struct {
 	*kit.Pane
 	OnPick func(at model.Spot, u *gunim.UI)
+	Field  *widget.TextField // for the text to find, in the list made by NewSearch
 
 	uses  *browse.Uses
-	at    int             // the usage gone to last, or -1
+	at    int             // the place gone to last, or -1
 	shut  map[string]bool // files shut in the list
 	tree  *widget.Tree
 	count *widget.Label
-	short *widget.Label // says that the list may lack some
+	short *widget.Label // says that the list may lack some, or have too many
 	fold  *widget.Fold  // round it, shut while it has nothing to say
+	asked func()        // stops what would ask for the text being typed
 }
 
 // NewUses makes an empty list.
-func NewUses() *Uses {
-	s := &Uses{at: -1, tree: widget.NewTree(), count: label("Press u on a name to list where it is used", true), short: label("", true)}
+func NewUses() *Uses { return newUses("Press u on a name to list where it is used", nil) }
+
+// NewSearch makes a list of where the text typed in its field is found.
+func NewSearch() *Uses {
+	s := newUses("Capitals count only if you type some", widget.NewTextField())
+	s.Field.Placeholder, s.Field.Icon, s.Field.Clearable = "Find in all files", icon.Search, true
+	s.Field.OnChange = func(text string, u *gunim.UI) gunim.Intent {
+		s.asked()
+		if len(strings.TrimSpace(text)) > 1 {
+			s.asked = u.After(typing, func(u *gunim.UI) { u.Send(s, Find{text}) })
+		}
+		return nil
+	}
+	s.Field.OnCommit = func(string, *gunim.UI) gunim.Intent { return nil }
+	s.Field.Keys = func(e input.KeyPress, u *gunim.UI) bool {
+		switch e.Key {
+		case input.KeyEnter:
+			s.Step(!e.Mods.Has(input.ModShift), u)
+		case input.KeyDown:
+			u.Focus(s.tree)
+		default:
+			return false
+		}
+		return true
+	}
+	return s
+}
+
+// typing is how long the search waits for another letter.
+const typing = 150 * time.Millisecond
+
+func newUses(words string, field *widget.TextField) *Uses {
+	s := &Uses{Field: field, at: -1, tree: widget.NewTree(), count: label(words, true), short: label("", true), asked: func() {}}
 	s.short.MaxLines = 3
 	s.tree.Item, s.tree.OnActivate = s.item, s.pick
 	s.fold = widget.NewFold(s.short, false)
 	about := widget.Column(s.count, s.fold)
+	if field != nil {
+		about = widget.Column(field, pad(s.count), s.fold)
+		about.Cross = widget.CrossStretch
+	}
 	about.Gap = theme.Fixed[float32](0)
 	top := widget.NewBox(about)
 	top.Padding = theme.Fixed(geom.Insets{Left: 14, Right: 12, Top: 8, Bottom: 6})
 	s.Pane = kit.NewPane(s.tree, top, func(e input.KeyPress, u *gunim.UI) bool {
-		if e.Key != input.KeyJ && e.Key != input.KeyK || e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModAlt) {
+		if e.Key != input.KeyJ && e.Key != input.KeyK || e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModAlt) || u.FocusTakesText() {
 			return false
 		}
 		s.Step(e.Key == input.KeyJ, u)
@@ -56,8 +101,17 @@ func NewUses() *Uses {
 	return s
 }
 
-// Set shows other usages.
+func pad(n gunim.Node) gunim.Node {
+	b := widget.NewBox(n)
+	b.Padding = theme.Fixed(geom.Insets{Top: 8})
+	return b
+}
+
+// Set shows other places.
 func (s *Uses) Set(uses *browse.Uses, u *gunim.UI) {
+	if s.Field != nil && s.Field.Text() != uses.Of {
+		return // another text has been typed since
+	}
 	s.uses, s.at, s.shut = uses, -1, map[string]bool{}
 	files := 0
 	for i, x := range uses.List {
@@ -66,16 +120,36 @@ func (s *Uses) Set(uses *browse.Uses, u *gunim.UI) {
 		}
 	}
 	s.count.Color = widget.Ink
-	s.count.Text = fmt.Sprintf("%s is used in %s, in %s", uses.Of, count(uses.Total, "place"), count(files, "file"))
+	places := count(uses.Total, "place")
+	if uses.More {
+		places = fmt.Sprintf("more than %d places", uses.Total)
+	}
+	switch {
+	case uses.Kind == browse.Declared:
+		s.count.Text = fmt.Sprintf("%s declare something called %s", count(uses.Total, "place"), uses.Of)
+	case uses.Kind == browse.Found && uses.Total == 0:
+		s.count.Text = "It is nowhere in the project"
+	case uses.Kind == browse.Found:
+		s.count.Text = fmt.Sprintf("%s in %s", places, count(files, "file"))
+	default:
+		s.count.Text = fmt.Sprintf("%s is used in %s, in %s", uses.Of, places, count(files, "file"))
+	}
 	if uses.Total > len(uses.List) {
-		s.count.Text = fmt.Sprintf("%s is used in %d places. The first %d:", uses.Of, uses.Total, len(uses.List))
+		s.count.Text = fmt.Sprintf("%s. The first %d:", strings.TrimSuffix(s.count.Text, ", in "+count(files, "file")), len(uses.List))
 	}
 	m := uses.Missing
 	lacks := len(m.Packages)+len(m.Lost) > 0
-	if s.fold.SetOpen(lacks, u); lacks { // in the past, as the list still stands after a download
+	switch {
+	case lacks: // in the past, as the list still stands after a download
 		s.short.Text = fmt.Sprintf("There may be more: %s not found, such as %s", count(len(m.Packages)+len(m.Lost), "package"), slices.Concat(m.Packages, m.Lost)[0])
+	case uses.ByName:
+		s.short.Text = "Found by the name alone, so something else of that name may be among them"
 	}
+	s.fold.SetOpen(lacks || uses.ByName, u)
 	s.keys(u)
+	if len(uses.List) == 0 {
+		return
+	}
 	if _, shown := u.Bounds(s.tree); shown {
 		s.tree.SetCursor("f0", u) // to the top
 	}

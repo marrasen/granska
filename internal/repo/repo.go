@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/proc"
 )
 
@@ -332,6 +333,60 @@ func (r Repo) Texts(ctx context.Context, commit string, files []string) ([][]byt
 		out = append(out, b[:size])
 	}
 	return out, nil
+}
+
+// Grep finds a text in a commit's files: up to most places, and whether there are more. Capitals count only if the text has
+// some. Files that aren't text are left out.
+func (r Repo) Grep(ctx context.Context, commit, text string, most int) (found []model.Match, more bool, err error) {
+	if !sha.MatchString(commit) {
+		return nil, false, fmt.Errorf("%q is not a commit's full name", commit)
+	}
+	args := append(append([]string{}, safe...), "grep", "-n", "--column", "-I", "-F", "-z", "--no-color", "--full-name")
+	if strings.ToLower(text) == text {
+		args = append(args, "-i")
+	}
+	p, err := proc.Start(ctx, proc.Spec{Kind: proc.GitLocal, Dir: r.Dir, Path: "git", Args: append(args, "-e", text, commit, "--")})
+	if err != nil {
+		return nil, false, err
+	}
+	defer p.Stop()
+	stop := context.AfterFunc(ctx, p.Stop)
+	defer stop()
+	in := bufio.NewReaderSize(p.Out, 1<<16)
+	for {
+		// Each is the commit, a colon and the path, the line, the column and the text, with a zero byte between.
+		var parts [3]string
+		for i := range parts {
+			s, err := in.ReadString(0)
+			if err == io.EOF && i == 0 && s == "" {
+				if why := p.Complaint(); why != "" && ctx.Err() == nil {
+					return nil, false, errors.New(why)
+				}
+				return found, false, ctx.Err()
+			}
+			if err != nil {
+				return nil, false, errors.Join(ctx.Err(), err)
+			}
+			parts[i] = strings.TrimSuffix(s, "\x00")
+		}
+		line, err := in.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return nil, false, errors.Join(ctx.Err(), err)
+		}
+		if len(found) == most {
+			return found, true, nil
+		}
+		at := model.Spot{Path: strings.TrimPrefix(parts[0], commit+":"), Len: len(text)}
+		at.Line, _ = strconv.Atoi(parts[1])
+		at.Col, _ = strconv.Atoi(parts[2])
+		at.Line, at.Col = at.Line-1, at.Col-1
+		line = strings.TrimRight(line, "\r\n")
+		if at.Col < 0 || at.Col > len(line) {
+			at.Col, at.Len = 0, 0
+		}
+		at.Len = min(at.Len, len(line)-at.Col)
+		found = append(found, model.Match{At: at, Text: line})
+	}
 }
 
 func split(b []byte) []string {

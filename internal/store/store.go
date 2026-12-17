@@ -56,6 +56,28 @@ func (s Store) Settings() (v Settings, err error) { return v, s.read("settings.j
 // SetSettings writes them.
 func (s Store) SetSettings(v Settings) error { return s.write("settings.json", v) }
 
+// lenders are, by server and project, checkouts of the user's whose installed packages the code may use.
+const lenders = "lenders.json"
+
+func lender(mr model.MR) string { return mr.Server + " " + mr.Project }
+
+// Lender is the checkout kept for a merge request's project, or "".
+func (s Store) Lender(mr model.MR) string {
+	var all map[string]string
+	_ = s.read(lenders, &all) // without it the question is asked again
+	return all[lender(mr)]
+}
+
+// SetLender keeps it.
+func (s Store) SetLender(mr model.MR, dir string) error {
+	all := map[string]string{}
+	if err := s.read(lenders, &all); err != nil {
+		return err
+	}
+	all[lender(mr)] = dir
+	return s.write(lenders, all)
+}
+
 // Layout is how the panes were arranged for a merge request, or else, with own false, for the one before. It is nil if
 // nothing was kept.
 func (s Store) Layout(mr model.MR) (layout json.RawMessage, own bool, err error) {

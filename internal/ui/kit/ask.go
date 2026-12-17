@@ -26,17 +26,20 @@ type (
 		In string
 		At model.Spot
 	}
-	// Fetch asks for the packages that the code needs and this computer lacks.
+	// Fetch asks for what was last said to be missing: the packages that the code needs, or a language's server.
 	Fetch struct{}
+	// Lend asks for a checkout of the user's to take the project's packages from.
+	Lend struct{}
 )
 
 // What the application tells the panes' holder.
 type (
-	// Told is a notice. Fetch offers to download what is missing.
+	// Told is a notice. It may have a button, which asks the application to Do something.
 	Told struct {
 		Title, Body string
 		Kind        widget.ToastKind
-		Fetch       bool
+		Button      string
+		Do          gunim.Intent
 	}
 	// Busy says what is being done, or with no words that it is over.
 	Busy struct{ Words string }
@@ -45,8 +48,8 @@ type (
 // Tell shows a notice in a screen's toasts. A new one takes the place of the last.
 func Tell(t *widget.Toasts, n Told, u *gunim.UI) {
 	to := widget.Toast{Title: n.Title, Body: n.Body, Kind: n.Kind, Key: "told"}
-	if n.Fetch {
-		to.Buttons = []widget.ToastButton{{Label: "Download them", OnClick: func(bool, *gunim.UI) gunim.Intent { return Fetch{} }}}
+	if n.Button != "" {
+		to.Buttons = []widget.ToastButton{{Label: n.Button, OnClick: func(bool, *gunim.UI) gunim.Intent { return n.Do }}}
 	}
 	t.Show(to, u)
 }

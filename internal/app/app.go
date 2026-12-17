@@ -245,7 +245,7 @@ func (a *app) show(ctx context.Context, d opened) error {
 		return err
 	}
 	ctx, a.stop = context.WithCancel(ctx)
-	if b := d.browse; slices.ContainsFunc(d.review.Change.Files, func(f flow.File) bool { return filepath.Ext(f.Path()) == ".go" }) {
+	if b := d.browse; slices.ContainsFunc(d.review.Change.Files, func(f flow.File) bool { return b.Knows(f.Path()) }) {
 		go func() { _ = b.Prepare(ctx) }() // what goes wrong is told when it is needed
 	}
 	go a.listed(ctx, d.browse)

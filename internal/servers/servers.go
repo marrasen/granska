@@ -60,18 +60,40 @@ func exe(name string) string {
 // Dir holds the servers, one folder for each version.
 type Dir string
 
-// TypeScript is the path of TypeScript's own server, fetched if it isn't here. Run it with --lsp --stdio.
-func (d Dir) TypeScript(ctx context.Context) (string, error) {
-	to := filepath.Join(string(d), "typescript-"+TypeScript)
-	bin := filepath.Join(to, "package", "lib", exe("tsc"))
-	return bin, fetch(ctx, typescript, to, bin)
+// Download is a server that is a file to download: what to call it, and how to start it once it is here.
+type Download struct {
+	Name, Size string
+	Spec       proc.Spec
+
+	from    map[string]archive
+	to, bin string
 }
 
-// PHPantom is the path of the PHP server, fetched if it isn't here. Run it with no arguments.
-func (d Dir) PHPantom(ctx context.Context) (string, error) {
+// TypeScript is TypeScript's own server, for JavaScript too.
+func (d Dir) TypeScript() Download {
+	to := filepath.Join(string(d), "typescript-"+TypeScript)
+	s := Download{Name: "TypeScript's own language server", Size: "about 10 MB", from: typescript, to: to, bin: filepath.Join(to, "package", "lib", exe("tsc"))}
+	s.Spec = proc.Spec{Kind: proc.Server, Path: s.bin, Args: []string{"--lsp", "--stdio"}}
+	return s
+}
+
+// PHPantom is the PHP server.
+func (d Dir) PHPantom() Download {
 	to := filepath.Join(string(d), "phpantom-"+PHPantom)
-	bin := filepath.Join(to, exe("phpantom_lsp"))
-	return bin, fetch(ctx, phpantom, to, bin)
+	s := Download{Name: "PHPantom", Size: "20 MB", from: phpantom, to: to, bin: filepath.Join(to, exe("phpantom_lsp"))}
+	s.Spec = proc.Spec{Kind: proc.Server, Path: s.bin}
+	return s
+}
+
+// Here reports whether the server has been downloaded.
+func (s Download) Here() bool {
+	_, err := os.Stat(s.bin)
+	return err == nil
+}
+
+// Get downloads the server, if it isn't here, and checks it. say hears how far it is, and may be nil.
+func (s Download) Get(ctx context.Context, say func(string)) error {
+	return fetch(ctx, s.from, s.to, s.bin, say)
 }
 
 // Gopls is the path of gopls, built if it isn't here. Go's own checksum database vouches for its source. It may need a
@@ -117,7 +139,7 @@ func (d Dir) Go(ctx context.Context, need string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-func fetch(ctx context.Context, from map[string]archive, to, bin string) error {
+func fetch(ctx context.Context, from map[string]archive, to, bin string, say func(string)) error {
 	if _, err := os.Stat(bin); err == nil {
 		return nil
 	}
@@ -139,7 +161,7 @@ func fetch(ctx context.Context, from map[string]archive, to, bin string) error {
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: %s", a.url, res.Status)
 	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, 200<<20))
+	b, err := io.ReadAll(&counted{io.LimitReader(res.Body, 200<<20), res.ContentLength, 0, say})
 	if err != nil {
 		return err
 	}
@@ -158,6 +180,23 @@ func fetch(ctx context.Context, from map[string]archive, to, bin string) error {
 		return err
 	}
 	return os.Rename(part, to)
+}
+
+// counted tells how much of a download has come.
+type counted struct {
+	io.Reader
+	of, got int64
+	say     func(string)
+}
+
+func (c *counted) Read(b []byte) (int, error) {
+	n, err := c.Reader.Read(b)
+	was := c.got >> 20
+	c.got += int64(n)
+	if now := c.got >> 20; c.say != nil && now > was {
+		c.say(fmt.Sprintf("%d of %d MB", now, (c.of+1<<20-1)>>20))
+	}
+	return n, err
 }
 
 func check(b []byte, sum string) error {

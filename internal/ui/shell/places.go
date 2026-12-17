@@ -79,6 +79,10 @@ func (s *Shell) arrange(u *gunim.UI) {
 func (s *Shell) focus(pane string, u *gunim.UI) {
 	s.dock.SetActive(pane, u)
 	n := s.pane(pane)
+	if pane == searchPane {
+		n = s.found.Field
+		defer s.found.Field.Select(0, len(s.found.Field.Text()))
+	}
 	if u.HasFocus(n) {
 		return
 	}
