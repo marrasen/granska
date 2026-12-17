@@ -31,36 +31,30 @@ type Options struct {
 	Address   string // where to clone from, instead of the project's ssh address
 	Write     bool   // try the mark on MR: it comments and reacts, then takes both away
 	Window    bool
-	Cache     string // holds the language servers and, while it runs, the clones
-}
-
-// report prints each line as it comes, so a long step shows how far it got.
-type report struct{ w io.Writer }
-
-func (r report) head(s string) { _, _ = fmt.Fprintf(r.w, "\n%s\n", s) }
-
-func (r report) line(what string, err error, format string, args ...any) bool {
-	state, text := "ok  ", fmt.Sprintf(format, args...)
-	if err != nil {
-		state = "FAIL"
-		text = strings.TrimSpace(text + " " + strings.Join(strings.Fields(err.Error()), " "))
-	}
-	_, _ = fmt.Fprintf(r.w, "  %s  %-34s %s\n", state, what, text)
-	return err == nil
+	Cache     string    // holds the language servers and, while it runs, the clones
+	Live      io.Writer // a console to show a step's progress on, or nil
 }
 
 // Run does everything in order. What fails is written down, and the rest goes on.
 func Run(ctx context.Context, o Options, w io.Writer) error {
-	r := report{w}
+	r := &report{w: w, live: o.Live}
+	stop := make(chan struct{})
+	defer close(stop)
+	go r.tick(stop)
 	base, name, iid, err := gitlab.ParseMR(o.MR)
 	if err != nil {
 		return err
 	}
-	work := filepath.Join(o.Cache, "probe")
-	if err := os.RemoveAll(work); err != nil {
+	if err := os.MkdirAll(o.Cache, 0o755); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(work, 0o755); err != nil {
+	// What an earlier run left is taken away if it can be. On Windows a program that still runs may hold it.
+	old, _ := filepath.Glob(filepath.Join(o.Cache, "probe*"))
+	for _, dir := range old {
+		_ = os.RemoveAll(dir)
+	}
+	work, err := os.MkdirTemp(o.Cache, "probe-")
+	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
@@ -75,6 +69,9 @@ func Run(ctx context.Context, o Options, w io.Writer) error {
 	if g.project.ID != 0 && g.mr.Refs.Head != "" {
 		tree = r.code(ctx, g, work, o)
 	}
+	if ctx.Err() != nil {
+		return errors.New("stopped")
+	}
 	if proc.Windows {
 		r.windows(ctx, work)
 	}
@@ -84,7 +81,7 @@ func Run(ctx context.Context, o Options, w io.Writer) error {
 	return nil
 }
 
-func (r report) computer(ctx context.Context) {
+func (r *report) computer(ctx context.Context) {
 	r.head("Computer")
 	total, free := proc.SystemMemory()
 	r.line("system", nil, "%s/%s, %d processors, %.1f GB memory, %.1f GB free", runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), gb(total), gb(free))
@@ -110,7 +107,7 @@ type found struct {
 	old     gitlab.MR // merged so long ago that GitLab has deleted its refs
 }
 
-func (r report) gitlab(ctx context.Context, c *gitlab.Client, name string, iid int, write bool) (g found) {
+func (r *report) gitlab(ctx context.Context, c *gitlab.Client, name string, iid int, write bool) (g found) {
 	r.head("GitLab")
 	v, err := c.Version(ctx)
 	r.line("version", err, "%s", v)
@@ -155,7 +152,7 @@ func (r report) gitlab(ctx context.Context, c *gitlab.Client, name string, iid i
 }
 
 // write tries the mark and takes it away again.
-func (r report) write(ctx context.Context, c *gitlab.Client, g found) {
+func (r *report) write(ctx context.Context, c *gitlab.Client, g found) {
 	id, iid := g.project.ID, g.mr.IID
 	m := mark.Mark{Head: g.mr.Refs.Head, Base: g.mr.Refs.Base}
 	note, err := c.AddNote(ctx, id, iid, m.Format())
@@ -180,7 +177,7 @@ func (r report) write(ctx context.Context, c *gitlab.Client, g found) {
 }
 
 // code clones the project, checks the merge request out and tries the language servers on it. It returns the checkout.
-func (r report) code(ctx context.Context, g found, work string, o Options) string {
+func (r *report) code(ctx context.Context, g found, work string, o Options) string {
 	r.head("git")
 	from := time.Now()
 	took := func() string { s := fmt.Sprintf("%.2f s", time.Since(from).Seconds()); from = time.Now(); return s }
@@ -188,16 +185,24 @@ func (r report) code(ctx context.Context, g found, work string, o Options) strin
 	if address == "" {
 		address = g.project.SSH
 	}
-	rp, err := repo.Clone(ctx, address, filepath.Join(work, "repo.git"), o.Reference)
+	r.doing("reach it with git")
+	if !r.line("reach it with git", repo.Reach(ctx, address), "%s", took()) {
+		r.print("        Try it by hand, and answer what it asks: git ls-remote " + address + " HEAD")
+		return ""
+	}
+	r.doing("clone")
+	rp, err := repo.Clone(ctx, address, filepath.Join(work, "repo.git"), o.Reference, r.progress)
 	if !r.line("clone", err, "%s", took()) {
 		return ""
 	}
+	r.doing("fetch the MR")
 	head, base := g.mr.Refs.Head, g.mr.Refs.Base
 	err = rp.Fetch(ctx, head, base)
 	if !r.line("fetch the MR by its commits", err, "%s", took()) {
 		return ""
 	}
 	if old := g.old.Refs; old.Head != "" {
+		r.doing("fetch the old MR")
 		here := rp.Has(ctx, old.Head)
 		err = rp.Fetch(ctx, old.Head, old.Base)
 		r.line("fetch the old MR by its commits", err, "%s, already in the clone: %v", took(), here)
@@ -205,11 +210,14 @@ func (r report) code(ctx context.Context, g found, work string, o Options) strin
 	trees := filepath.Join(work, "trees")
 	first, second := filepath.Join(trees, "1", "head"), filepath.Join(trees, "2", "head")
 	from = time.Now()
+	r.doing("check it out")
 	if !r.line("check it out", rp.Checkout(ctx, first, head), "%s", took()) {
 		return ""
 	}
+	r.doing("check it out again")
 	err = rp.Checkout(ctx, second, head)
 	r.line("check it out again", err, "%s", took())
+	r.doing("diff")
 	d, err := rp.Diff(ctx, base, head)
 	changed, err2 := rp.Changed(ctx, base, head)
 	r.line("diff", errors.Join(err, err2), "%s, %d files, %d KB", took(), len(changed), len(d)>>10)
@@ -232,7 +240,11 @@ func (r report) code(ctx context.Context, g found, work string, o Options) strin
 			r.line(l.name, nil, "no such code here")
 			continue
 		}
+		if ctx.Err() != nil {
+			return ""
+		}
 		from = time.Now()
+		r.doing(l.name + " server, downloading it if it isn't here")
 		s, err := l.start(ctx, dir, work)
 		if !r.line(l.name+" server", err, "ready in %s", took()) {
 			continue
@@ -246,6 +258,7 @@ func (r report) code(ctx context.Context, g found, work string, o Options) strin
 			if l.name == "Go" && run.tree == first {
 				r.modules(ctx, s, filepath.Join(run.tree, filepath.FromSlash(root)))
 			}
+			r.doing(l.name + ", " + run.what)
 			t, err := try(ctx, s, filepath.Join(run.tree, filepath.FromSlash(root)), spots)
 			if err != nil {
 				r.line(l.name+", "+run.what, err, "in %s:", path.Join("repo", root))
@@ -259,7 +272,8 @@ func (r report) code(ctx context.Context, g found, work string, o Options) strin
 
 // modules counts the packages the code uses and this computer doesn't have. Without them gopls finds too few usages,
 // and doesn't say so.
-func (r report) modules(ctx context.Context, s proc.Spec, root string) {
+func (r *report) modules(ctx context.Context, s proc.Spec, root string) {
+	r.doing("Go packages it uses")
 	s.Dir, s.Path, s.Args = root, "go", []string{"list", "-e", "-deps", "-f", "{{if .Error}}missing{{else}}here{{end}}", "./..."}
 	out, err := proc.Run(ctx, s)
 	missing := strings.Count(string(out), "missing")
@@ -267,7 +281,7 @@ func (r report) modules(ctx context.Context, s proc.Spec, root string) {
 }
 
 // window starts the program again with a window, so the memory it shows is a window's alone.
-func (r report) window(ctx context.Context, tree string) {
+func (r *report) window(ctx context.Context, tree string) {
 	r.head("Window (it opens for about 15 seconds; leave it in front)")
 	self, err := os.Executable()
 	if err != nil {

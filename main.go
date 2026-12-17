@@ -71,8 +71,8 @@ func run(began time.Time) error {
 		}
 	}
 	if !*yes {
-		fmt.Printf("It clones the project, and downloads the language servers it needs (gopls, TypeScript, PHPantom; up to about\n"+
-			"200 MB) to %s. The clone is deleted at the end. Go on? [Y/n] ", o.Cache)
+		fmt.Printf("It clones the project, and downloads the language servers it needs (gopls, TypeScript, PHPantom, and a newer Go to build\n"+
+			"gopls if yours is too old; up to about 300 MB) to %s. The clone is deleted at the end. Go on? [Y/n] ", o.Cache)
 		a, err := in.ReadString('\n')
 		if err != nil {
 			return err
@@ -80,6 +80,9 @@ func run(began time.Time) error {
 		if a = strings.ToLower(strings.TrimSpace(a)); a != "" && a[0] != 'y' {
 			return nil
 		}
+	}
+	if i, err := os.Stdout.Stat(); err == nil && i.Mode()&os.ModeCharDevice != 0 {
+		o.Live = os.Stdout
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

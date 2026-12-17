@@ -60,7 +60,7 @@ Main keys. `Enter` or ctrl+click: go to definition. `u`: usages. `Alt+Left`: bac
 | 2 | **Local git makes every diff** | GitLab's API drops large files. With `--find-renames=30%`, 12 of 12 sampled MRs matched GitLab's own diff. |
 | 3 | **Fetch by exact SHA into our own bare clone** | GitLab deletes `refs/merge-requests/N/head` 14 days after merge, but the SHA can still be fetched (measured on gitlab.com). Your checkouts are never touched. Adding a project clones it once, faster if you point to a checkout you have. |
 | 4 | **One folder per opened MR**, with a fixed path: `head/`, `base/` (made on the first jump from a removed line, or the first question) and `mr.diff` | Language servers and the AI need real files. A worktree takes 0.1 s and 29 MB for a 400k-line repo. Keep the 10 last used. |
-| 5 | **Language servers: gopls, and TypeScript 7's own `tsc --lsp`**, through one small client | TS 7 is a native binary, needs no Node, and takes 0.2 to 0.3 GB on a 267k-line repo. vtsls took 3 times that or more. typescript-language-server ran code from the repo. All servers are pinned versions, fetched once after asking: `tsc` and PHPantom by checksum, gopls built with your Go (1.27 or newer). gopls starts in the folder of the nearest `go.mod` or `go.work`, since from the top of a repo with `backend/` and `frontend/` it found nothing. |
+| 5 | **Language servers: gopls, and TypeScript 7's own `tsc --lsp`**, through one small client | TS 7 is a native binary, needs no Node, and takes 0.2 to 0.3 GB on a 267k-line repo. vtsls took 3 times that or more. typescript-language-server ran code from the repo. All servers are pinned versions, fetched once after asking: `tsc` and PHPantom by checksum, gopls built with your Go, which fetches Go 1.27 for that build if yours is older. gopls starts in the folder of the nearest `go.mod` or `go.work`, since from the top of a repo with `backend/` and `frontend/` it found nothing. |
 | 6 | **PHP: PHPantom**, the same way | One Rust binary with a Windows build, MIT, needs no PHP or Node. On a 200k-line Laravel app: first jump 0.05 s, usages 0.2 s, 135 MB. On Symfony (2 million lines): 0.25 s, 1.5 s, 0.7 GB. Intelephense needs Node and charges for some features; Phpactor needs PHP. |
 | 7 | **A small regex symbol index answers first or last** | It reads 400k lines in 0.1 s. Used while a server starts, or when it has no answer. Shown as "best match by name". |
 | 8 | **A new read-only `codeview` widget** for diffs and files | gunim's `CodeEditor` has one gutter, nothing between lines, and takes 188 ms to open a 30,000-line file. A 470-line spike drew 62,820 rows at 0.05 to 0.75 ms a frame. |
@@ -323,7 +323,7 @@ Cut for good unless you miss it: tabs and docking, completion and rename, mergin
 Answered on 2026-12-17: Windows with 32 GB, GitLab 19.6, one mail per reviewed MR is fine, TypeScript repos are mid-size.
 Work goes on with the defaults in brackets.
 
-1. Are git, Go 1.27, `claude` and your GitLab SSH key on the laptop? [step 0 tells]
+1. Does your GitLab SSH key work on the laptop? [step 0 tells. git, Go 1.26 and `claude` are there, T3's command is not]
 2. Where does T3's server run: on the laptop, or on a machine you reach over ssh? [ssh]
 3. Are the PHP projects Laravel, and do they use Blade templates? [yes]
 4. Does a tsconfig of yours use `baseUrl`? [no]

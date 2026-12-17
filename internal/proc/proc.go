@@ -71,6 +71,11 @@ type Spec struct {
 	Path string // a program's name, looked up on the user's PATH, or an absolute path
 	Args []string
 	Env  []string // more settings, last, as NAME=value
+
+	// For Run. Progress gets the last line of what the program says about itself, as it says it. With Quiet set, a
+	// program that says nothing for that long is ended: it may be waiting for an answer nobody can give.
+	Progress func(string)
+	Quiet    time.Duration
 }
 
 // environment is what s's program sees.
@@ -104,16 +109,39 @@ func command(ctx context.Context, s Spec) (*exec.Cmd, error) {
 	return c, nil
 }
 
-// Run runs a program to its end and returns what it printed. The error holds the end of what it complained about.
+// Run runs a program to its end and returns what it printed. The error holds the end of what it complained about. When
+// ctx ends, so do the program and everything it started, such as git's ssh.
 func Run(ctx context.Context, s Spec) ([]byte, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	c, err := command(ctx, s)
 	if err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
-	complaint := &tail{}
+	complaint := &tail{said: s.Progress}
+	if s.Quiet > 0 {
+		t := time.AfterFunc(s.Quiet, func() { cancel(fmt.Errorf("stopped, as it said nothing for %v", s.Quiet)) })
+		defer t.Stop()
+		complaint.said = func(line string) {
+			t.Reset(s.Quiet)
+			if s.Progress != nil {
+				s.Progress(line)
+			}
+		}
+	}
 	c.Stdout, c.Stderr = &out, complaint
-	if err := c.Run(); err != nil {
+	if err = c.Start(); err == nil {
+		g := newGroup(c.Process)
+		stop := context.AfterFunc(ctx, g.kill)
+		err = c.Wait()
+		stop()
+		g.close()
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
 		return out.Bytes(), fmt.Errorf("%s %s: %w: %s", s.Path, first(s.Args), err, strings.TrimSpace(complaint.String()))
 	}
 	return out.Bytes(), nil
@@ -194,10 +222,11 @@ func (p *Process) Memory() int64 { return treeMemory(p.cmd.Process.Pid) }
 // OwnMemory is what granska itself holds in memory, in bytes.
 func OwnMemory() int64 { return treeMemory(os.Getpid()) }
 
-// tail keeps the last few kilobytes written to it.
+// tail keeps the last few kilobytes written to it, and passes on the last line.
 type tail struct {
-	mu sync.Mutex
-	b  []byte
+	mu   sync.Mutex
+	b    []byte
+	said func(string)
 }
 
 func (t *tail) Write(p []byte) (int, error) {
@@ -207,13 +236,25 @@ func (t *tail) Write(p []byte) (int, error) {
 	if n := len(t.b) - 4096; n > 0 {
 		t.b = append(t.b[:0], t.b[n:]...)
 	}
+	if t.said != nil {
+		lines := strings.FieldsFunc(string(t.b), func(r rune) bool { return r == '\n' || r == '\r' })
+		if len(lines) > 0 {
+			t.said(strings.TrimSpace(lines[len(lines)-1]))
+		}
+	}
 	return len(p), nil
 }
 
 func (t *tail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return string(t.b)
+	// A line of progress is written over and over, with a carriage return between. Only its last state counts.
+	var b strings.Builder
+	for line := range strings.Lines(strings.ReplaceAll(string(t.b), "\r\n", "\n")) {
+		line = strings.TrimRight(line, "\r\n")
+		b.WriteString(line[strings.LastIndexByte(line, '\r')+1:] + "\n")
+	}
+	return b.String()
 }
 
 // process is one line of the system's process list.

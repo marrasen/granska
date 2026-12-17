@@ -73,7 +73,8 @@ func (d Dir) PHPantom(ctx context.Context) (string, error) {
 	return bin, fetch(ctx, phpantom, to, bin)
 }
 
-// Gopls is the path of gopls, built if it isn't here. Go's own checksum database vouches for its source.
+// Gopls is the path of gopls, built if it isn't here. Go's own checksum database vouches for its source. It may need a
+// newer Go than the user has, which Go then fetches for this build alone. Nothing of a merge request is near.
 func (d Dir) Gopls(ctx context.Context) (string, error) {
 	to := filepath.Join(string(d), "gopls-"+Gopls)
 	bin := filepath.Join(to, exe("gopls"))
@@ -84,7 +85,7 @@ func (d Dir) Gopls(ctx context.Context) (string, error) {
 		return "", err
 	}
 	_, err := proc.Run(ctx, proc.Spec{Kind: proc.GoDownload, Dir: to, Path: "go",
-		Args: []string{"install", "golang.org/x/tools/gopls@" + Gopls}, Env: []string{"GOBIN=" + to}})
+		Args: []string{"install", "golang.org/x/tools/gopls@" + Gopls}, Env: []string{"GOBIN=" + to, "GOTOOLCHAIN=auto"}})
 	return bin, err
 }
 

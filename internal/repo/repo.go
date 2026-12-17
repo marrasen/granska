@@ -11,12 +11,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/marrasen/granska/internal/proc"
 )
 
 // Repo is a bare clone of our own. The user's checkouts are never touched.
-type Repo struct{ Dir string }
+type Repo struct {
+	Dir      string
+	Progress func(string) // gets git's own words on how far a download is; may be nil
+}
 
 // safe turns off what a repository or a setting could make git run, and what Windows can't do.
 var safe = []string{
@@ -24,33 +28,52 @@ var safe = []string{
 	"-c", "core.autocrlf=false", "-c", "submodule.recurse=false", "-c", "protocol.ext.allow=never",
 }
 
+// openssh matches a command that is OpenSSH's own ssh, which takes the options below. PuTTY's plink doesn't.
+var openssh = regexp.MustCompile(`(?i)^\s*("[^"]*[/\\]ssh(\.exe)?"|'[^']*[/\\]ssh(\.exe)?'|(\S*[/\\])?ssh(\.exe)?)(\s|$)`)
+
 // fetch runs git with the user's own settings, to reach the server. Nobody sees a question ssh may ask, such as for a
-// passphrase, so ssh is told to fail instead, unless the user has chosen an ssh command of their own.
-func (r Repo) fetch(ctx context.Context, args ...string) error {
-	s := proc.Spec{Kind: proc.GitFetch, Path: "git", Args: append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.longpaths=true"}, args...)}
-	own, _ := proc.Run(ctx, proc.Spec{Kind: proc.GitFetch, Path: "git", Args: []string{"config", "--global", "core.sshCommand"}})
-	if len(own) == 0 && os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
-		s.Env = []string{"GIT_SSH_COMMAND=ssh -o BatchMode=yes"}
+// passphrase, so ssh is told to fail instead. Whatever else goes silent is stopped after quiet.
+func fetch(ctx context.Context, quiet time.Duration, progress func(string), args ...string) error {
+	s := proc.Spec{Kind: proc.GitFetch, Path: "git", Quiet: quiet, Progress: progress,
+		Args: append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.longpaths=true"}, args...)}
+	command := os.Getenv("GIT_SSH_COMMAND")
+	if command == "" {
+		own, _ := proc.Run(ctx, proc.Spec{Kind: proc.GitFetch, Dir: os.TempDir(), Path: "git", Args: []string{"config", "core.sshCommand"}})
+		command = strings.TrimSpace(string(own))
+	}
+	if command == "" && os.Getenv("GIT_SSH") == "" {
+		command = "ssh"
+	}
+	if openssh.MatchString(command) {
+		s.Env = []string{"GIT_SSH_COMMAND=" + command + " -o BatchMode=yes -o ConnectTimeout=15"}
 	}
 	_, err := proc.Run(ctx, s)
 	return err
 }
+
+// Reach finds out in a moment whether git gets in at address, before a download that may take minutes.
+func Reach(ctx context.Context, address string) error {
+	return fetch(ctx, 30*time.Second, nil, "ls-remote", "--quiet", "--", address, "HEAD")
+}
+
+// silence is how long a download may say nothing. Git reports at least every few seconds while data comes.
+const silence = 2 * time.Minute
 
 func local(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	return proc.Run(ctx, proc.Spec{Kind: proc.GitLocal, Dir: dir, Path: "git", Args: append(append([]string{}, safe...), args...)})
 }
 
 // Clone makes a bare clone in dir. A checkout the user has saves the download when reference names it.
-func Clone(ctx context.Context, address, dir, reference string) (Repo, error) {
-	r := Repo{dir}
+func Clone(ctx context.Context, address, dir, reference string, progress func(string)) (Repo, error) {
+	r := Repo{dir, progress}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return r, err
 	}
-	args := []string{"clone", "--quiet", "--bare"}
+	args := []string{"clone", "--progress", "--bare"}
 	if reference != "" {
 		args = append(args, "--reference", reference, "--dissociate")
 	}
-	return r, r.fetch(ctx, append(args, "--", address, dir)...)
+	return r, fetch(ctx, silence, progress, append(args, "--", address, dir)...)
 }
 
 var sha = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -58,7 +81,7 @@ var sha = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 // Fetch gets commits by their full names. GitLab still hands them out after it has deleted a merge request's refs. A
 // ref of our own keeps each from git's clean-up.
 func (r Repo) Fetch(ctx context.Context, commits ...string) error {
-	args := []string{"--git-dir", r.Dir, "fetch", "--quiet", "--no-tags", "origin"}
+	args := []string{"--git-dir", r.Dir, "fetch", "--progress", "--no-tags", "origin"}
 	n := len(args)
 	for _, c := range commits {
 		if !sha.MatchString(c) {
@@ -73,7 +96,7 @@ func (r Repo) Fetch(ctx context.Context, commits ...string) error {
 	if len(args) == n {
 		return nil
 	}
-	return r.fetch(ctx, args...)
+	return fetch(ctx, silence, r.Progress, args...)
 }
 
 // Has reports whether a commit is here already.

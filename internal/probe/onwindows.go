@@ -14,7 +14,7 @@ import (
 
 // windows tries what the plan needs and Windows does in its own way: links to folders, long paths, and deleting a
 // folder a program runs in. It touches nothing outside work.
-func (r report) windows(ctx context.Context, work string) {
+func (r *report) windows(ctx context.Context, work string) {
 	r.head("Windows")
 	packages, tree := filepath.Join(work, "packages"), filepath.Join(work, "linked")
 	kept := filepath.Join(packages, "kept.txt")

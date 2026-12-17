@@ -56,7 +56,7 @@ func TestHostileMergeRequest(t *testing.T) {
 	write(filepath.Join(home, "evil"), hook+"cat\n")
 	write(filepath.Join(home, ".gitconfig"), "[core]\n\thooksPath = "+filepath.ToSlash(home)+"/hooks\n[filter \"evil\"]\n\tsmudge = "+filepath.ToSlash(home)+"/evil\n")
 
-	r, err := Clone(ctx, "file://"+filepath.ToSlash(src), filepath.Join(dir, "bare.git"), "")
+	r, err := Clone(ctx, "file://"+filepath.ToSlash(src), filepath.Join(dir, "bare.git"), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
