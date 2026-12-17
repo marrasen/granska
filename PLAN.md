@@ -42,14 +42,18 @@ REVIEW   !412 Split the dock   merged 2 d ago   7/23 files viewed  [======------
 +------------------------+---------------------------------------------------------------+
 ```
 
-**Code** shows any file at the MR's head commit, with the lines this MR changed marked. A trail at the top shows the way
-you came: `bar.go:943 > dock.go:210 Locked > geom.go:55 Contains`.
+While an MR is open the window is gunim's dock: every part of it is a tab, to drag along its bar, to another bar, or to the
+edge of a pane to split it. The diff, the changed files, the project and the usages each have one, and so does **every file
+opened**, at the MR's head commit with the lines this MR changed marked. How the tabs stand is kept for each MR, and a new MR
+starts with the panes of the last one, without its files. The project tree has every file at the head commit.
 
-**Ask** is a panel beside either screen.
+**Ask** is to be one more tab.
 
-Main keys. `Enter` or ctrl+click: go to definition. `u`: usages. `Alt+Left`: back.
-`Esc`: back to the review line. `n`: next change. `v`: file viewed, go to the next. `a`: ask about the selection.
-`y`: copy a reference. `Ctrl+P`: file or symbol. After the last file, the app offers to mark the MR.
+Main keys. `Enter` or ctrl+click: go to definition. `u`: usages, and `j` and `k` go through them. `Alt+Left` and `Alt+Right`:
+back and forward, also into tabs that were closed. `o`: the same line in the diff, or in the whole file. `s`: the tab beside
+the others. `Ctrl+P`: a file by name, later a symbol. `Ctrl+W`: close the tab. `Alt+1`, `2`, `3`: project, changed files, usages.
+`n`: next change. `v`: file viewed, go to the next. `a`: ask about the selection. `y`: copy a reference. After the last file,
+the app offers to mark the MR.
 
 "Viewed" is stored per file *content* (path, old blob, new blob). After a push, only files that changed become unviewed.
 
@@ -245,7 +249,7 @@ codeview  tsx
 
   screens: import gunim, model, pure parts, codeview, tsx, ui/kit and the flow of the same name (code uses browse).
   Never each other
-ui/kit  ui/home  ui/review  ui/code  ui/ask  ui/settings  ui/shell (the only one that imports screens)
+ui/kit  ui/home  ui/review  ui/code  ui/project  ui/ask  ui/settings  ui/shell (the dock, and the only one that imports screens)
 ```
 
 - A flow says what it needs from the world as a small interface, and `app` hands it the real part. So a change in `gitlab` or
@@ -299,7 +303,7 @@ changed words, expandable context, viewed files, find in file, copy reference. A
 `granska diff <repo> <base> <head>` does the same for any local repo.
 *Done when:* you have read three real MRs in it, and a 300-file change meets section 7 on the laptop.
 
-**2. Look around** (3,500, with our own Go engine). Written for Go, save symbol and text search. Definition, usages, hover, the trail, symbol and text search, for Go, TypeScript and PHP, from
+**2. Look around** (3,500, with our own Go engine). Written for Go, save symbol and text search, and so are the tabs and the project tree. Definition, usages, hover, back and forward, symbol and text search, for Go, TypeScript and PHP, from
 added and removed lines, and on into dependencies.
 *Done when:* from 20 places in one Go, one TypeScript and one PHP repo of yours, every jump lands right or says it is a guess. From here on it can
 replace the detour through GoLand.
@@ -316,7 +320,7 @@ replace the detour through GoLand.
 That is version 1, about 12,000 lines. Then: GitHub repo and CI, replying to threads and line comments, side by side, peeking
 at a definition between the lines, implementations and callers, approve on open MRs.
 
-Cut for good unless you miss it: tabs and docking, completion and rename, merging, automatic AI review.
+Cut for good unless you miss it: tabs in windows of their own, completion and rename, merging, automatic AI review.
 
 ## 11. Risks
 

@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/marrasen/granska/internal/model"
@@ -8,7 +9,7 @@ import (
 	"github.com/marrasen/gunim/widget"
 )
 
-// What every screen with code asks of the application.
+// What every pane with code asks of the application.
 type (
 	// Follow asks to go to where the name at a spot is declared.
 	Follow struct {
@@ -20,13 +21,16 @@ type (
 		At   model.Spot
 		Name string
 	}
-	// Rest asks what the name at a spot is. It is answered with About.
-	Rest struct{ At model.Spot }
+	// Rest asks what the name at a spot is, for a pane. The answer names the pane too.
+	Rest struct {
+		In string
+		At model.Spot
+	}
 	// Fetch asks for the packages that the code needs and this computer lacks.
 	Fetch struct{}
 )
 
-// What the application tells a screen with code.
+// What the application tells the panes' holder.
 type (
 	// Told is a notice. Fetch offers to download what is missing.
 	Told struct {
@@ -34,8 +38,6 @@ type (
 		Kind        widget.ToastKind
 		Fetch       bool
 	}
-	// Back says that the screen over this one has gone.
-	Back struct{}
 	// Busy says what is being done, or with no words that it is over.
 	Busy struct{ Words string }
 )
@@ -56,4 +58,12 @@ func Shorten(s string, n int) string {
 		return string(r[:n-1]) + "…"
 	}
 	return s
+}
+
+// Lines names some lines, which count from 0.
+func Lines(first, last int) string {
+	if first == last {
+		return fmt.Sprintf("line %d", first+1)
+	}
+	return fmt.Sprintf("lines %d to %d", first+1, last+1)
 }

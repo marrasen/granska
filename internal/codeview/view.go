@@ -440,6 +440,15 @@ func (v *View) TopFile() int {
 // Caret is where the keys are.
 func (v *View) Caret() Pos { return v.caret }
 
+// Reading is the place the reader is at: the caret where it is in sight, and else the first line that is.
+func (v *View) Reading() Pos {
+	top := v.restAt(v.y.Target() + v.headH())
+	if i := v.caret.Row; i >= top && i <= v.restAt(v.y.Target()+v.view.H) {
+		return v.Here()
+	}
+	return Pos{top, 0}
+}
+
 // NextChange moves to the first line of the next run of changed lines, or of the one before. It reports whether there is
 // one.
 func (v *View) NextChange(forward bool, u *gunim.UI) bool {

@@ -1,4 +1,4 @@
-// Package review is the screen that shows one change: its files on the left, and what changed in them on the right.
+// Package review has the panes that show one change: what changed, and the files it changed.
 package review
 
 import (
@@ -98,7 +98,7 @@ func before(f review.File, n int) int {
 	return len(f.Hunks)
 }
 
-// Coloured hands the screen the colours of one file.
+// Coloured hands the diff the colours of one file.
 type Coloured struct {
 	File     int
 	Old, New *codeview.Colours

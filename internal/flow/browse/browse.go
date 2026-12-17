@@ -2,13 +2,10 @@
 package browse
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +33,7 @@ type World interface {
 	// Fetch downloads the packages that a file's project needs.
 	Fetch(ctx context.Context, dir, file string, say func(string)) error
 	Texts(ctx context.Context, commit string, files []string) ([][]byte, error)
+	Files(ctx context.Context, commit string) ([]string, error)
 	Read(file string) ([]byte, error)
 }
 
@@ -63,12 +61,6 @@ func some(list []string) string {
 	return strings.Join(list, ", ")
 }
 
-// Step is a place on the way the reader came.
-type Step struct {
-	At   model.Spot
-	Name string // that was followed to get here
-}
-
 // Use is a place where a name is used.
 type Use struct {
 	At      model.Spot
@@ -84,14 +76,12 @@ type Uses struct {
 	Missing Missing
 }
 
-// State is what the screen shows. It isn't changed once made.
-type State struct {
+// File is a file to show, as it is before the change or after it, or of a library. It isn't changed once made.
+type File struct {
 	MR      model.MR
-	Trail   []Step // from the first jump up to here
-	At      model.Spot
+	At      model.Spot // the file's
 	Text    string
-	Changed [][2]int // the lines of the file that the change touched, from 0, as half-open ranges
-	Uses    *Uses    // beside the file, when usages were asked for
+	Changed [][2]int // the lines that the change touched, from 0, as half-open ranges
 }
 
 // Flow is the work behind the screen. Its methods wait for answers, and may be called at the same time.
@@ -104,18 +94,13 @@ type Flow struct {
 	dirs    [2]string // the checkouts: after the change, and before
 	servers [2]Server
 	idle    *time.Timer
-	trail   []entry
 	last    string // the project's file looked up from last
 	lastOld bool
 	offer   offer           // the last packages said to be missing
 	tried   map[string]bool // those that a download didn't bring
-	texts   map[string]string
-}
 
-type entry struct {
-	Step
-	uses *Uses
-	from model.Spot // where the usages were asked for
+	reading sync.Mutex // apart from the other, as a file must open also while a lookup takes its time
+	texts   map[string]string
 }
 
 // offer is what a download is to bring, and the file that needs it.
@@ -237,6 +222,8 @@ func (f *Flow) Close() {
 
 // text is a file's text. Those of the repository come from git, as a checkout's files are slow to read the first time.
 func (f *Flow) text(ctx context.Context, at model.Spot) (string, error) {
+	f.reading.Lock()
+	defer f.reading.Unlock()
 	key := fmt.Sprint(at.Old, at.Path)
 	if t, ok := f.texts[key]; ok {
 		return t, nil
@@ -294,41 +281,41 @@ func inBytes(s model.Spot, l string) model.Spot {
 	return s
 }
 
-// Follow goes to where the name at a spot is declared. At the declaration itself it finds the usages instead.
-func (f *Flow) Follow(ctx context.Context, from model.Spot, name string) (State, error) {
+// Follow finds where the name at a spot is declared. At the declaration itself it finds the usages instead.
+func (f *Flow) Follow(ctx context.Context, from model.Spot, name string) (to model.Spot, uses *Uses, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var found []model.Point
-	err := f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, err = s.Definition(ctx, p); return err })
+	err = f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, err = s.Definition(ctx, p); return err })
 	if m := (*Missing)(nil); errors.As(err, &m) {
 		f.sort(m)
 	}
 	if err != nil {
-		return State{}, err
+		return to, nil, err
 	}
 	if len(found) == 0 {
-		return State{}, ErrNothing
+		return to, nil, ErrNothing
 	}
-	to := f.spot(found[0], from.Old)
+	to = f.spot(found[0], from.Old)
 	text, err := f.text(ctx, to)
 	if err != nil {
-		return State{}, err
+		return to, nil, err
 	}
 	to = inBytes(to, line(text, to.Line))
 	if to.Path == from.Path && to.Line == from.Line && from.Col >= to.Col && from.Col <= to.Col+to.Len {
-		return f.usages(ctx, from, name)
+		uses, err = f.usages(ctx, from, name)
 	}
-	return f.push(ctx, from, entry{Step: Step{At: to, Name: name}})
+	return to, uses, err
 }
 
 // Usages finds where the name at a spot is used.
-func (f *Flow) Usages(ctx context.Context, from model.Spot, name string) (State, error) {
+func (f *Flow) Usages(ctx context.Context, from model.Spot, name string) (*Uses, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.usages(ctx, from, name)
 }
 
-func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (State, error) {
+func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (*Uses, error) {
 	var found []model.Point
 	var missing Missing
 	err := f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, missing, err = s.Usages(ctx, p); return err })
@@ -336,21 +323,21 @@ func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (State,
 		f.sort(m)
 	}
 	if err != nil {
-		return State{}, err
+		return nil, err
 	}
 	f.sort(&missing)
 	u := &Uses{Of: name, Total: len(found), Missing: missing}
 	if len(found) == 0 {
 		if len(missing.Packages) > 0 {
-			return State{}, &missing
+			return nil, &missing
 		}
-		return State{}, fmt.Errorf("%s isn't used anywhere in the project", name)
+		return nil, fmt.Errorf("%s isn't used anywhere in the project", name)
 	}
 	// The files' texts are read together, as git answers many at once about as fast as one.
 	var files []string
 	for _, p := range found[:min(len(found), listed)] {
 		s := f.spot(p, from.Old)
-		if _, have := f.texts[fmt.Sprint(s.Old, s.Path)]; !s.Outside && !have && (len(files) == 0 || files[len(files)-1] != s.Path) {
+		if !s.Outside && (len(files) == 0 || files[len(files)-1] != s.Path) {
 			files = append(files, s.Path)
 		}
 		u.List = append(u.List, Use{At: s})
@@ -358,7 +345,7 @@ func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (State,
 	lines := map[string][]string{}
 	texts, err := f.world.Texts(ctx, f.commit(from.Old), files)
 	if err != nil {
-		return State{}, err
+		return nil, err
 	}
 	for i, b := range texts {
 		lines[files[i]] = strings.Split(string(b), "\n")
@@ -382,86 +369,23 @@ func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (State,
 			s.Changed = s.Changed || s.At.Line >= r[0] && s.At.Line < r[1]
 		}
 	}
-	to := entry{Step: Step{At: u.List[0].At, Name: name}, uses: u, from: from}
-	n := len(f.trail)
-	if n == 0 || f.trail[n-1].uses == nil || f.trail[n-1].from != from || f.trail[n-1].Name != name {
-		return f.push(ctx, from, to)
-	}
-	// The same question once more, as after a download, is no new step.
-	if at := f.trail[n-1].At; slices.ContainsFunc(u.List, func(x Use) bool { return x.At == at }) {
-		to.At = at
-	}
-	trail := append(append([]entry{}, f.trail[:n-1]...), to)
-	s, err := f.state(ctx, trail)
-	if err == nil {
-		f.trail = trail
-	}
-	return s, err
+	return u, nil
 }
 
-// push goes to a new place. The one left is remembered as it was left, to come back to.
-func (f *Flow) push(ctx context.Context, from model.Spot, to entry) (State, error) {
-	trail := append([]entry{}, f.trail...)
-	if n := len(trail); n > 0 {
-		trail[n-1].At = from
-	}
-	s, err := f.state(ctx, append(trail, to))
-	if err == nil {
-		f.trail = append(trail, to)
-	}
-	return s, err
-}
-
-// Show goes to one of the usages listed. It is not a step of its own: back leads to before the list.
-func (f *Flow) Show(ctx context.Context, use int) (State, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	n := len(f.trail)
-	if n == 0 || f.trail[n-1].uses == nil || use < 0 || use >= len(f.trail[n-1].uses.List) {
-		return State{}, ErrNothing
-	}
-	trail := append([]entry{}, f.trail...)
-	trail[n-1].At = trail[n-1].uses.List[use].At
-	s, err := f.state(ctx, trail)
-	if err == nil {
-		f.trail = trail
-	}
-	return s, err
-}
-
-// Back goes one step back. It returns false when that leads out of the code, to the change.
-func (f *Flow) Back(ctx context.Context) (State, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.trail) > 0 {
-		f.trail = f.trail[:len(f.trail)-1]
-	}
-	if len(f.trail) == 0 {
-		return State{}, false, nil
-	}
-	s, err := f.state(ctx, f.trail)
-	return s, true, err
-}
-
-// Forget drops the way the reader came.
-func (f *Flow) Forget() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.trail = nil
-}
-
-func (f *Flow) state(ctx context.Context, trail []entry) (State, error) {
-	now := trail[len(trail)-1]
-	text, err := f.text(ctx, now.At)
+// Open reads a file to show.
+func (f *Flow) Open(ctx context.Context, at model.Spot) (File, error) {
+	text, err := f.text(ctx, at)
 	if err != nil {
-		return State{}, err
+		return File{}, err
 	}
-	s := State{MR: f.mr, At: now.At, Text: text, Uses: now.uses, Changed: f.changed(now.At)}
-	for _, e := range trail {
-		s.Trail = append(s.Trail, e.Step)
+	if strings.ContainsRune(text[:min(len(text), 8000)], 0) {
+		return File{}, errors.New("not text, so there is nothing to show")
 	}
-	return s, nil
+	return File{MR: f.mr, At: at, Text: text, Changed: f.changed(at)}, nil
 }
+
+// Files are the paths of all files as they are after the change.
+func (f *Flow) Files(ctx context.Context) ([]string, error) { return f.world.Files(ctx, f.mr.Head) }
 
 // changed are the lines of a file that the change touched.
 func (f *Flow) changed(at model.Spot) (out [][2]int) {
@@ -553,9 +477,4 @@ func Name(s model.Spot) string {
 		}
 	}
 	return p
-}
-
-// Short is a step in a few words, such as "bar.go:943 Locked".
-func (s Step) Short() string {
-	return strings.TrimSpace(fmt.Sprintf("%s:%d %s", path.Base(filepath.ToSlash(s.At.Path)), s.At.Line+1, cmp.Or(s.Name, "")))
 }

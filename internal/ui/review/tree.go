@@ -19,7 +19,7 @@ func fileKey(file int) widget.Key { return widget.Key("f" + strconv.Itoa(file)) 
 
 // folders are the folders a file is listed under, the outermost first. A folder that holds nothing but one other is listed
 // together with it.
-func (s *Screen) folders(file int) []string {
+func (s *Diff) folders(file int) []string {
 	parts := strings.Split(s.files[file].Name, "/")
 	var out []string
 	for i := 1; i < len(parts); i++ {
@@ -33,7 +33,7 @@ func (s *Screen) folders(file int) []string {
 }
 
 // alone reports whether every file below dir is below inner. The files are in order, so the first and the last below dir tell.
-func (s *Screen) alone(dir, inner string) bool {
+func (s *Diff) alone(dir, inner string) bool {
 	for _, f := range s.files {
 		if strings.HasPrefix(f.Name, dir) && !strings.HasPrefix(f.Name, inner) {
 			return false
@@ -43,7 +43,7 @@ func (s *Screen) alone(dir, inner string) bool {
 }
 
 // list gives the tree its rows.
-func (s *Screen) list(u *gunim.UI) {
+func (s *Diff) list(u *gunim.UI) {
 	var keys []widget.Key
 	listed := map[string]bool{}
 	for i := range s.files {
@@ -66,7 +66,7 @@ func (s *Screen) list(u *gunim.UI) {
 }
 
 // row is the key of the row that stands for a file: its own, or that of the folder it is shut in.
-func (s *Screen) row(file int) widget.Key {
+func (s *Diff) row(file int) widget.Key {
 	for _, d := range s.dirs[file] {
 		if s.closed[d] {
 			return widget.Key("d" + d)
@@ -75,7 +75,7 @@ func (s *Screen) row(file int) widget.Key {
 	return fileKey(file)
 }
 
-func (s *Screen) item(k widget.Key) widget.TreeItem {
+func (s *Diff) item(k widget.Key) widget.TreeItem {
 	if k[0] == 'd' {
 		dir := string(k[1:])
 		n, viewed, up := 0, 0, []string(nil)
@@ -132,7 +132,7 @@ func (s *Screen) item(k widget.Key) widget.TreeItem {
 	return it
 }
 
-func (s *Screen) pick(k widget.Key, u *gunim.UI) gunim.Intent {
+func (s *Diff) pick(k widget.Key, u *gunim.UI) gunim.Intent {
 	if k[0] == 'd' {
 		dir := string(k[1:])
 		s.closed[dir] = !s.closed[dir]
@@ -140,6 +140,6 @@ func (s *Screen) pick(k widget.Key, u *gunim.UI) gunim.Intent {
 		return nil
 	}
 	i, _ := strconv.Atoi(string(k[1:]))
-	s.view.ShowFile(i, u)
+	s.Pick(func() { s.view.ShowFile(i, u) }, u)
 	return nil
 }

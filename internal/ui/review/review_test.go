@@ -8,6 +8,8 @@ import (
 
 	"github.com/marrasen/granska/internal/diff"
 	"github.com/marrasen/granska/internal/flow/review"
+	"github.com/marrasen/granska/internal/ui/kit"
+	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/gunimtest"
 	"github.com/marrasen/gunim/input"
@@ -22,8 +24,9 @@ func TestViewingQuickly(t *testing.T) {
 		c.Files = append(c.Files, review.File{OldText: was, NewText: "first\n" + was, File: diff.File{Old: name, New: name, Status: 'M', Added: 1,
 			Hunks: []diff.Hunk{{NewTo: 1}}}})
 	}
-	s := New(c)
-	w, u := gunimtest.Show(t, geom.Sz(1000, 600), s)
+	s := New("diff", c)
+	s.Tell, s.Front = func(kit.Told, *gunim.UI) {}, func(*gunim.UI) {}
+	w, u := gunimtest.Show(t, geom.Sz(1000, 600), s.Pane)
 	u.Focus(s.view)
 	press := func(k input.Key, m input.Mods) { w.Input(input.KeyPress{Key: k, Mods: m}) }
 	for i := range 5 {

@@ -56,11 +56,26 @@ func (s Store) Settings() (v Settings, err error) { return v, s.read("settings.j
 // SetSettings writes them.
 func (s Store) SetSettings(v Settings) error { return s.write("settings.json", v) }
 
-// changed names the file for one merge request, or for one local repository.
-func changed(mr model.MR) string {
+// Layout is how the panes were arranged for a merge request, or else, with own false, for the one before. It is nil if
+// nothing was kept.
+func (s Store) Layout(mr model.MR) (layout json.RawMessage, own bool, err error) {
+	if err := s.read(named("layouts", mr), &layout); err != nil || layout != nil {
+		return layout, true, err
+	}
+	err = s.read("layout.json", &layout)
+	return layout, false, err
+}
+
+// SetLayout keeps how the panes are arranged.
+func (s Store) SetLayout(mr model.MR, layout json.RawMessage) error {
+	return errors.Join(s.write(named("layouts", mr), layout), s.write("layout.json", layout))
+}
+
+// named names the file for one merge request, or for one local repository.
+func named(folder string, mr model.MR) string {
 	b, _ := json.Marshal([]any{mr.Server, mr.Project, mr.IID})
 	h := sha256.Sum256(b)
-	return filepath.Join("viewed", hex.EncodeToString(h[:12])+".json")
+	return filepath.Join(folder, hex.EncodeToString(h[:12])+".json")
 }
 
 // viewed is a file on disk: which change it is about, for a person reading it, and the files viewed.
@@ -73,7 +88,7 @@ type viewed struct {
 // Viewed is what SetViewed kept for a merge request.
 func (s Store) Viewed(mr model.MR) (map[string]bool, error) {
 	var v viewed
-	err := s.read(changed(mr), &v)
+	err := s.read(named("viewed", mr), &v)
 	if v.Files == nil {
 		v.Files = map[string]bool{}
 	}
@@ -82,5 +97,5 @@ func (s Store) Viewed(mr model.MR) (map[string]bool, error) {
 
 // SetViewed keeps which files of a merge request were viewed, by keys that the caller makes.
 func (s Store) SetViewed(mr model.MR, files map[string]bool) error {
-	return s.write(changed(mr), viewed{mr.Project, mr.IID, files})
+	return s.write(named("viewed", mr), viewed{mr.Project, mr.IID, files})
 }

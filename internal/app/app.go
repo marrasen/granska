@@ -19,14 +19,16 @@ import (
 	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/repo"
 	"github.com/marrasen/granska/internal/store"
-	"github.com/marrasen/granska/internal/ui/code"
+	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/granska/internal/ui/review"
+	"github.com/marrasen/granska/internal/ui/shell"
 	"github.com/marrasen/granska/internal/ui/start"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/driver"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
+	"github.com/marrasen/gunim/widget/dock"
 )
 
 // Options are what the command line asks for.
@@ -50,12 +52,10 @@ type app struct {
 	turn     int                // counts what was asked to be opened, so that an answer come too late is known
 	o        Options
 
-	inCode   bool // the code screen lies over the change
 	looked   chan looked
 	lookTurn int
 	lookStop context.CancelFunc // ends the lookup at hand
 	restStop context.CancelFunc // ends the one for the name the pointer rests on
-	asked    bool               // the lookup at hand is a new question, not a step back or along a list
 	again    func()             // the last question once more, when a download may give it a better answer
 
 	fetching  string // what is said of the download at hand, or nothing
@@ -104,8 +104,7 @@ func Run(ctx context.Context, o Options) error {
 			return err
 		}
 		start.Register(w)
-		review.Register(w)
-		code.Register(w)
+		shell.Register(w)
 		a.client, a.window = w.Client(), w
 		return a.serve(ctx)
 	})
@@ -117,7 +116,7 @@ func look(g *gunim.App) theme.Theme {
 	if err != nil {
 		return widget.Dark()
 	}
-	base := widget.Light().With(codeview.Light...)
+	base := widget.Light().With(codeview.Light...).With(dock.Light...)
 	if l.Dark {
 		base = widget.Dark()
 	}
@@ -160,14 +159,10 @@ func (a *app) serve(ctx context.Context) error {
 			}
 		case l := <-a.looked:
 			if l.turn == a.lookTurn {
-				if err := a.arrive(l); err != nil {
-					return err
-				}
+				a.arrive(l)
 			}
 		case f := <-a.fetched:
-			if err := a.arrived(f); err != nil {
-				return err
-			}
+			a.arrived(f)
 		case d := <-a.opened:
 			if d.turn == a.turn {
 				if err := a.show(ctx, d); err != nil {
@@ -179,8 +174,8 @@ func (a *app) serve(ctx context.Context) error {
 }
 
 func (a *app) hear(ctx context.Context, in gunim.Intent) error {
-	if done, err := a.hearCode(ctx, in); done {
-		return err
+	if a.browse != nil && a.hearCode(ctx, in) {
+		return nil
 	}
 	switch in := in.(type) {
 	case start.Open:
@@ -209,16 +204,24 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 			return fmt.Errorf("keeping what you have viewed: %w", err)
 		}
 		return nil
-	case review.Browse:
+	case shell.Arranged:
+		if a.o.Measure != nil || a.o.Shot != "" {
+			return nil
+		}
+		if err := a.store.SetLayout(a.review.Change.MR, in.Layout); err != nil {
+			a.tell(kit.Told{Title: "Can't keep how the tabs stand", Body: err.Error(), Kind: widget.ToastWarning})
+		}
+		return nil
+	case shell.Browse:
 		return a.client.OpenLink(a.review.Change.MR.URL)
-	case review.Leave:
+	case shell.Leave:
 		a.stop()
 		a.lookStop()
 		a.restStop()
 		a.endFetch()
 		go a.browse.Close() // apart, as it waits for a lookup to end
 		a.state.Working, a.state.Error = "", ""
-		return errors.Join(a.client.Unmount("review"), a.client.Mount(gunim.Root, "start", "start", a.state))
+		return errors.Join(a.client.Unmount("shell"), a.client.Mount(gunim.Root, "start", "start", a.state))
 	default:
 		return nil
 	}
@@ -234,15 +237,20 @@ func (a *app) show(ctx context.Context, d opened) error {
 		return a.client.Update("start", a.state)
 	}
 	a.review, a.browse, a.state.Working, a.state.Error, a.state.NeedToken = d.review, d.browse, "", "", false
-	if err := errors.Join(a.client.Mount(gunim.Root, "review", "review", d.review.Change, "review"), a.client.Unmount("start")); err != nil {
+	st := shell.State{Change: d.review.Change}
+	if a.o.Measure == nil && a.o.Shot == "" { // those want the usual layout
+		st.Layout, st.Mine, _ = a.store.Layout(st.Change.MR) // one that can't be read is made anew
+	}
+	if err := errors.Join(a.client.Mount(gunim.Root, "shell", "shell", st, "shell"), a.client.Unmount("start")); err != nil {
 		return err
 	}
 	ctx, a.stop = context.WithCancel(ctx)
 	if b := d.browse; slices.ContainsFunc(d.review.Change.Files, func(f flow.File) bool { return filepath.Ext(f.Path()) == ".go" }) {
 		go func() { _ = b.Prepare(ctx) }() // what goes wrong is told when it is needed
 	}
+	go a.listed(ctx, d.browse)
 	go func() {
-		err := review.Colour(ctx, d.review.Change, func(c review.Coloured) error { return a.client.Patch("review", c) })
+		err := review.Colour(ctx, d.review.Change, func(c review.Coloured) error { return a.client.Patch("shell", c) })
 		if a.o.Measure != nil && err == nil {
 			err = a.measure(ctx, d.review.Change)
 		}

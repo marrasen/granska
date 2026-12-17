@@ -1,0 +1,321 @@
+package shell
+
+import (
+	"encoding/json"
+	"slices"
+
+	"github.com/marrasen/granska/internal/model"
+	"github.com/marrasen/granska/internal/ui/kit"
+	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/widget"
+	"github.com/marrasen/gunim/widget/dock"
+)
+
+// place is somewhere the reader was.
+type place struct {
+	pane string
+	at   model.Spot
+}
+
+// home is where a pane stood before it was put away.
+type home struct {
+	to    dock.Target
+	share float32 // of the split it was a side of
+}
+
+// The shares of the room that the panes on the left, and the one at the bottom, start with.
+const (
+	left   = 0.22
+	bottom = 0.28
+)
+
+// arranged is the layout to open with: the one kept, or the usual one.
+func arranged(st State) dock.Layout {
+	var l dock.Layout
+	if json.Unmarshal(st.Layout, &l) == nil && len(l.Windows) > 0 {
+		l.Grouped = true
+		l.Mend(func(pane string) bool {
+			_, file := fileOf(pane)
+			return pane == diffPane || pane == listPane || pane == projectPane || file && st.Mine
+		})
+		if len(l.Windows) == 1 && l.Node(diffPane) != nil {
+			return l
+		}
+	}
+	l = dock.NewLayout(true, listPane, projectPane)
+	l.Add(diffPane, dock.Target{At: listPane, Side: dock.Right})
+	l.SetShare(split(&l, diffPane), left)
+	return l
+}
+
+// split is the split that a pane's group is a side of, or "".
+func split(l *dock.Layout, pane string) string {
+	if g := l.GroupOf(pane); g != nil {
+		if p := l.Parent(g.ID); p != nil {
+			return p.ID
+		}
+	}
+	return ""
+}
+
+// arrange shows the layout as it is now, has the files in sight read, and tells the application.
+func (s *Shell) arrange(u *gunim.UI) {
+	s.dock.SetLayout(s.layout, u)
+	for _, id := range s.dock.Shown() {
+		if _, ok := fileOf(id); ok {
+			s.file(id).Ask(s, u)
+		}
+	}
+	if now := marshal(s.layout); now != s.sent {
+		s.sent = now
+		u.Send(s, Arranged{[]byte(now)})
+	}
+	u.Invalidate()
+}
+
+// focus has the keys work in a pane that shows.
+func (s *Shell) focus(pane string, u *gunim.UI) {
+	s.dock.SetActive(pane, u)
+	n := s.pane(pane)
+	if u.HasFocus(n) {
+		return
+	}
+	u.Insert(s.dock, n) // it may be new, and is laid out only with the next frame
+	u.FocusFirstLaidOut(n)
+}
+
+// changed carries out what the user did to the tabs.
+func (s *Shell) changed(c dock.Change, u *gunim.UI) gunim.Intent {
+	switch c := c.(type) {
+	case dock.Close:
+		s.close(c.ID, u)
+		return nil
+	case dock.Detach:
+		s.dock.SetLayout(s.layout, u) // the tab goes back
+		s.tell(kit.Told{Title: "A tab can't have a window of its own yet", Kind: widget.ToastInfo}, u)
+		return nil
+	case dock.Show:
+		if reads(c.ID) && c.ID != s.last {
+			s.leave()
+			s.last = c.ID
+			defer s.enter(u)
+		}
+	}
+	if s.layout.Apply(c) {
+		s.arrange(u)
+	}
+	return nil
+}
+
+// note notes which pane is read in.
+func (s *Shell) note() {
+	if id := s.dock.Active(); reads(id) {
+		s.last = id
+	}
+}
+
+// where is the spot read in a pane.
+func (s *Shell) where(pane string) model.Spot {
+	if pane == diffPane {
+		return s.diff.Where()
+	}
+	return s.file(pane).Where()
+}
+
+// show brings a pane to the front, and goes to a spot in it unless at is nil. A pane that was closed opens again.
+func (s *Shell) show(pane string, at *model.Spot, u *gunim.UI) {
+	if s.layout.Node(pane) == nil {
+		s.add(pane)
+	}
+	s.layout.Show(pane)
+	switch {
+	case at == nil || *at == s.where(pane):
+	case pane == diffPane:
+		s.diff.Go(*at, u)
+	default:
+		s.file(pane).Go(*at, u)
+	}
+	s.arrange(u)
+	s.focus(pane, u)
+	if reads(pane) {
+		s.last = pane
+		s.reveal(u)
+	}
+}
+
+// add puts a pane in the layout: a file beside the tab read in last, and any other where it was, or else in its usual place.
+func (s *Shell) add(pane string) {
+	l := &s.layout
+	if reads(pane) {
+		to := dock.Target{At: diffPane, Index: -1}
+		if g := l.GroupOf(s.last); g != nil {
+			to = dock.Target{At: g.ID, Index: 1 + slices.IndexFunc(g.Kids, func(n *dock.Node) bool { return n.ID == s.last })}
+		}
+		l.Add(pane, to)
+		return
+	}
+	if h, ok := s.homes[pane]; ok && l.Add(pane, h.to) {
+		if h.share > 0 {
+			l.SetShare(split(l, pane), h.share)
+		}
+		return
+	}
+	mate := map[string]string{projectPane: listPane, listPane: projectPane}[pane]
+	switch {
+	case mate != "" && l.Node(mate) != nil:
+		l.Add(pane, dock.Target{At: mate, Index: -1})
+	case mate != "":
+		l.Add(pane, dock.Target{Side: dock.Left})
+		l.SetShare(split(l, pane), left)
+	default:
+		l.Add(pane, dock.Target{At: s.last, Side: dock.Bottom})
+		l.SetShare(split(l, pane), 1-bottom)
+	}
+}
+
+// toggle shows a pane, or puts it away.
+func (s *Shell) toggle(pane string, away bool, u *gunim.UI) {
+	if away {
+		s.close(pane, u)
+		return
+	}
+	s.show(pane, nil, u)
+}
+
+// close takes a pane out of the layout. The diff stays.
+func (s *Shell) close(pane string, u *gunim.UI) {
+	l := &s.layout
+	g := l.GroupOf(pane)
+	if pane == diffPane || g == nil {
+		return
+	}
+	s.leave()
+	if !reads(pane) {
+		s.homes[pane] = homeOf(l, pane)
+	}
+	l.Remove(pane)
+	next := s.last
+	if pane == s.last {
+		if g = l.Node(g.ID); g != nil {
+			next = g.Front
+		} else { // the pane went with its last tab, so back to the one read in before
+			for _, p := range s.way[:s.at+1] {
+				if l.Shows(p.pane) {
+					next = p.pane
+				}
+			}
+		}
+	}
+	delete(s.files, pane)
+	if !l.Shows(next) {
+		next = l.Shown(0)[0]
+	}
+	s.arrange(u)
+	s.focus(next, u)
+	if s.last = diffPane; reads(next) {
+		s.last = next
+	}
+}
+
+// homeOf is where a pane stands.
+func homeOf(l *dock.Layout, pane string) home {
+	g := l.GroupOf(pane)
+	if len(g.Kids) > 1 {
+		i := slices.IndexFunc(g.Kids, func(n *dock.Node) bool { return n.ID == pane })
+		return home{to: dock.Target{At: g.ID, Index: i}}
+	}
+	p := l.Parent(g.ID)
+	if p == nil {
+		return home{}
+	}
+	i := slices.IndexFunc(p.Kids, func(n *dock.Node) bool { return n.ID == g.ID })
+	side := [2]dock.Side{dock.Left, dock.Right}[i]
+	if p.Kind == dock.Column {
+		side = [2]dock.Side{dock.Top, dock.Bottom}[i]
+	}
+	return home{dock.Target{At: p.Kids[1-i].ID, Side: side}, p.Share}
+}
+
+// beside moves a tab to the other pane with code, or into a new one to the right if there is none.
+func (s *Shell) beside(pane string, u *gunim.UI) {
+	l := &s.layout
+	g := l.GroupOf(pane)
+	to := dock.Target{At: g.ID, Side: dock.Right}
+	for _, id := range l.Items() {
+		if o := l.GroupOf(id); reads(id) && o != g {
+			to = dock.Target{At: o.ID, Index: -1}
+		}
+	}
+	if to.Side != dock.Into && len(g.Kids) == 1 {
+		s.tell(kit.Told{Title: "Open another file first, to have two side by side", Kind: widget.ToastInfo}, u)
+		return
+	}
+	l.Move(pane, to)
+	s.arrange(u)
+	s.focus(pane, u)
+}
+
+// reveal shows in the project tree the file that is read.
+func (s *Shell) reveal(u *gunim.UI) {
+	if at, ok := fileOf(s.last); ok && !at.Outside {
+		s.tree.Reveal(at.Path, u)
+	}
+}
+
+// jump goes to another place, as [Shell.show] does, and keeps the way back.
+func (s *Shell) jump(pane string, at *model.Spot, u *gunim.UI) { s.going(pane, func() {}, at, u) }
+
+// going is [Shell.jump] to a pane that goes there by itself.
+func (s *Shell) going(pane string, goThere func(), at *model.Spot, u *gunim.UI) {
+	s.note()
+	s.leave()
+	goThere()
+	s.show(pane, at, u)
+	s.enter(u)
+}
+
+// leave keeps where the reader is, before they go elsewhere.
+func (s *Shell) leave() {
+	here := place{s.last, s.where(s.last)}
+	if s.at < 0 || s.way[s.at].pane != here.pane {
+		s.way = append(s.way[:s.at+1], here)
+		s.at++
+	}
+	s.way[s.at] = here
+}
+
+// enter notes a place just come to.
+func (s *Shell) enter(u *gunim.UI) {
+	here := place{s.last, s.where(s.last)}
+	if was := s.way[s.at]; was.pane != here.pane || was.at.Path != here.at.Path || was.at.Old != here.at.Old || was.at.Line != here.at.Line {
+		s.way = append(s.way[:s.at+1], here)
+		s.at++
+	}
+	if more := len(s.way) - 200; more > 0 {
+		s.way = slices.Delete(s.way, 0, more)
+		s.at -= more
+	}
+	s.reveal(u)
+	s.arrows()
+}
+
+// step goes back to the place before, or forward again.
+func (s *Shell) step(forward bool, u *gunim.UI) {
+	s.note()
+	s.leave()
+	to := s.at - 1
+	if forward {
+		to = s.at + 1
+	}
+	if to >= 0 && to < len(s.way) {
+		s.at = to
+		s.show(s.way[to].pane, &s.way[to].at, u)
+	}
+	s.arrows()
+	u.Invalidate()
+}
+
+// arrows lets the buttons be pressed that lead somewhere.
+func (s *Shell) arrows() {
+	s.back.Disabled, s.forward.Disabled = s.at <= 0, s.at+1 >= len(s.way)
+}

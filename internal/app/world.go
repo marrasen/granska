@@ -84,8 +84,8 @@ func (w *world) Checkout(ctx context.Context, commit string, old bool) (string, 
 	return filepath.EvalSymlinks(dir)
 }
 
-// project is the nearest folder above a file that has a go.mod, in a checkout.
-func project(dir, file string) string {
+// projectOf is the nearest folder above a file that has a go.mod, in a checkout.
+func projectOf(dir, file string) string {
 	for at := filepath.Dir(file); ; at = filepath.Dir(at) {
 		if _, err := os.Stat(filepath.Join(at, "go.mod")); err == nil {
 			return at
@@ -99,7 +99,7 @@ func project(dir, file string) string {
 func (w *world) goTools(ctx context.Context, dir, file string) (servers.GoTools, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	at := project(dir, file)
+	at := projectOf(dir, file)
 	if t, ok := w.tools[at]; ok {
 		return t, nil
 	}
@@ -140,7 +140,7 @@ func (w *world) Fetch(ctx context.Context, dir, file string, say func(string)) e
 	if err != nil {
 		return err
 	}
-	at, host := project(dir, file), ""
+	at, host := projectOf(dir, file), ""
 	var env []string
 	if u, err := url.Parse(w.remote.Address); err == nil && u.Scheme == "https" && w.remote.Token != "" {
 		host = u.Host
@@ -165,6 +165,11 @@ func GoAuth(w io.Writer) error {
 // Texts implements [browse.World].
 func (w *world) Texts(ctx context.Context, commit string, files []string) ([][]byte, error) {
 	return w.repo.Texts(ctx, commit, files)
+}
+
+// Files implements [browse.World].
+func (w *world) Files(ctx context.Context, commit string) ([]string, error) {
+	return w.repo.Files(ctx, commit)
 }
 
 // Read implements [browse.World].
