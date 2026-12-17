@@ -283,6 +283,72 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) {
 	}
 }
 
+// Go tries granska's own Go engine on a merge request of a project that is cloned already. It checks the code out in work,
+// and deletes that at the end.
+func Go(ctx context.Context, rp repo.Repo, base, head, self, work string, w, live io.Writer) error {
+	r := &report{w: w, live: live}
+	stop := make(chan struct{})
+	defer close(stop)
+	go r.tick(stop)
+	total, free := proc.SystemMemory()
+	r.line("system", nil, "%s/%s, %d processors, %.1f GB memory, %.1f GB free", runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), gb(total), gb(free))
+	r.doing("fetch the MR")
+	if !r.line("fetch the MR", rp.Fetch(ctx, head, base), "") {
+		return nil
+	}
+	changed, err := rp.Changed(ctx, base, head)
+	all, err2 := rp.Files(ctx, head)
+	if err := errors.Join(err, err2); err != nil {
+		return err
+	}
+	l := languages[0]
+	files := slices.DeleteFunc(append(changed, all...), func(f string) bool { return !l.has(f) })
+	mods, err := modcache(ctx, work)
+	if err != nil {
+		return err
+	}
+	s := proc.Spec{Kind: proc.GoLookup, Path: self, Args: []string{"goserver"}, Env: []string{"GOMODCACHE=" + mods}}
+	for i, what := range []string{"Go, first MR", "Go, next MR", "Go, the same MR again"} {
+		tree := filepath.Join(work, fmt.Sprint(min(i, 1)+1), "head")
+		if i < 2 {
+			r.doing("check it out")
+			if !r.line("check it out", rp.Checkout(ctx, tree, head), "") {
+				return nil
+			}
+			defer func() { _ = rp.Remove(context.WithoutCancel(ctx), tree) }()
+		}
+		root, spots := l.spots(tree, files, 20)
+		if len(spots) == 0 {
+			return errors.New("found no Go names to jump from")
+		}
+		at := filepath.Join(tree, filepath.FromSlash(root))
+		if i == 0 {
+			r.doing("Go for this project")
+			cache, err := os.UserCacheDir()
+			if err != nil {
+				return err
+			}
+			need := goLine(filepath.Join(at, "go.mod"))
+			goroot, err := servers.Dir(filepath.Join(cache, "granska", "servers")).Go(ctx, need)
+			if !r.line("Go for this project", err, "go.mod says %s, read with %s", need, filepath.Base(goroot)) {
+				return nil
+			}
+			s.Env = append(s.Env, "PATH="+filepath.Join(goroot, "bin")+string(filepath.ListSeparator)+os.Getenv("PATH"))
+		}
+		r.doing(what)
+		t, err := try(ctx, s, at, spots)
+		r.line(what, err, "%v", t)
+	}
+	return ctx.Err()
+}
+
+// modcache is where the user's Go keeps the modules it has fetched. Lookups ignore the user's go settings, so they are
+// told.
+func modcache(ctx context.Context, dir string) (string, error) {
+	out, err := proc.Run(ctx, proc.Spec{Kind: proc.GoDownload, Dir: dir, Path: "go", Args: []string{"env", "GOMODCACHE"}})
+	return strings.TrimSpace(string(out)), err
+}
+
 // goLine is the version of Go that a go.mod asks for.
 func goLine(file string) string {
 	b, _ := os.ReadFile(file)

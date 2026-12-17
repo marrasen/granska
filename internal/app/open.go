@@ -61,41 +61,53 @@ func (a *app) openMR(ctx context.Context, in start.Open) {
 		if err := a.store.SetSettings(settings); err != nil {
 			return nil, err
 		}
-		c, err := gitlab.New(base, token, http.DefaultTransport)
-		if err != nil {
-			return nil, err
-		}
-		say("Asking GitLab about !" + fmt.Sprint(iid))
-		p, err := c.Project(ctx, project)
-		if err != nil {
-			return nil, err
-		}
-		if in.Token != "" { // it got in, so it is worth keeping
-			if err := keyseal.Write(a.tokenFile(base), token); err != nil {
-				return nil, fmt.Errorf("keeping the token: %w", err)
+		mr, r, err := fetchMR(ctx, base, project, iid, token, settings.Folder, say, func() error {
+			if in.Token == "" {
+				return nil
 			}
-		}
-		m, err := c.MR(ctx, p.ID, iid)
+			return keyseal.Write(a.tokenFile(base), token)
+		})
 		if err != nil {
 			return nil, err
-		}
-		mr := model.MR{Server: base, Project: p.Path, IID: iid, Title: m.Title, State: m.State, Author: m.Author.Name, Source: m.Source, Target: m.Target,
-			URL: m.URL, Base: m.Refs.Base, Head: m.Refs.Head}
-		// The path comes from the server, so it must not lead out of the folder.
-		host, err := url.Parse(base)
-		if err != nil || !filepath.IsLocal(filepath.FromSlash(p.Path)) {
-			return nil, fmt.Errorf("%q can't be the name of a folder", p.Path)
-		}
-		dir := filepath.Join(settings.Folder, strings.ReplaceAll(host.Host, ":", "_"), filepath.FromSlash(p.Path)+".git")
-		r := repo.Repo{Dir: dir, Remote: repo.Remote{Address: p.HTTP, Token: token}, Progress: func(s string) { say("Fetching !" + fmt.Sprint(iid) + ": " + s) }}
-		if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
-			say("Cloning " + p.Path + ", this first time")
-			if r, err = repo.Clone(ctx, r.Remote, dir, "", func(s string) { say("Cloning " + p.Path + ", this first time: " + s) }); err != nil {
-				return nil, err
-			}
 		}
 		return flow.Load(ctx, mr, r, a.store)
 	})
+}
+
+// fetchMR asks GitLab about a merge request and sees to it that the project is cloned in folder. It calls accepted once
+// the token has got in, so that only one that works is kept.
+func fetchMR(ctx context.Context, base, project string, iid int, token, folder string, say func(string), accepted func() error) (mr model.MR, r repo.Repo, err error) {
+	c, err := gitlab.New(base, token, http.DefaultTransport)
+	if err != nil {
+		return mr, r, err
+	}
+	say("Asking GitLab about !" + fmt.Sprint(iid))
+	p, err := c.Project(ctx, project)
+	if err != nil {
+		return mr, r, err
+	}
+	if err := accepted(); err != nil {
+		return mr, r, fmt.Errorf("keeping the token: %w", err)
+	}
+	m, err := c.MR(ctx, p.ID, iid)
+	if err != nil {
+		return mr, r, err
+	}
+	mr = model.MR{Server: base, Project: p.Path, IID: iid, Title: m.Title, State: m.State, Author: m.Author.Name, Source: m.Source, Target: m.Target,
+		URL: m.URL, Base: m.Refs.Base, Head: m.Refs.Head}
+	// The path comes from the server, so it must not lead out of the folder.
+	host, err := url.Parse(base)
+	if err != nil || !filepath.IsLocal(filepath.FromSlash(p.Path)) {
+		return mr, r, fmt.Errorf("%q can't be the name of a folder", p.Path)
+	}
+	dir := filepath.Join(folder, strings.ReplaceAll(host.Host, ":", "_"), filepath.FromSlash(p.Path)+".git")
+	r = repo.Repo{Dir: dir, Remote: repo.Remote{Address: p.HTTP, Token: token}, Progress: func(s string) { say("Fetching !" + fmt.Sprint(iid) + ": " + s) }}
+	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
+		say("Cloning " + p.Path + ", this first time")
+		r, err = repo.Clone(ctx, r.Remote, dir, "", func(s string) { say("Cloning " + p.Path + ", this first time: " + s) })
+		return mr, r, err
+	}
+	return mr, r, nil
 }
 
 // local compares two commits of a repository on this computer.

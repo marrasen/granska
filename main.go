@@ -22,6 +22,7 @@ granska <a merge request's address>             opens it
 granska diff <folder> <commit> <commit>         compares two commits of a repository on this computer
 granska measure <any of the above>              opens it for about 20 seconds, measures the window, and writes the
                                                 result to granska-measure.txt in the folder you are in
+granska measure go <a merge request's address>  measures looking things up in its Go code instead
 granska probe [options] <a merge request's address>
 
 The last measures whether granska will work on this computer and with your GitLab, and writes the result to
@@ -44,6 +45,10 @@ func open(args []string) error {
 	if measure {
 		args = args[1:]
 	}
+	goCode := measure && len(args) == 2 && args[0] == "go"
+	if goCode {
+		args = args[1:]
+	}
 	switch {
 	case len(args) == 4 && args[0] == "diff":
 		o.Local = args[1:]
@@ -62,9 +67,17 @@ func open(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Println("Measuring. The window closes by itself when it is done. The result goes to", at)
+		if !goCode {
+			fmt.Println("The window closes by itself when it is done.")
+		}
+		fmt.Println("Measuring. The result goes to", at)
 		defer func() { _ = f.Close(); fmt.Println("\nWritten to", at) }()
 		o.Measure = io.MultiWriter(os.Stdout, f)
+	}
+	if goCode {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return app.MeasureGo(ctx, o.Address, o.Measure, console())
 	}
 	hideConsole()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -72,7 +85,18 @@ func open(args []string) error {
 	return app.Run(ctx, o)
 }
 
+// console is where to show how far something has come, or nil when nobody is watching.
+func console() io.Writer {
+	if i, err := os.Stdout.Stat(); err == nil && i.Mode()&os.ModeCharDevice != 0 {
+		return os.Stdout
+	}
+	return nil
+}
+
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "goserver" { // granska starts itself like this to look things up in Go code
+		return app.GoServer(context.Background())
+	}
 	if len(os.Args) < 2 || os.Args[1] != "probe" {
 		return open(os.Args[1:])
 	}
@@ -118,9 +142,7 @@ func run() error {
 			return nil
 		}
 	}
-	if i, err := os.Stdout.Stat(); err == nil && i.Mode()&os.ModeCharDevice != 0 {
-		o.Live = os.Stdout
-	}
+	o.Live = console()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	out, err := os.Create("granska-probe.txt")

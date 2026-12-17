@@ -72,18 +72,20 @@ Main keys. `Enter` or ctrl+click: go to definition. `u`: usages. `Alt+Left`: bac
 ### Two decisions that may change
 
 - **gopls or our own engine: our own, in step 2.** On the laptop gopls took 6.0 s to the first jump in a newly opened MR, over
-  the limit of 2.5 s set below. A 300-line spike on `go/types` is the start of ours. It agreed with gopls on 5,000 of 5,000 sampled identifiers, but lacks hover and
-  `go.work`. I guess 1,000 lines to finish it.
+  the limit of 2.5 s set below. Ours is written (`internal/gocheck`, 800 lines, run as `granska goserver`): definition, usages, hover, `go.work`,
+  and files for another system or behind a build tag, which gopls has no answer for. On 2,700 names in two repos it led where
+  gopls did, save that a package's name leads to the package instead of to the import line. On 1,200 names it missed no usage gopls has,
+  and it also counts calls through an interface such as `testing.TB`. Whole packages' usages are left out.
 
-  | First jump | gopls on the server, 400k lines | gopls on the laptop, your own repo | Own engine, on the server |
+  | First jump | gopls on the server, 400k lines | gopls on the laptop, your own repo | Own engine, on the server, 4 processors |
   |-|-|-|-|
-  | Repo never seen before | 6 s, peak 0.8 to 1.1 GB | 10.2 s | 1 s |
-  | Newly opened MR | 2.0 s | **6.0 s** | 1 s |
-  | MR opened before | 0.6 s | 1.2 s | 1 s |
-  | Memory, settled | 0.4 to 0.6 GB | 0.3 to 0.4 GB | under 0.2 GB |
+  | Repo never seen before | 6 s, peak 0.8 to 1.1 GB | 10.2 s | 0.2 to 0.6 s |
+  | Newly opened MR | 2.0 s | **6.0 s** | 0.2 to 0.6 s |
+  | MR opened before | 0.6 s | 1.2 s | 0.2 to 0.6 s |
+  | Memory, settled | 0.4 to 0.6 GB | 0.3 to 0.4 GB | 0.1 GB, 0.4 GB after a thousand lookups |
 
   The limit was: switch if a newly opened MR takes over 2.5 s on the laptop, or gopls settles above 700 MB. The laptop may be
-  about 3 times slower for our engine too, so step 2 measures that first, before it is finished. Ours speaks LSP as well, so
+  about 3 times slower for our engine too, so `granska measure go <MR URL>` measures that before the screens are built on it. Ours speaks LSP as well, so
   gopls stays as the fallback and nothing else changes. The symbol index answers while either starts.
 - **Where `codeview` and the tokenizer live.** They belong in gunim, but gunim is public and its API would be pinned while
   it still moves. They start here as packages that import only gunim and the standard library, and move when the API has
@@ -203,16 +205,15 @@ a file, and only for GitLab's own address. Redirects to another server are refus
 | Start to first paint | 65 to 200 ms | 164 ms after the diff was made | 400 ms |
 | Click on a downloaded MR to readable diff | 0.25 s for 300 files and 18,800 changed lines, colours 0.3 s later | not yet | 150 ms, 600 ms for 300 files |
 | Frame, scrolling a 56,000-row diff | 0.05 ms average, 27 ms worst | 0.2 to 0.8 ms average, 3.4 ms worst | 2 ms average, 8 ms worst |
-| Memory without language servers | 265 to 287 MB, of which an empty window is 184 | **344 to 372 MB**, of which an empty window is 315. Go's part is 21 to 32 | 200 MB |
+| Memory without language servers | 265 to 287 MB, of which an empty window is 184 | **344 to 372 MB**, of which an empty window is 315. Go's part is 21 to 33 | 400 MB, was 200 |
 | gopls, settled | 0.4 to 0.6 GB | 0.3 to 0.4 GB | 700 MB |
 | PHPantom, tsc | 0.14 GB, 0.2 to 0.3 GB | not yet, 0.12 GB | 400 MB each |
 | **Everything while reviewing one Go MR, chat open** | about 1 GB, added up | not yet | **1.2 GB** |
 | Idle CPU | 0.02% | 0.0% | 0.5% |
 
 The laptop's window is over its memory limit, and not because of what granska keeps: an empty window has 262 MB of its own, 30
-of it Go's. An MR of 25 files and 816 changed lines adds 22 MB, and scrolling through it 27 more. The rest is probably the two
-graphics drivers gunim starts on Windows, OpenGL and Direct3D. `GUNIM_PRESENT=gl` leaves Direct3D out, so measuring with it
-tells them apart. It is no cure by itself: with NVIDIA a window shown that way can stay white over remote desktop. Reading 300
+of it Go's. An MR of 25 files and 816 changed lines adds 22 MB, and scrolling through it 27 more. The rest isn't Direct3D, which gunim also starts on Windows: without it (`GUNIM_PRESENT=gl`) the empty window takes 311 MB
+instead of 315. Most likely it is the OpenGL driver, which granska can't do without, so the limit went from 200 to 400 MB. Reading 300
 files took 92 ms through git there, 1.9 s from a new checkout and 13 ms from the checkout again, probably because a virus
 scanner looks at each file first. So **a diff's text is read through git, never from the checkout.**
 

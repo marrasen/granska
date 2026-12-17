@@ -37,10 +37,9 @@ var languages = []language{
 			if err != nil {
 				return proc.Spec{}, err
 			}
-			// Lookups ignore the user's go settings, so they are told where the modules are.
-			mods, err := proc.Run(ctx, proc.Spec{Kind: proc.GoDownload, Dir: work, Path: "go", Args: []string{"env", "GOMODCACHE"}})
+			mods, err := modcache(ctx, work)
 			return proc.Spec{Kind: proc.GoLookup, Path: bin, Env: []string{
-				"GOMEMLIMIT=500MiB", "GOPLSCACHE=" + filepath.Join(work, "gopls-cache"), "GOMODCACHE=" + strings.TrimSpace(string(mods)),
+				"GOMEMLIMIT=500MiB", "GOPLSCACHE=" + filepath.Join(work, "gopls-cache"), "GOMODCACHE=" + mods,
 			}}, err
 		},
 	},
@@ -197,14 +196,15 @@ func try(ctx context.Context, s proc.Spec, root string, spots []lsp.Place) (t tr
 		t.found++
 		t.later = append(t.later, time.Since(from))
 	}
-	if ours != nil {
-		from := time.Now()
-		uses, err := sv.References(ctx, *ours)
-		if err != nil {
-			t.failures = append(t.failures, "usages: "+err.Error())
-		}
-		t.usages, t.usagesTook = len(uses), time.Since(from)
+	if ours == nil { // what every project uses is as much work to find
+		ours = &spots[0]
 	}
+	from := time.Now()
+	uses, err := sv.References(ctx, *ours)
+	if err != nil {
+		t.failures = append(t.failures, "usages: "+err.Error())
+	}
+	t.usages, t.usagesTook = len(uses), time.Since(from)
 	time.Sleep(4 * time.Second)
 	t.settled = sv.Process.Memory()
 	return t, nil
