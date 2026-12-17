@@ -5,6 +5,7 @@ import (
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/icon"
+	"github.com/marrasen/gunim/input"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
 )
@@ -55,9 +56,9 @@ func New(s State) *Screen {
 	c.address.OnCommit, c.token.OnCommit, c.folder.OnCommit = send, send, send
 	c.open.Kind, c.open.OnClick = widget.ButtonPrimary, func(*gunim.UI) gunim.Intent { return c.ready() }
 	c.back.OnClick = widget.Sends(Back{})
-	buttons := widget.Row(c.open)
+	buttons := widget.Row(c.open, kit.HelpButton(c.help))
 	if s.Change {
-		buttons = widget.Row(c.open, c.back)
+		buttons = widget.Row(c.open, c.back, kit.HelpButton(c.help))
 		c.token.Placeholder = "Leave empty to keep the one there is"
 	}
 
@@ -83,6 +84,16 @@ func New(s State) *Screen {
 	middle.Align = widget.AlignAt(0.5, 0.35)
 	c.Page = kit.NewPage(middle)
 	return c
+}
+
+func (s *Screen) help(u *gunim.UI) { s.Help(s, kit.Start, u) }
+
+// KeyFirst implements [gunim.KeyFirst].
+func (s *Screen) KeyFirst(e input.KeyPress, u *gunim.UI) bool {
+	if e.Key == input.KeyF1 {
+		s.help(u)
+	}
+	return e.Key == input.KeyF1
 }
 
 func gap(f *widget.Flex, px float32) *widget.Flex {

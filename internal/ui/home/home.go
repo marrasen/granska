@@ -61,9 +61,7 @@ const (
 	events = "Recent activity"
 )
 
-// Screen shows the list.
-//
-// Keys: the arrows and Enter in the list, / to type, and F5 to ask GitLab again.
+// Screen shows the list. Its keys are in [kit.Key]'s list.
 type Screen struct {
 	kit.Page
 	state State
@@ -170,7 +168,7 @@ func New(st State) *Screen {
 	title := label("To review", false)
 	title.Face = widget.MediumFont
 	tools := widget.Row(button(icon.CheckCheck, "Leave out the merged one chosen and all merged before it", s.clear), s.drop,
-		button(icon.RefreshCw, "Ask GitLab again (F5)", widget.Sends(Sync{})), button(icon.Settings, "Server, token and folder", widget.Sends(Settings{})))
+		button(icon.RefreshCw, kit.KeySync.Tip(), widget.Sends(Sync{})), button(icon.Settings, "Server, token and folder", widget.Sends(Settings{})), kit.HelpButton(s.help))
 	bar := widget.Row(title, s.status, s.asking, gap(tools, 2))
 	bar.Grow(s.status, 1)
 	head := widget.NewBox(gap(bar, 12))
@@ -490,15 +488,36 @@ func (s *Screen) offer(c Choices, u *gunim.UI) {
 
 // KeyFirst implements [gunim.KeyFirst].
 func (s *Screen) KeyFirst(e input.KeyPress, u *gunim.UI) bool {
-	switch {
-	case e.Key == input.KeyF5:
+	switch e.Key {
+	case input.KeyF5:
 		u.Send(s, Sync{})
-	case e.Key == input.KeySlash && !u.FocusTakesText():
-		u.Focus(s.filter)
+	case input.KeyF1:
+		s.help(u)
 	default:
 		return false
 	}
 	return true
+}
+
+func (s *Screen) help(u *gunim.UI) { s.Help(s, kit.List, u) }
+
+// Handle implements [gunim.Handler]: what is typed where nothing takes it.
+func (s *Screen) Handle(e input.Event, u *gunim.UI) bool {
+	switch kit.Types(e) {
+	case "/":
+		u.Focus(s.filter)
+	case "?":
+		s.help(u)
+	default:
+		return false
+	}
+	return true
+}
+
+// CatchKey implements [gunim.KeyCatcher], for when nothing has the keyboard.
+func (s *Screen) CatchKey(e input.Event, u *gunim.UI) bool {
+	k, ok := e.(input.KeyPress)
+	return ok && s.KeyFirst(k, u) || s.Handle(e, u)
 }
 
 // Register makes the screen known to a window under the name home.

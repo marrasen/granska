@@ -100,10 +100,7 @@ func reads(pane string) bool { return pane == diffPane || strings.Contains(pane,
 
 // Shell holds the panes.
 //
-// Keys: Alt+Left and Alt+Right, or a mouse's side buttons, go back and forward through the places read. Ctrl+P finds a file
-// by name and Ctrl+T anything declared, Ctrl+Shift+F finds a text in all files, Ctrl+W closes the tab, and s puts it beside the others, or back with them. Alt+1 to Alt+6 show the
-// project, the changed files, the usages, the search, the overview and the conversation, or put them away. Ctrl+Page Up and Ctrl+Page Down go through the tabs, and
-// Ctrl+Tab through the panes.
+// Its keys are in [kit.Key]'s list, as are those of its panes.
 type Shell struct {
 	kit.Page
 	change review.Change
@@ -205,8 +202,8 @@ func (s *Shell) header() gunim.Node {
 	toggles := func(pane string) func(u *gunim.UI) gunim.Intent {
 		return func(u *gunim.UI) gunim.Intent { s.toggle(pane, s.layout.Shows(pane), u); return nil }
 	}
-	s.back = button(icon.ArrowLeft, "Back (Alt+Left)", func(u *gunim.UI) gunim.Intent { s.step(false, u); return nil })
-	s.forward = button(icon.ArrowRight, "Forward (Alt+Right)", func(u *gunim.UI) gunim.Intent { s.step(true, u); return nil })
+	s.back = button(icon.ArrowLeft, kit.KeyBack.Tip(), func(u *gunim.UI) gunim.Intent { s.step(false, u); return nil })
+	s.forward = button(icon.ArrowRight, kit.KeyForward.Tip(), func(u *gunim.UI) gunim.Intent { s.step(true, u); return nil })
 	s.arrows()
 	title := widget.NewLabel(mr.Title)
 	title.Face, title.MaxLines = widget.MediumFont, 1
@@ -218,13 +215,15 @@ func (s *Shell) header() gunim.Node {
 	}
 	words := widget.Column(title, about)
 	words.Gap = theme.Fixed[float32](2)
-	tools := widget.Row(s.diff.Sides, button(icon.ScrollText, "Description, commits and comments (Alt+5)", toggles(aboutPane)), button(icon.FolderTree, "Project (Alt+1)", toggles(projectPane)), button(icon.GitCompare, "Changed files (Alt+2)", toggles(listPane)),
-		button(icon.Search, "Go to a file (Ctrl+P)", func(u *gunim.UI) gunim.Intent { s.find(u); return nil }),
-		button(icon.TextSearch, "Find in all files (Ctrl+Shift+F)", func(u *gunim.UI) gunim.Intent { s.search(u); return nil }),
-		button(icon.MessageSquare, "Ask about the change (a, or Alt+6)", toggles(askPane)))
+	tools := widget.Row(s.diff.Sides, button(icon.ScrollText, kit.KeyAbout.Tip(), toggles(aboutPane)), button(icon.FolderTree, kit.KeyProject.Tip(), toggles(projectPane)),
+		button(icon.GitCompare, kit.KeyChanged.Tip(), toggles(listPane)),
+		button(icon.Search, kit.KeyFile.Tip(), func(u *gunim.UI) gunim.Intent { s.find(u); return nil }),
+		button(icon.TextSearch, kit.KeyFind.Tip(), func(u *gunim.UI) gunim.Intent { s.search(u); return nil }),
+		button(icon.MessageSquare, kit.KeyChat.Tip(), toggles(askPane)))
 	if mr.URL != "" {
 		tools = widget.Row(tools, button(icon.ExternalLink, "Open in GitLab", widget.Sends(Browse{})))
 	}
+	tools = widget.Row(tools, kit.HelpButton(s.help))
 	tools.Gap = theme.Fixed[float32](2)
 	ways := widget.Row(button(icon.House, "Open another merge request", func(u *gunim.UI) gunim.Intent { s.still(); u.Send(s, s.place()); return Leave{} }), s.back, s.forward)
 	ways.Gap = theme.Fixed[float32](2)
@@ -394,6 +393,8 @@ func (s *Shell) keys(e input.KeyPress, u *gunim.UI) bool {
 		s.step(e.Key == input.KeyRight, u)
 	case alt && panel != "":
 		s.toggle(panel, s.dock.Active() == panel, u)
+	case e.Key == input.KeyF1:
+		s.help(u)
 	case ctrl && e.Key == input.KeyP:
 		s.find(u)
 	case ctrl && e.Key == input.KeyT:
@@ -417,11 +418,17 @@ func (s *Shell) KeyFirst(e input.KeyPress, u *gunim.UI) bool { return s.keys(e, 
 // CatchKey implements [gunim.KeyCatcher], for when nothing has the keyboard.
 func (s *Shell) CatchKey(e input.Event, u *gunim.UI) bool {
 	k, ok := e.(input.KeyPress)
-	return ok && s.keys(k, u)
+	return ok && s.keys(k, u) || s.Handle(e, u)
 }
 
-// Handle implements [gunim.Handler]: a mouse's side buttons.
+func (s *Shell) help(u *gunim.UI) { s.Help(s, kit.Review, u) }
+
+// Handle implements [gunim.Handler]: a mouse's side buttons, and what is typed where nothing takes it.
 func (s *Shell) Handle(e input.Event, u *gunim.UI) bool {
+	if kit.Types(e) == "?" {
+		s.help(u)
+		return true
+	}
 	h, ok := e.(input.HistoryStep)
 	if ok {
 		s.step(h.Forward, u)

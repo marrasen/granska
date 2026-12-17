@@ -43,10 +43,7 @@ type (
 // Name is a file's name for a reader.
 func Name(s model.Spot) string { return browse.Name(s) }
 
-// Pane shows one file.
-//
-// Keys: Enter follows the name the keys are on, as a click with Ctrl held does, u lists where it is used, j and k go to the
-// next and the previous of those, o shows the same line in the change, y copies a reference, and Ctrl+F finds.
+// Pane shows one file. Its keys are in [kit.Key]'s list.
 type Pane struct {
 	*kit.Pane
 	// Tell shows a notice, Step goes to the next usage listed or the one before, and Other shows a spot in the change.

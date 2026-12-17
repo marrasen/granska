@@ -28,11 +28,7 @@ type Viewed struct {
 type Split struct{ On bool }
 
 // Diff shows one change. It is two panes, the diff itself and the list of changed files, and how many were viewed.
-//
-// Keys in both: j and k go to the next and the previous file, n and Shift+N to the next and the previous change, v marks
-// the file as viewed and goes on to the next that isn't, x shows all of the file, o opens it in a tab of its own, y copies a
-// reference to the lines selected, d puts what was and what is side by side or under each other, Enter follows the name the keys are on, as a click with Ctrl held does, u lists where it
-// is used, and Ctrl+F finds.
+// Their keys are in [kit.Key]'s list.
 type Diff struct {
 	Pane   *kit.Pane
 	List   *kit.Pane
@@ -105,7 +101,7 @@ func New(id string, c Change) *Diff {
 		s.Moved(u)
 		return nil
 	}
-	s.Sides = widget.NewIconButton(icon.Columns2, "Side by side (d)")
+	s.Sides = widget.NewIconButton(icon.Columns2, kit.KeySides.Tip())
 	s.Sides.KeepFocus, s.Sides.OnClick = true, func(u *gunim.UI) gunim.Intent {
 		s.Front(u)
 		return s.SetSplit(!s.view.Split(), u)
