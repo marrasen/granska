@@ -3,6 +3,7 @@ package shell
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/gunim/geom"
@@ -35,5 +36,26 @@ func TestPlaces(t *testing.T) {
 	if mine, other := arranged(State{Layout: []byte(kept), Mine: true}), arranged(State{Layout: []byte(kept)}); !slices.Equal(mine.Items(), s.layout.Items()) ||
 		!slices.Equal(other.Items(), []string{listPane, aboutPane, diffPane}) {
 		t.Errorf("the next time come %q, and for another change %q", mine.Items(), other.Items())
+	}
+}
+
+// Asking again while the chat shows once moved its text field out of it.
+func TestAskAgain(t *testing.T) {
+	s := New(State{})
+	w, u := gunimtest.Show(t, geom.Sz(1200, 700), s)
+	w.PaintWhenLooked(false)
+	var was geom.Rect
+	for again := range 2 {
+		s.ask(nil, u)
+		for range 60 {
+			w.Frame(time.Second / 60)
+		}
+		at, drawn := u.Bounds(s.chat.Field)
+		if !drawn || !u.HasFocus(s.chat.Field) || again > 0 && at != was {
+			t.Fatalf("time %d: the field is at %v, drawn %v, and has the keyboard: %v", again+1, at, drawn, u.HasFocus(s.chat.Field))
+		}
+		was = at
+		u.Focus(nil)
+		w.Frame(time.Second / 60)
 	}
 }

@@ -92,7 +92,7 @@ func (s *Shell) focus(pane string, u *gunim.UI) {
 	if u.HasFocus(n) {
 		return
 	}
-	u.Insert(s.dock, n) // it may be new, and is laid out only with the next frame
+	u.Insert(s.dock, s.pane(pane)) // it may be new, and is laid out only with the next frame
 	u.FocusFirstLaidOut(n)
 }
 
