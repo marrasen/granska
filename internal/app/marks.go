@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 
+	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/granska/internal/ui/shell"
 	"github.com/marrasen/gunim"
@@ -100,6 +103,42 @@ func (a *app) write(ctx context.Context, in kit.Say) {
 	})
 }
 
+// approve approves the version on screen, or takes that back, and reads how it stands again.
+func (a *app) approve(ctx context.Context, on bool) {
+	w := a.work
+	a.apart(ctx, func() func() {
+		failed, err := "Your approval is still there", error(nil)
+		if on {
+			failed, err = "It isn't approved", w.from.Approve(ctx, w.project.ID, w.mr.IID, w.mr.Head)
+		} else {
+			err = w.from.Unapprove(ctx, w.project.ID, w.mr.IID)
+		}
+		return func() {
+			if a.review != w.review {
+				return
+			}
+			var e *gitlab.Error
+			switch errors.As(err, &e); {
+			case err == nil && on:
+				a.tell(kit.Told{Title: "Approved", Kind: widget.ToastSuccess})
+			case err == nil:
+				a.tell(kit.Told{Title: "Your approval is taken back", Kind: widget.ToastSuccess})
+			case e != nil && e.Status == http.StatusConflict:
+				a.tell(kit.Told{Title: failed, Body: "Somebody has pushed a newer version than the one you are reading.", Kind: widget.ToastWarning, Button: "Show new version", Do: shell.Renew{}})
+			case e != nil && e.Status == http.StatusUnauthorized: // what GitLab says to one who may not approve
+				a.tell(kit.Told{Title: failed, Body: "GitLab says that you may not approve this one. It may be your own.", Kind: widget.ToastError})
+			default:
+				words := kit.Shorten(err.Error(), 400)
+				if refused(err) {
+					words += ". The token needs Merge Request: Approve, which you can give it in GitLab"
+				}
+				a.tell(kit.Told{Title: failed, Body: words, Kind: widget.ToastError})
+			}
+			a.discuss(ctx)
+		}
+	})
+}
+
 // hearMark takes what the shell asks about the mark and the version. It returns false for anything else.
 func (a *app) hearMark(ctx context.Context, in gunim.Intent) bool {
 	if a.from == nil || a.home == nil {
@@ -135,6 +174,8 @@ func (a *app) hearMark(ctx context.Context, in gunim.Intent) bool {
 	switch in := in.(type) {
 	case kit.Say:
 		a.write(ctx, in)
+	case shell.Approve:
+		a.approve(ctx, in.On)
 	case shell.Mark:
 		do("It isn't marked", func() error { return h.Mark(ctx, w.project, w.mr, in.Tested) })
 	case shell.Unmark:

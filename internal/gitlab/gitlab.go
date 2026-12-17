@@ -452,6 +452,32 @@ func (c *Client) Resolve(ctx context.Context, project, iid int, id string, on bo
 	return err
 }
 
+// Approvals are who approved a merge request, and what the user did and may do.
+type Approvals struct {
+	By []struct {
+		User User `json:"user"`
+	} `json:"approved_by"`
+	Mine bool `json:"user_has_approved"`
+	May  bool `json:"user_can_approve"`
+}
+
+// Approvals asks who approved a merge request.
+func (c *Client) Approvals(ctx context.Context, project, iid int) (a Approvals, err error) {
+	return a, c.get(ctx, mr(project, iid)+"/approvals", nil, &a)
+}
+
+// Approve approves a merge request if its head is still the one given.
+func (c *Client) Approve(ctx context.Context, project, iid int, head string) error {
+	_, err := c.call(ctx, http.MethodPost, "v4/"+mr(project, iid)+"/approve", nil, map[string]string{"sha": head}, nil)
+	return err
+}
+
+// Unapprove takes the user's approval back.
+func (c *Client) Unapprove(ctx context.Context, project, iid int) error {
+	_, err := c.call(ctx, http.MethodPost, "v4/"+mr(project, iid)+"/unapprove", nil, nil, nil)
+	return err
+}
+
 // EditNote changes a comment.
 func (c *Client) EditNote(ctx context.Context, project, iid, note int, body string) error {
 	_, err := c.call(ctx, http.MethodPut, fmt.Sprintf("v4/%s/notes/%d", mr(project, iid), note), nil, map[string]string{"body": body}, nil)

@@ -289,6 +289,16 @@ func (l *lab) about(ctx context.Context, project, iid int) (a review.About) {
 		a.Failed = "The description can't be read. " + err.Error()
 	}
 	a.Description = m.About
+	if m.State == "opened" {
+		if got, err := l.Approvals(ctx, project, iid); err != nil {
+			a.Failed = strings.TrimSpace(a.Failed + "\nWho approved it can't be read. " + err.Error())
+		} else {
+			a.Approval = &model.Approval{Mine: got.Mine, May: got.May}
+			for _, by := range got.By {
+				a.Approval.By = append(a.Approval.By, by.User.Name)
+			}
+		}
+	}
 	all, err := l.Discussions(ctx, project, iid)
 	if err != nil {
 		a.Failed = strings.TrimSpace(a.Failed + "\nThe comments can't be read. " + err.Error())

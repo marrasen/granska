@@ -31,6 +31,8 @@ type (
 	// Mark says in GitLab that the user has reviewed the version on screen, and Unmark takes that back.
 	Mark   struct{ Tested bool }
 	Unmark struct{}
+	// Approve approves the version on screen in GitLab, or takes that back.
+	Approve struct{ On bool }
 	// Since asks for only what changed after the review, or for the whole change again.
 	Since struct{ On bool }
 	// Renew asks for the newest version.
@@ -472,6 +474,7 @@ func Register(w *gunim.Window) {
 	gunim.RegisterPatch(w, name, func(s *Shell, st Standing, u *gunim.UI) { s.stand.set(st, u) })
 	gunim.RegisterPatch(w, name, func(s *Shell, a review.About, u *gunim.UI) {
 		s.about.Set(a, u)
+		s.stand.setApproval(a.Approval, u)
 		s.diff.SetThreads(a.Threads, u)
 	})
 	gunim.RegisterPatch(w, name, func(s *Shell, g Goto, u *gunim.UI) { s.jump(paneOf(g.At), &g.At, u) })

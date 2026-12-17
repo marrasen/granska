@@ -132,6 +132,7 @@ Manually reviewed at `eddc845a8bef`.
 | Projects | Code: Download | git clone and fetch |
 | Projects | Work Item: Read, Create, Update, Delete | the mark: a comment and a reaction on the MR live here |
 | Projects | Merge Request: Create, Update | comments on lines and answers; resolving a thread |
+| Projects | Merge Request: Approve | approving open MRs |
 | User | User, Project, Merge Request, Event, Personal Access Token: Read | who you are, activity, when the token expires |
 | Instance | Metadata: Read | the server's version |
 

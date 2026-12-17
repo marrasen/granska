@@ -23,7 +23,8 @@ type About struct {
 	Description string
 	Commits     []model.Commit
 	Threads     []model.Thread
-	Failed      string // why some of it is missing
+	Approval    *model.Approval // nil once it is merged, or if it can't be read
+	Failed      string          // why some of it is missing
 }
 
 // Overview shows the description, the commits and what was said.
@@ -58,6 +59,9 @@ func (o *Overview) Set(a About, u *gunim.UI) {
 	keys := []widget.Key{"D"}
 	if a.Failed != "" {
 		keys = append(keys, "f")
+	}
+	if a.Approval != nil && len(a.Approval.By) > 0 {
+		keys = append(keys, "a")
 	}
 	keys = append(keys, "c")
 	for i := range a.Commits {
@@ -121,6 +125,8 @@ func (o *Overview) part(k widget.Key) gunim.Node {
 		l := widget.NewLabel(a.Failed)
 		l.Color, l.Selectable = widget.FieldError, true
 		return padded(l, 4, 4)
+	case k == "a":
+		return padded(quiet("Approved by "+strings.Join(a.Approval.By, ", ")), 4, 4)
 	case k == "c":
 		return heading(count(len(a.Commits), "commit"))
 	case k == "t":

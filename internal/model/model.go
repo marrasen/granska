@@ -134,6 +134,12 @@ type Symbol struct {
 	Type      bool   // a type, a class or an interface
 }
 
+// Approval is who approved a merge request, and whether the user did and may.
+type Approval struct {
+	By        []string
+	Mine, May bool
+}
+
 // Match is a place where a text was found.
 type Match struct {
 	At   Spot

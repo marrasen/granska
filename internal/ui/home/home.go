@@ -127,6 +127,17 @@ func New(st State) *Screen {
 		if strings.Contains(words, "://") {
 			return Open{strings.TrimSpace(words)}
 		}
+		var only widget.Key // the one that is left, which may be in two parts of the list
+		for k, i := range s.items {
+			if only != "" && (s.items[only].MR.Project != i.MR.Project || s.items[only].MR.IID != i.MR.IID) {
+				only = ""
+				break
+			}
+			only = k
+		}
+		if words != "" && only != "" {
+			return s.pick(only, u)
+		}
 		u.Focus(s.list)
 		return nil
 	}
