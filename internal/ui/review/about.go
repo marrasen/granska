@@ -101,7 +101,9 @@ func heading(words string) gunim.Node {
 // part is the node of a row of the list.
 func (o *Overview) part(k widget.Key) gunim.Node {
 	if k == "d" {
-		return padded(quiet("Asking GitLab"), 16, 8)
+		d := kit.NewDoing(true)
+		d.Set("Asking GitLab", nil)
+		return padded(d, 24, 8)
 	}
 	a := o.about
 	words, _, _ := strings.Cut(string(k), "/")

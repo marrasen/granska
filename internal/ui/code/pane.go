@@ -62,7 +62,8 @@ type Pane struct {
 	file  *browse.File
 	view  *codeview.View
 	find  *codeview.Finder
-	words *widget.Label // while there is no file to show
+	words *widget.Label // why there is no file to show
+	doing *kit.Doing    // while it is on its way
 }
 
 // slow is how long a file takes before the pane says that it is on its way.
@@ -70,7 +71,7 @@ const slow = 300 * time.Millisecond
 
 // NewPane makes a pane of a name for the file at a spot. It is empty until [Pane.Ask] has been answered.
 func NewPane(id string, at model.Spot) *Pane {
-	p := &Pane{id: id, want: at, view: codeview.New(), words: label("", true)}
+	p := &Pane{id: id, want: at, view: codeview.New(), words: label("", true), doing: kit.NewDoing(true)}
 	p.words.MaxLines = 4
 	p.find = codeview.NewFinder(p.view)
 	p.view.OnName = func(at codeview.Pos, u *gunim.UI) gunim.Intent {
@@ -85,6 +86,7 @@ func NewPane(id string, at model.Spot) *Pane {
 	}
 	body := widget.NewOverlay(widget.NewScrollBars(p.view))
 	body.Add(p.words, widget.AtCenter, geom.Point{})
+	body.Add(p.doing, widget.AtCenter, geom.Point{})
 	p.Pane = kit.NewPane(body, p.find, p.keys)
 	return p
 }
@@ -98,14 +100,14 @@ func (p *Pane) Ask(from gunim.Node, u *gunim.UI) {
 	u.Send(from, Load{p.id, p.want})
 	u.After(slow, func(u *gunim.UI) {
 		if p.file == nil && p.words.Text == "" {
-			p.words.Text = "Loading"
-			u.Invalidate()
+			p.doing.Set("Reading the file", u)
 		}
 	})
 }
 
 // Set shows the file.
 func (p *Pane) Set(l Loaded, u *gunim.UI) {
+	p.doing.Set("", u)
 	if p.words.Text = l.Failed; l.Failed != "" {
 		u.Invalidate()
 		return

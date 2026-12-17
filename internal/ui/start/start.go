@@ -13,8 +13,8 @@ import (
 type State struct {
 	Address   string
 	Folder    string
-	NeedToken bool   // there is no token for the address's server yet, or it was turned down
-	Working   string // what is being done, while something is
+	NeedToken bool         // there is no token for the address's server yet, or it was turned down
+	Working   kit.Progress // of what was asked for
 	Error     string
 	Change    bool // there is a list to go back to: this is to change the server, the token or the folder
 }
@@ -23,8 +23,6 @@ type State struct {
 type (
 	// Open asks for a merge request to be opened. Token is empty when none was typed.
 	Open struct{ Address, Token, Folder string }
-	// Stop asks for the work to be given up.
-	Stop struct{}
 	// Choose asks for a folder to be chosen.
 	Choose struct{}
 	// Back asks for the list of merge requests.
@@ -37,16 +35,16 @@ type (
 type Screen struct {
 	kit.Page
 	address, token, folder *widget.TextField
-	ask, work              *widget.Fold
-	open, stop, back       *widget.Button
-	doing, wrong           *widget.Label
+	ask                    *widget.Fold
+	open, back             *widget.Button
+	wrong                  *widget.Label
 	shown                  State
 }
 
 // New makes the screen.
 func New(s State) *Screen {
 	c := &Screen{address: widget.NewTextField(), token: widget.NewTextField(), folder: widget.NewTextField(),
-		open: widget.NewButton("Open"), stop: widget.NewButton("Stop"), back: widget.NewButton("Back"), doing: widget.NewLabel(""), wrong: widget.NewLabel("")}
+		open: widget.NewButton("Open"), back: widget.NewButton("Back"), wrong: widget.NewLabel("")}
 	title := widget.NewLabel("Which GitLab?")
 	title.Size = widget.HeadingSize
 	c.address.Placeholder = "https://gitlab.example.com, or a merge request there"
@@ -56,10 +54,10 @@ func New(s State) *Screen {
 	send := func(string, *gunim.UI) gunim.Intent { return c.ready() }
 	c.address.OnCommit, c.token.OnCommit, c.folder.OnCommit = send, send, send
 	c.open.Kind, c.open.OnClick = widget.ButtonPrimary, func(*gunim.UI) gunim.Intent { return c.ready() }
-	c.stop.OnClick, c.back.OnClick = widget.Sends(Stop{}), widget.Sends(Back{})
-	buttons := widget.Row(c.open, c.stop)
+	c.back.OnClick = widget.Sends(Back{})
+	buttons := widget.Row(c.open)
 	if s.Change {
-		buttons = widget.Row(c.open, c.stop, c.back)
+		buttons = widget.Row(c.open, c.back)
 		c.token.Placeholder = "Leave empty to keep the one there is"
 	}
 
@@ -75,15 +73,11 @@ func New(s State) *Screen {
 			"merge requests as reviewed it also needs Work Item: Create, Update and Delete. An older kind needs read_api and read_repository, "+
 			"or api to mark. It is kept sealed on this computer.", tokens), s.NeedToken || s.Change)
 
-	c.doing.Color, c.doing.MaxLines = widget.Placeholder, 1
 	c.wrong.Color, c.wrong.Selectable = widget.FieldError, true
-	busy := widget.NewProgressBar()
-	busy.Indeterminate = true
-	c.work = widget.NewFold(gap(widget.Column(busy, c.doing), 8), false)
 
 	all := gap(widget.Column(title, part("Address", c.address, "", nil), c.ask,
 		part("Folder for granska's copies", folder, "granska clones projects here, and never touches your own checkouts.", nil),
-		buttons, c.work, c.wrong), 18)
+		buttons, c.wrong), 18)
 	all.Cross, all.PartGaps = widget.CrossStretch, true
 	middle := widget.NewBox(widget.NewSized(all, 620, 0))
 	middle.Align = widget.AlignAt(0.5, 0.35)
@@ -114,7 +108,7 @@ func part(name string, field gunim.Node, words string, link gunim.Node) gunim.No
 }
 
 func (s *Screen) ready() gunim.Intent {
-	if s.shown.Working != "" || s.address.Text() == "" {
+	if s.shown.Working != (kit.Progress{}) || s.address.Text() == "" {
 		return nil
 	}
 	return Open{s.address.Text(), s.token.Text(), s.folder.Text()}
@@ -129,12 +123,9 @@ func (s *Screen) Set(now State, u *gunim.UI) {
 		s.folder.SetText(now.Folder, u)
 	}
 	s.ask.SetOpen(now.NeedToken || now.Change, u)
-	s.work.SetOpen(now.Working != "", u)
-	if now.Working != "" {
-		s.doing.Text = now.Working
-	}
+	s.Wait(s, now.Working, u)
 	s.wrong.Text = now.Error
-	s.open.Disabled, s.stop.Disabled = now.Working != "", now.Working == ""
+	s.open.Disabled = now.Working != (kit.Progress{})
 	if now.NeedToken && !s.shown.NeedToken && now.Address != "" {
 		u.FocusFirstLaidOut(s.token)
 	}

@@ -2,7 +2,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -59,6 +58,8 @@ type app struct {
 	screens  int // counts those shown
 	opened   chan opened
 	stop     context.CancelFunc // ends the work on what is being opened
+	opening  string             // the address of it, or nothing
+	free     chan struct{}      // closed once the work before has ended, so that no two write to one clone
 	turn     int                // counts what was asked to be opened, so that an answer come too late is known
 	later    chan func()        // what is to be done here once something done apart is over
 	o        Options
@@ -99,7 +100,7 @@ type work struct {
 // opened is the end of opening a change, or word of how far it has come.
 type opened struct {
 	turn  int
-	doing string
+	doing kit.Progress
 	work
 	err       error
 	needToken bool
@@ -113,9 +114,10 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	none := func() {}
-	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), later: make(chan func()), stop: none, end: none, o: o,
+	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), later: make(chan func()), stop: none, end: none, o: o, free: make(chan struct{}),
 		looked: make(chan looked), lookStop: none, restStop: none, fetched: make(chan fetched), fetchStop: none, last: make(chan struct{})}
 	close(a.last)
+	close(a.free)
 	if a.settings, err = a.store.Settings(); err != nil {
 		return fmt.Errorf("reading the settings: %w", err)
 	}
@@ -174,7 +176,7 @@ func (a *app) serve(ctx context.Context) error {
 	}
 	switch {
 	case a.o.Local != nil:
-		a.open(ctx, func(ctx context.Context, _ func(string)) (work, error) { return a.local(ctx, a.o.Local) })
+		a.open(ctx, "Comparing the commits", func(ctx context.Context, _ func(kit.Progress)) (work, error) { return a.local(ctx, a.o.Local) })
 	case a.o.Address != "":
 		a.openMR(ctx, a.o.Address, "")
 	}
@@ -272,7 +274,7 @@ func (a *app) refresh(ctx context.Context) error {
 		}
 		return a.client.Update(a.id, a.list())
 	}
-	a.tell(kit.Busy{Words: cmp.Or(a.state.Working, a.fetching)})
+	a.tell(a.state.Working)
 	if a.state.Error != "" {
 		a.tell(kit.Told{Title: "That can't be shown", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
 		a.state.Error = ""
@@ -288,10 +290,8 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 	switch in := in.(type) {
 	case start.Open:
 		a.begin(ctx, in)
-	case start.Stop, homeui.Stop:
-		a.stop()
-		a.turn++
-		a.state.Working = ""
+	case kit.Stop:
+		a.giveUp()
 	case start.Choose:
 		// The dialog waits for the user, and the window's other wishes must not wait with it.
 		found, err := a.client.ChooseFiles(ctx, driver.ChooseOptions{Title: "Folder for granska's copies", Folders: true, Folder: a.state.Folder})
@@ -407,11 +407,17 @@ func (a *app) reading(in shell.Reading) error {
 	return nil
 }
 
-// leave lets go of the change that is open.
-func (a *app) leave() {
+// giveUp stops what is being opened.
+func (a *app) giveUp() {
 	a.stop()
 	a.turn++
-	a.state.Working, a.state.Error = "", ""
+	a.opening, a.state.Working = "", kit.Progress{}
+}
+
+// leave lets go of the change that is open.
+func (a *app) leave() {
+	a.giveUp()
+	a.state.Error = ""
 	a.end()
 	a.lookStop()
 	a.restStop()
@@ -432,7 +438,7 @@ func (a *app) show(ctx context.Context, d opened) error {
 	if d.review == nil {
 		a.state.Working, a.state.Error, a.state.NeedToken = d.doing, "", a.state.NeedToken || d.needToken
 		if d.err != nil {
-			a.state.Error = d.err.Error()
+			a.state.Error, a.opening = d.err.Error(), ""
 		}
 		return a.refresh(ctx)
 	}
@@ -506,13 +512,13 @@ func (a *app) discuss(ctx context.Context) {
 	})
 }
 
-// open does work apart from the window and shows what comes of it.
-func (a *app) open(ctx context.Context, do func(ctx context.Context, say func(string)) (work, error)) {
-	a.stop()
-	a.turn++
-	turn := a.turn
+// open does work apart from the window and shows what comes of it. The title says what is being opened.
+func (a *app) open(ctx context.Context, title string, do func(ctx context.Context, say func(kit.Progress)) (work, error)) {
+	a.giveUp()
+	turn, last, free := a.turn, a.free, make(chan struct{})
 	ctx, a.stop = context.WithCancel(ctx)
-	a.state.Working, a.state.Error = "Opening", ""
+	a.free = free
+	a.state.Working, a.state.Error = kit.Progress{Title: title, Doing: "Getting ready", Share: -1}, ""
 	tell := func(d opened) {
 		d.turn = turn
 		select {
@@ -521,7 +527,12 @@ func (a *app) open(ctx context.Context, do func(ctx context.Context, say func(st
 		}
 	}
 	go func() {
-		w, err := do(ctx, func(s string) { tell(opened{doing: s}) })
+		<-last
+		w, err := do(ctx, func(p kit.Progress) {
+			p.Title = title
+			tell(opened{doing: p})
+		})
+		close(free)
 		tell(opened{work: w, err: err, needToken: refused(err)})
 	}()
 }

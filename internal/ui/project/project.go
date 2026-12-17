@@ -26,6 +26,7 @@ type Pane struct {
 	*widget.Tree
 	OnPick func(path string, u *gunim.UI)
 
+	doing   *kit.Doing          // until the files are known
 	files   []string            // in order, so that those of a folder stand together
 	changed map[string]byte     // by path: what git says happened, such as M. Folders end with a slash.
 	open    map[string]bool     // folders
@@ -41,7 +42,9 @@ func New(changed map[string]byte) *Pane {
 			p.changed[d] = 'M'
 		}
 	}
-	p.Item, p.OnActivate = p.item, p.pick
+	p.doing = kit.NewDoing(true)
+	p.doing.Set("Listing the files", nil)
+	p.Item, p.OnActivate, p.Empty = p.item, p.pick, p.doing
 	return p
 }
 
@@ -58,6 +61,7 @@ func above(file string) (out []string) {
 // Set gives the tree its files.
 func (p *Pane) Set(f Files, u *gunim.UI) {
 	p.files = slices.Sorted(slices.Values(f.List))
+	p.doing.Set("", u)
 	clear(p.kids)
 	p.list(u)
 }

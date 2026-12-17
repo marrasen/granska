@@ -172,6 +172,7 @@ func (a *app) listed(ctx context.Context, b *browse.Flow) {
 	if err != nil {
 		if ctx.Err() == nil {
 			a.tell(kit.Told{Title: "Can't list the project's files", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
+			a.tell(project.Files{})
 		}
 		return
 	}

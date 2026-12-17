@@ -24,15 +24,13 @@ import (
 type State struct {
 	home.View
 	Now     time.Time
-	Opening string // what is being done to open a merge request, or nothing
+	Opening kit.Progress // of the merge request that is being opened, or nothing
 }
 
 // What the screen asks of the application.
 type (
 	// Open asks for a merge request, by its address.
 	Open struct{ Address string }
-	// Stop asks for the opening to be given up.
-	Stop struct{}
 	// Sync asks for the server to be asked again.
 	Sync struct{}
 	// Choose asks for the projects there are to follow. It is answered with [Choices].
@@ -84,8 +82,9 @@ type Screen struct {
 	drop     *widget.IconButton
 	failed   *widget.Label
 	failing  *widget.Fold
-	doing    *widget.Label
-	work     *widget.Fold
+	asking   *kit.Doing // the server, for the line at the top
+	first    *kit.Doing // and for the first time, in the empty list
+	opening  widget.Key // the row that was picked
 	toasts   *widget.Toasts
 	choices  *widget.Palette
 	offered  []model.Project
@@ -108,7 +107,7 @@ func gap(f *widget.Flex, px float32) *widget.Flex {
 func New(st State) *Screen {
 	s := &Screen{shut: map[string]bool{done: true}, items: map[widget.Key]home.Item{}, count: map[string]int{}, projects: widget.NewNavList(), filter: widget.NewTextField(),
 		whose: widget.NewSegmented("Everyone", "Mine", "Others'"), state1: widget.NewSegmented("Open and merged", "Open", "Merged"), list: widget.NewTree(),
-		empty: label("", true), status: label("", true), failed: label("", false), doing: label("", true), toasts: widget.NewToasts(), choices: widget.NewPalette()}
+		empty: label("", true), status: label("", true), failed: label("", false), asking: kit.NewDoing(false), first: kit.NewDoing(true), toasts: widget.NewToasts(), choices: widget.NewPalette()}
 	button := func(ic *icon.Icon, tip string, do func(u *gunim.UI) gunim.Intent) *widget.IconButton {
 		b := widget.NewIconButton(ic, tip)
 		b.KeepFocus, b.OnClick = true, do
@@ -142,7 +141,9 @@ func New(st State) *Screen {
 	again := func(_ int, u *gunim.UI) gunim.Intent { s.fill(u); return nil }
 	s.whose.OnChange, s.state1.OnChange, s.whose.Fit, s.state1.Fit = again, again, true, true
 
-	s.list.Item, s.list.OnActivate, s.list.Empty = s.item, s.pick, s.empty
+	nothing := widget.Column(s.empty, s.first)
+	nothing.Cross = widget.CrossCenter
+	s.list.Item, s.list.OnActivate, s.list.Empty = s.item, s.pick, gap(nothing, 0)
 	s.drop = button(icon.Trash2, "Stop following this project", func(*gunim.UI) gunim.Intent {
 		if s.only == "" {
 			return nil
@@ -151,19 +152,10 @@ func New(st State) *Screen {
 	})
 	s.failed.Color, s.failed.MaxLines, s.failed.Selectable = widget.FieldError, 4, true
 	s.failing = widget.NewFold(s.failed, false)
-	stop := widget.NewButton("Stop")
-	stop.OnClick = widget.Sends(Stop{})
-	busy := widget.NewProgressBar()
-	busy.Indeterminate = true
-	words := widget.Column(s.doing, busy)
-	words.Cross = widget.CrossStretch
-	work := widget.Row(gap(words, 8), stop)
-	work.Grow(words, 1)
-	s.work = widget.NewFold(gap(work, 12), false)
 
 	filters := widget.Row(s.filter, s.whose, s.state1)
 	filters.Grow(s.filter, 1)
-	right := widget.Column(gap(filters, 10), s.work, s.failing, s.list)
+	right := widget.Column(gap(filters, 10), s.failing, s.list)
 	right.Cross = widget.CrossStretch
 	right.Grow(s.list, 1)
 	left := widget.NewSized(s.projects, 250, 0)
@@ -179,7 +171,7 @@ func New(st State) *Screen {
 	title.Face = widget.MediumFont
 	tools := widget.Row(button(icon.CheckCheck, "Leave out the merged one chosen and all merged before it", s.clear), s.drop,
 		button(icon.RefreshCw, "Ask GitLab again (F5)", widget.Sends(Sync{})), button(icon.Settings, "Server, token and folder", widget.Sends(Settings{})))
-	bar := widget.Row(title, s.status, gap(tools, 2))
+	bar := widget.Row(title, s.status, s.asking, gap(tools, 2))
 	bar.Grow(s.status, 1)
 	head := widget.NewBox(gap(bar, 12))
 	head.Padding = theme.Fixed(geom.Insets{Left: 16, Right: 12, Top: 8, Bottom: 8})
@@ -231,18 +223,24 @@ func (s *Screen) Set(st State, u *gunim.UI) {
 	s.projects.SetItems(rows, u)
 	s.projects.SetSelected(at, u)
 	switch {
-	case st.Syncing:
-		s.status.Text = "Asking GitLab…"
 	case !st.Synced.IsZero():
 		s.status.Text = "Asked GitLab " + ago(st.Now.Sub(st.Synced))
 	case len(st.Projects) > 0:
 		s.status.Text = "Not asked GitLab yet"
 	}
+	asking, first := "", ""
+	if st.Syncing {
+		if asking = "Asking GitLab"; st.Synced.IsZero() && len(st.Items) == 0 {
+			first = "Asking GitLab for the merge requests"
+		}
+	}
+	s.asking.Set(asking, u)
+	s.first.Set(first, u)
 	if s.failing.SetOpen(len(failed) > 0, u); len(failed) > 0 {
 		s.failed.Text = strings.Join(failed, "\n")
 	}
-	if s.work.SetOpen(st.Opening != "", u); st.Opening != "" {
-		s.doing.Text = st.Opening
+	if s.Wait(s, st.Opening, u); st.Opening == (kit.Progress{}) {
+		s.opening = ""
 	}
 	s.fill(u)
 }
@@ -315,6 +313,8 @@ func (s *Screen) fill(u *gunim.UI) {
 	switch {
 	case len(s.state.Projects) == 0:
 		s.empty.Text = "Follow a project to see its merge requests here"
+	case s.state.Synced.IsZero() && s.state.Syncing:
+		s.empty.Text = ""
 	case s.state.Synced.IsZero():
 		s.empty.Text = "Nothing is known yet"
 	default:
@@ -351,6 +351,14 @@ func count(n int, of string) string {
 }
 
 func (s *Screen) item(k widget.Key) widget.TreeItem {
+	it := s.row(k)
+	if k == s.opening {
+		it.Detail = "Opening"
+	}
+	return it
+}
+
+func (s *Screen) row(k widget.Key) widget.TreeItem {
 	switch k[0] {
 	case 's':
 		name := string(k[1:])
@@ -431,9 +439,11 @@ func (s *Screen) pick(k widget.Key, u *gunim.UI) gunim.Intent {
 		if e.IID == 0 {
 			return nil
 		}
+		s.opening = k
 		return Open{s.address(e.Project, e.IID)}
 	}
 	mr := s.items[k].MR
+	s.opening = k
 	return Open{s.address(mr.Project, mr.IID)}
 }
 

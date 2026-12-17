@@ -15,10 +15,11 @@ import (
 type Page struct {
 	in    *anim.Float
 	inner gunim.Node
+	wait  waiting
 }
 
 // NewPage makes a page of what is on the screen.
-func NewPage(inner gunim.Node) Page { return Page{anim.NewFloat(0), inner} }
+func NewPage(inner gunim.Node) Page { return Page{in: anim.NewFloat(0), inner: inner} }
 
 // Children implements [gunim.Composite].
 func (g *Page) Children() []gunim.Node { return []gunim.Node{g.inner} }
@@ -40,8 +41,10 @@ func (g *Page) Transition(p gunim.Presence, f gunim.Frame) bool {
 
 // Layout implements [gunim.Node].
 func (g *Page) Layout(c gunim.Constraints, _ gunim.Frame, kids gunim.Children) geom.Size {
-	kids.At(0).Layout(gunim.Tight(c.Max))
-	kids.At(0).Place(geom.Point{})
+	for i := range kids.Len() { // the page, and a dialog over it
+		kids.At(i).Layout(gunim.Tight(c.Max))
+		kids.At(i).Place(geom.Point{})
+	}
 	return c.Max
 }
 
@@ -50,5 +53,7 @@ func (g *Page) Paint(p *paint.Painter, _ gunim.Frame, box geom.Size, kids gunim.
 	if in := g.in.Value(); in < 1 {
 		defer p.Layer(paint.LayerOpts{Bounds: geom.Rect{Max: box.Point()}, Opacity: max(0, in), Clip: true})()
 	}
-	kids.At(0).Paint(p)
+	for i := range kids.Len() {
+		kids.At(i).Paint(p)
+	}
 }

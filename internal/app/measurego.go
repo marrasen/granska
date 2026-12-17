@@ -13,6 +13,7 @@ import (
 	"github.com/marrasen/granska/internal/keyseal"
 	"github.com/marrasen/granska/internal/probe"
 	"github.com/marrasen/granska/internal/store"
+	"github.com/marrasen/granska/internal/ui/kit"
 )
 
 // MeasureGo tries granska's own Go engine on a merge request, with the token and the folder the window was given. It
@@ -41,7 +42,7 @@ func MeasureGo(ctx context.Context, address string, w, live io.Writer) error {
 	if err != nil {
 		return err
 	}
-	got, err := fetchMR(ctx, l, project, iid, token, a.settings.Folder, func(string) {}, func() error { return nil })
+	got, err := fetchMR(ctx, l, project, iid, token, a.settings.Folder, func(kit.Progress) {}, func() error { return nil })
 	if err != nil {
 		return err
 	}

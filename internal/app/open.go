@@ -20,6 +20,7 @@ import (
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/repo"
 	askui "github.com/marrasen/granska/internal/ui/ask"
+	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/granska/internal/ui/review"
 	"github.com/marrasen/granska/internal/ui/start"
 )
@@ -90,7 +91,7 @@ func (a *app) begin(ctx context.Context, in start.Open) {
 	a.turn++
 	turn := a.turn
 	ctx, a.stop = context.WithCancel(ctx)
-	a.state.Working = "Asking GitLab who you are"
+	a.state.Working = kit.Progress{Title: "Signing in", Doing: "Asking GitLab who you are", Share: -1}
 	a.apart(ctx, func() func() {
 		l, err := newLab(server, token)
 		if err == nil {
@@ -103,7 +104,7 @@ func (a *app) begin(ctx context.Context, in start.Open) {
 			if turn != a.turn {
 				return
 			}
-			if a.state.Working = ""; err == nil {
+			if a.state.Working = (kit.Progress{}); err == nil {
 				err = a.connect(server)
 			}
 			if err != nil {
@@ -125,6 +126,9 @@ func refused(err error) bool {
 
 // openMR opens a merge request by its address, with a new token or the one kept.
 func (a *app) openMR(ctx context.Context, address, given string) {
+	if address == a.opening && given == "" {
+		return // a second click on it
+	}
 	a.state.Address = address
 	base, project, iid, err := gitlab.ParseMR(address)
 	if err != nil {
@@ -144,7 +148,13 @@ func (a *app) openMR(ctx context.Context, address, given string) {
 	}
 	a.settings.Last = address
 	settings := a.settings
-	a.open(ctx, func(ctx context.Context, say func(string)) (work, error) {
+	title := fmt.Sprintf("Opening !%d", iid)
+	if a.home != nil {
+		if i, ok := a.home.Item(project, iid); ok {
+			title += "  " + kit.Shorten(i.MR.Title, 60)
+		}
+	}
+	a.open(ctx, title, func(ctx context.Context, say func(kit.Progress)) (work, error) {
 		if err := a.store.SetSettings(settings); err != nil {
 			return work{}, err
 		}
@@ -161,15 +171,41 @@ func (a *app) openMR(ctx context.Context, address, given string) {
 		if err != nil {
 			return work{}, err
 		}
-		w.review, err = flow.Load(ctx, w.mr, w.repo, a.store)
+		w.review, err = flow.Load(ctx, w.mr, telling{w.repo, say}, a.store)
 		return a.ready(ctx, w, err)
 	})
+	a.opening = address
+}
+
+// telling is a repository that says when the change is being read, after what may be a download.
+type telling struct {
+	repo.Repo
+	say func(kit.Progress)
+}
+
+func (t telling) Diff(ctx context.Context, base, head string) ([]byte, error) {
+	t.say(kit.Progress{Doing: "Reading the changes", Share: -1})
+	return t.Repo.Diff(ctx, base, head)
+}
+
+// gitSays tells how far git has come with a download.
+func gitSays(words string, say func(kit.Progress)) func(string) {
+	return func(line string) {
+		what, count, share, ok := repo.Phase(line)
+		switch {
+		case !ok:
+		case what == "Receiving objects":
+			say(kit.Progress{Doing: words, Count: count, Share: share})
+		case what == "Resolving deltas":
+			say(kit.Progress{Doing: "Unpacking it", Count: count, Share: share})
+		}
+	}
 }
 
 // fetchMR asks GitLab about a merge request and sees to it that the project is cloned in folder. It calls accepted once
 // the token has got in, so that only one that works is kept.
-func fetchMR(ctx context.Context, l *lab, project string, iid int, token, folder string, say func(string), accepted func() error) (w work, err error) {
-	say("Asking GitLab about !" + fmt.Sprint(iid))
+func fetchMR(ctx context.Context, l *lab, project string, iid int, token, folder string, say func(kit.Progress), accepted func() error) (w work, err error) {
+	say(kit.Progress{Doing: "Asking GitLab about it", Share: -1})
 	p, err := l.Project(ctx, project)
 	if err != nil {
 		return w, err
@@ -188,10 +224,12 @@ func fetchMR(ctx context.Context, l *lab, project string, iid int, token, folder
 		return w, fmt.Errorf("%q can't be the name of a folder", p.Path)
 	}
 	dir := filepath.Join(folder, strings.ReplaceAll(host.Host, ":", "_"), filepath.FromSlash(p.Path)+".git")
-	w.repo = repo.Repo{Dir: dir, Remote: repo.Remote{Address: p.HTTP, Token: token}, Progress: func(s string) { say("Fetching !" + fmt.Sprint(iid) + ": " + s) }}
+	say(kit.Progress{Doing: "Getting its commits", Share: -1})
+	w.repo = repo.Repo{Dir: dir, Remote: repo.Remote{Address: p.HTTP, Token: token}, Progress: gitSays("Downloading its commits", say)}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
-		say("Cloning " + p.Path + ", this first time")
-		w.repo, err = repo.Clone(ctx, w.repo.Remote, dir, "", func(s string) { say("Cloning " + p.Path + ", this first time: " + s) })
+		words := "Downloading " + p.Path + ", only this first time"
+		say(kit.Progress{Doing: words, Count: "Waiting for GitLab to pack it", Share: -1})
+		w.repo, err = repo.Clone(ctx, w.repo.Remote, dir, "", gitSays(words, say))
 		return w, err
 	}
 	return w, nil
@@ -221,7 +259,7 @@ func (a *app) since(ctx context.Context, on bool) {
 	if on && i.Mark == nil {
 		return
 	}
-	a.open(ctx, func(ctx context.Context, _ func(string)) (work, error) {
+	a.open(ctx, "Comparing the versions", func(ctx context.Context, _ func(kit.Progress)) (work, error) {
 		var err error
 		if on {
 			w.review, err = flow.Since(ctx, w.mr, i.Mark.Head, w.repo, a.store)

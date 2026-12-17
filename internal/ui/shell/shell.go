@@ -127,7 +127,7 @@ type Shell struct {
 	way  []place // read before and after the place at hand
 	at   int     // the place at hand in way, or -1
 
-	busy          *widget.Label
+	busy          *kit.Doing
 	back, forward *widget.IconButton
 	toasts        *widget.Toasts
 	palette       *widget.Palette
@@ -137,8 +137,7 @@ type Shell struct {
 // New makes the shell.
 func New(st State) *Shell {
 	s := &Shell{change: st.Change, dock: dock.NewDock(0), files: map[string]*code.Pane{}, homes: map[string]home{}, last: diffPane, at: -1,
-		busy: widget.NewLabel(""), toasts: widget.NewToasts(), palette: widget.NewPalette()}
-	s.busy.Color, s.busy.MaxLines = widget.Placeholder, 1
+		busy: kit.NewDoing(false), toasts: widget.NewToasts(), palette: widget.NewPalette()}
 	s.palette.Placeholder = "Go to a file"
 
 	s.diff = review.New(diffPane, st.Change)
@@ -486,7 +485,8 @@ func Register(w *gunim.Window) {
 	gunim.RegisterPatch(w, name, (*Shell).list)
 	gunim.RegisterPatch(w, name, func(s *Shell, n code.Names, u *gunim.UI) { s.names.Set(n, u) })
 	gunim.RegisterPatch(w, name, (*Shell).tell)
-	gunim.RegisterPatch(w, name, func(s *Shell, b kit.Busy, _ *gunim.UI) { s.busy.Text = b.Words })
+	gunim.RegisterPatch(w, name, func(s *Shell, b kit.Busy, u *gunim.UI) { s.busy.Set(b.Words, u) })
+	gunim.RegisterPatch(w, name, func(s *Shell, p kit.Progress, u *gunim.UI) { s.Wait(s, p, u) })
 }
 
 // marshal is the layout as the application keeps it.

@@ -127,6 +127,22 @@ func (r Remote) fetch(ctx context.Context, quiet time.Duration, progress func(st
 	return err
 }
 
+// phase is a line of git's progress: what it does, how much of it is done, and for a download how much came and how fast.
+var phase = regexp.MustCompile(`^(?:remote: )?([A-Z][a-z]+ [a-z]+): +(\d+)% \(\d+/\d+\)(?:, ([\d.]+ \w+) \| ([\d.]+ \w+/s))?`)
+
+// Phase reads a line of git's progress. It is false for a line that tells no share, or is cut short.
+func Phase(line string) (what, count string, share float32, ok bool) {
+	m := phase.FindStringSubmatch(line)
+	if m == nil {
+		return "", "", 0, false
+	}
+	n, _ := strconv.Atoi(m[2])
+	if count = m[2] + "%"; m[3] != "" {
+		count += ", " + m[3] + " at " + m[4]
+	}
+	return m[1], count, float32(n) / 100, true
+}
+
 // Reach finds out in a moment whether git gets in, before a download that may take minutes.
 func Reach(ctx context.Context, r Remote) error {
 	return r.fetch(ctx, 30*time.Second, nil, "ls-remote", "--quiet", "--", r.Address, "HEAD")

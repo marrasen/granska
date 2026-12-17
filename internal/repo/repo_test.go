@@ -2,6 +2,7 @@ package repo
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,6 +150,24 @@ func TestLetInToItsServerOnly(t *testing.T) {
 	for at, want := range map[string]bool{"https://git.invalid/team/log": true, "https://git.invalid.evil.invalid/team/log": false, "http://git.invalid/team/log": false} {
 		if got := git("config", "--get-urlmatch", "http.extraHeader", at); (got != "") != want {
 			t.Errorf("%s is sent %q", at, got)
+		}
+	}
+}
+
+func TestPhase(t *testing.T) {
+	for line, want := range map[string]string{
+		"Receiving objects:  45% (1234/2742), 12.30 MiB | 2.10 MiB/s": "Receiving objects|45%, 12.30 MiB at 2.10 MiB/s|0.45",
+		"remote: Counting objects:   7% (3/42)":                       "Counting objects|7%|0.07",
+		"Resolving deltas: 100% (9/9), done.":                         "Resolving deltas|100%|1",
+		"Receiving objects:  4":                                       "",
+		"Cloning into bare repository 'x'...":                         "",
+	} {
+		got := ""
+		if what, count, share, ok := Phase(line); ok {
+			got = fmt.Sprintf("%s|%s|%v", what, count, share)
+		}
+		if got != want {
+			t.Errorf("%q is %q, want %q", line, got, want)
 		}
 	}
 }
