@@ -70,7 +70,13 @@ func (v *View) Name(at Pos) (name string, file int, old bool, line, col int) {
 }
 
 // Here is the place the keys are on: the caret, or the start of what is selected.
-func (v *View) Here() Pos { a, _ := v.ordered(); return a }
+func (v *View) Here() Pos {
+	a, b := v.ordered()
+	if a == b && !v.inSight(a.Row) {
+		return v.firstInSight()
+	}
+	return a
+}
 
 // restFor is how long the pointer rests on a name before it is asked what the name is.
 const restFor = 350 * time.Millisecond
@@ -129,7 +135,7 @@ const (
 
 // ShowCard tells what the name at a place is, if the pointer still rests there. The colours are code's, and may be nil.
 func (v *View) ShowCard(at Pos, code, doc string, colours *Colours, u *gunim.UI) {
-	if v.resting.row != at.Row || v.resting.from != at.Col || code == "" && doc == "" {
+	if at.Row < 0 || v.resting.row != at.Row || v.resting.from != at.Col || code == "" && doc == "" {
 		return
 	}
 	if lines := strings.Split(code, "\n"); len(lines) > cardLines {

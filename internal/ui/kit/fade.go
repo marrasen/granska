@@ -11,6 +11,15 @@ import (
 	"github.com/marrasen/gunim/widget"
 )
 
+// In is u while n is in the window, and else nothing: widgets take that for a change that nobody sees, and gunim has no place
+// for what is put into a node that isn't there.
+func In(n gunim.Node, u *gunim.UI) *gunim.UI {
+	if u != nil && !u.Holds(n) {
+		return nil
+	}
+	return u
+}
+
 // Page is a whole screen, which fades in as it comes and out as it goes. A screen embeds it.
 type Page struct {
 	in    *anim.Float

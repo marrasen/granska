@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/png"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -75,9 +76,10 @@ type app struct {
 
 	looked   chan looked
 	lookTurn int
-	lookStop context.CancelFunc // ends the lookup at hand
-	restStop context.CancelFunc // ends the one for the name the pointer rests on
-	again    func()             // the last question once more, when a download may give it a better answer
+	lookStop context.CancelFunc           // ends the lookup at hand
+	restStop context.CancelFunc           // ends the one for the name the pointer rests on
+	drafts   map[string]map[string]string // what was written about each merge request and not sent
+	again    func()                       // the last question once more, when a download may give it a better answer
 
 	fetching  string // what is said of the download at hand, or nothing
 	fetched   chan fetched
@@ -115,7 +117,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	none := func() {}
 	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), later: make(chan func()), stop: none, end: none, o: o, free: make(chan struct{}),
-		looked: make(chan looked), lookStop: none, restStop: none, fetched: make(chan fetched), fetchStop: none, last: make(chan struct{})}
+		drafts: map[string]map[string]string{}, looked: make(chan looked), lookStop: none, restStop: none, fetched: make(chan fetched), fetchStop: none, last: make(chan struct{})}
 	close(a.last)
 	close(a.free)
 	if a.settings, err = a.store.Settings(); err != nil {
@@ -230,6 +232,20 @@ func (a *app) apart(ctx context.Context, do func() func()) {
 // turnTo shows another screen in the place of the one there.
 func (a *app) turnTo(screen string, state any) error {
 	was := a.id
+	done := a.state
+	done.Working = kit.Progress{}
+	switch a.screen { // the one that goes says no more of what was waited for
+	case "start":
+		_ = a.client.Update(was, done)
+	case "shell":
+		a.tell(kit.Progress{})
+	case "home":
+		if a.home != nil {
+			st := a.list()
+			st.Opening = kit.Progress{}
+			_ = a.client.Update(was, st)
+		}
+	}
 	a.screens++
 	a.screen, a.id = screen, gunim.ID(screen+strconv.Itoa(a.screens))
 	err := a.client.Mount(gunim.Root, a.id, screen, state, screen)
@@ -330,47 +346,36 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		})
 		return nil
 	case homeui.Add:
-		if err := a.home.Add(in.Project); err != nil {
-			return fmt.Errorf("keeping the list of projects: %w", err)
-		}
+		a.unkept("the list of projects", a.home.Add(in.Project))
 		a.sync(ctx)
 	case homeui.Drop:
-		if err := a.home.Drop(in.Path); err != nil {
-			return fmt.Errorf("keeping the list of projects: %w", err)
-		}
+		a.unkept("the list of projects", a.home.Drop(in.Path))
 	case homeui.Clear:
-		if _, err := a.home.Clear(in.Project, in.Until); err != nil {
-			return fmt.Errorf("keeping the list: %w", err)
-		}
+		_, err := a.home.Clear(in.Project, in.Until)
+		a.unkept("the list", err)
 	case kit.Link:
 		a.link(in)
 		return nil
 	case review.Viewed:
-		if a.review == nil {
-			return nil
-		}
-		if err := a.review.SetViewed(in.File, in.On); err != nil {
-			return fmt.Errorf("keeping what you have viewed: %w", err)
+		if a.review != nil {
+			a.unkept("what you have viewed", a.review.SetViewed(in.File, in.On))
 		}
 		return nil
 	case review.Split:
 		a.settings.Split = in.On
-		if err := a.store.SetSettings(a.settings); err != nil {
-			a.tell(kit.Told{Title: "Can't keep how the diff is shown", Body: err.Error(), Kind: widget.ToastWarning})
-		}
+		a.unkept("how the diff is shown", a.store.SetSettings(a.settings))
 		return nil
 	case shell.Arranged:
 		if a.review == nil || a.o.Measure != nil || a.o.Shot != "" {
 			return nil
 		}
-		if err := a.store.SetLayout(a.mr, in.Layout); err != nil {
-			a.tell(kit.Told{Title: "Can't keep how the tabs stand", Body: err.Error(), Kind: widget.ToastWarning})
-		}
+		a.unkept("how the tabs stand", a.store.SetLayout(a.mr, in.Layout))
 		return nil
 	case shell.Browse:
 		return a.client.OpenLink(a.mr.URL)
 	case shell.Reading:
-		return a.reading(in)
+		a.reading(in)
+		return nil
 	case shell.Leave:
 		a.leave()
 		return a.front(ctx)
@@ -378,6 +383,13 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		return nil
 	}
 	return a.refresh(ctx)
+}
+
+// unkept tells that something can't be written down on this computer. The user can go on all the same.
+func (a *app) unkept(what string, err error) {
+	if err != nil {
+		a.say(kit.Told{Title: "Can't keep " + what, Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
+	}
 }
 
 // link opens an address from a text that somebody else wrote. Any but the user's own GitLab is asked about first, since a
@@ -397,14 +409,11 @@ func (a *app) link(in kit.Link) {
 }
 
 // reading keeps where the user is in the merge request that is open.
-func (a *app) reading(in shell.Reading) error {
+func (a *app) reading(in shell.Reading) {
 	if a.review == nil || a.from == nil || a.home == nil || a.review.Change.Since {
-		return nil
+		return
 	}
-	if err := a.home.Leave(home.Left{MR: a.mr, At: in.At, Viewed: in.Viewed, Files: in.Files}); err != nil {
-		return fmt.Errorf("keeping where you are: %w", err)
-	}
-	return nil
+	a.unkept("where you are", a.home.Leave(home.Left{MR: a.mr, At: in.At, Viewed: in.Viewed, Files: in.Files}))
 }
 
 // giveUp stops what is being opened.
@@ -444,17 +453,15 @@ func (a *app) show(ctx context.Context, d opened) error {
 	}
 	a.leave()
 	a.work, a.state.NeedToken = d.work, false
-	if a.from != nil && (a.home == nil || a.lab.server != a.from.server) {
-		if err := a.connect(a.from.server); err != nil {
-			return err
-		}
+	var unkept error
+	if a.from != nil && (a.home == nil || a.lab.server != a.from.server || a.lab.token != a.from.token) {
+		unkept = a.connect(a.from.server)
 	}
-	if a.from != nil {
-		if err := a.home.Add(a.project); err != nil {
-			return fmt.Errorf("keeping the list of projects: %w", err)
-		}
+	if a.from != nil && a.home != nil {
+		unkept = errors.Join(unkept, a.home.Add(a.project))
 	}
-	st := shell.State{Change: d.review.Change, Split: a.settings.Split, Standing: a.standing(), Chat: askui.State{View: d.chat.View(), Model: ask.Model(a.settings.Model), URL: a.mr.URL}}
+	st := shell.State{Change: d.review.Change, Split: a.settings.Split, Standing: a.standing(), Drafts: maps.Clone(a.drafts[topic(a.mr)]),
+		Chat: askui.State{View: d.chat.View(), Model: ask.Model(a.settings.Model), URL: a.mr.URL, Draft: a.drafts[topic(a.mr)][askui.DraftKey]}}
 	if a.o.Measure == nil && a.o.Shot == "" { // those want the usual layout
 		st.Layout, st.Mine, _ = a.store.Layout(a.mr) // one that can't be read is made anew
 		if a.home != nil && !d.review.Change.Since {
@@ -464,6 +471,7 @@ func (a *app) show(ctx context.Context, d opened) error {
 	if err := a.turnTo("shell", st); err != nil {
 		return err
 	}
+	a.unkept("the list of merge requests", unkept)
 	ctx, a.end = context.WithCancel(ctx)
 	if b, last := d.browse, a.last; slices.ContainsFunc(d.review.Change.Files, func(f flow.File) bool { return b.Knows(f.Path()) }) {
 		go func() {

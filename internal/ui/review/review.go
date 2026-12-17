@@ -114,7 +114,7 @@ func New(id string, c Change) *Diff {
 	}
 	s.tree.Item, s.tree.OnActivate = s.item, s.pick
 	s.Pane = kit.NewPane(widget.NewScrollBars(s.view), s.find, s.keys)
-	s.List = kit.NewPane(s.tree, nil, s.keys)
+	s.List = kit.NewPane(s.tree, nil, s.listKeys)
 	row := widget.Row(s.progress, widget.NewSized(s.bar, 90, 0))
 	row.Gap = theme.Fixed[float32](12)
 	s.Viewed = row
@@ -234,21 +234,10 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 		s.view.ShowFile(max(file-1, 0), u)
 	case input.KeyN:
 		s.view.NextChange(!shift, u)
-	case input.KeyV:
-		on := !s.files[file].Ticked
-		u.Send(s.Pane, s.tick(file, on, u))
-		if !on {
-			break
-		}
-		if to := s.next(file); to >= 0 {
-			s.view.ShowFile(to, u)
-		} else {
-			s.Over(u)
-		}
-	case input.KeyX:
-		s.all(file, u)
+	case input.KeyV, input.KeyX:
+		return s.onFile(e, file, u)
 	case input.KeyD:
-		u.Send(s.Pane, s.SetSplit(!s.view.Split(), u))
+		u.Send(nil, s.SetSplit(!s.view.Split(), u))
 	case input.KeyO:
 		s.Open(s.Where(), u)
 		return true
@@ -270,15 +259,32 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 	case input.KeyP:
 		if !s.view.Unpeek(s.view.Here(), u) {
 			if in := s.named(s.view.Here(), u, func(m model.Spot, name string) gunim.Intent { return kit.Peek{In: s.id, At: m, Name: name} }); in != nil {
-				u.Send(s.Pane, in)
+				u.Send(nil, in)
 			}
 		}
 	case input.KeyU, input.KeyI:
 		if in := s.named(s.view.Here(), u, kit.OnName(e)); in != nil {
-			u.Send(s.Pane, in)
+			u.Send(nil, in)
 		}
 	default:
 		return false
+	}
+	s.Front(u)
+	return true
+}
+
+// onFile marks a file as viewed and goes to the next, or shows all of it.
+func (s *Diff) onFile(e input.KeyPress, file int, u *gunim.UI) bool {
+	if e.Key == input.KeyX {
+		s.all(file, u)
+	} else if !e.Repeat { // a key held down would mark one file after another
+		on := !s.files[file].Ticked
+		u.Send(nil, s.tick(file, on, u))
+		if to := s.next(file); on && to >= 0 {
+			s.view.ShowFile(to, u)
+		} else if on {
+			s.Over(u)
+		}
 	}
 	s.Front(u)
 	return true
@@ -290,7 +296,7 @@ func (s *Diff) all(file int, u *gunim.UI) {
 	for k := range len(s.change.Files[file].Hunks) + 1 {
 		s.shown[file].open[k] = whole
 	}
-	s.set(s.view.Caret().Row, u)
+	s.set(s.view.Reading().Row, u)
 }
 
 // spot is the name at a place in the view, as the application knows it.
@@ -457,6 +463,9 @@ func (s *Diff) Go(at model.Spot, u *gunim.UI) {
 func (s *Diff) Where() model.Spot {
 	at := s.view.Reading()
 	all := s.view.RowsShown()
+	if at.Row > 0 && at.Row < len(all) && all[at.Row].Op == codeview.Gap {
+		at.Row-- // the gap may be the last there is of its file
+	}
 	for i := at.Row; i < len(all); i++ {
 		r := all[i]
 		f := s.change.Files[r.File]

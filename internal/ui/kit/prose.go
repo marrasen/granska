@@ -69,6 +69,7 @@ const space = 8
 // Set shows another text. The paragraphs that are the same stay as they are.
 func (t *Text) Set(words string, u *gunim.UI) {
 	now := chunks(words)
+	u = In(t, u)
 	same := 0
 	for same < min(len(now), len(t.parts)) && now[same] == t.parts[same] {
 		same++
@@ -177,7 +178,7 @@ func (how Prose) blocks(all string) (out []gunim.Node) {
 		case strings.HasPrefix(trimmed, "|"): // a table, whose columns line up in one face
 			flush()
 			out = append(out, how.set([]widget.RichSpan{{Text: trimmed, Face: widget.MonoFont}}))
-		case strings.HasPrefix(trimmed, ">"):
+		case strings.HasPrefix(strings.TrimSpace(lines[i]), ">"): // as it was written, which the loop goes by
 			flush()
 			var said []string
 			for ; i < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[i]), ">"); i++ {

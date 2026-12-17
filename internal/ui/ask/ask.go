@@ -26,10 +26,14 @@ type State struct {
 	ask.View
 	Model string
 	URL   string // the merge request's, or nothing
+	Draft string // what was typed before and not asked
 }
 
 // Which answers Elsewhere when it isn't known which thread made the change.
 type Which struct{}
+
+// DraftKey is what a [kit.Draft] of a question goes by.
+const DraftKey = "ask"
 
 // What the pane asks of the application.
 type (
@@ -93,6 +97,8 @@ func New(st State) *Pane {
 	p.list.StickToEnd = true
 	p.quote.MaxLines, p.doing.MaxLines, p.doing.Color = 1, 1, widget.Placeholder
 	p.Field.Placeholder, p.Field.Rows, p.Field.MaxRows = "Ask about this change", 2, 10
+	p.Field.SetText(st.Draft, nil)
+	p.Field.OnChange = func(text string, _ *gunim.UI) gunim.Intent { return kit.Draft{Key: DraftKey, Text: text} }
 	p.Field.OnCommit = func(string, *gunim.UI) gunim.Intent { return p.ask(nil) }
 	p.send.Kind, p.send.KeepFocus, p.send.OnClick = widget.ButtonPrimary, true, p.ask
 	p.llm.SetSelected(max(0, slices.Index(ask.Models, st.Model)), nil)
@@ -235,7 +241,7 @@ func (p *Pane) Set(v ask.View, u *gunim.UI) {
 			}
 		}
 	}
-	p.list.SetKeys(keys, u)
+	p.list.SetKeys(keys, kit.In(p.list, u))
 	if u != nil {
 		u.Invalidate()
 	}

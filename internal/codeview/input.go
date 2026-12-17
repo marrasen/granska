@@ -148,7 +148,7 @@ func (v *View) Handle(e input.Event, u *gunim.UI) bool {
 			i = -1
 		}
 		if v.held {
-			v.caret = v.posAt(e.Pos, v.onLeft())
+			v.stretch(v.posAt(e.Pos, v.onLeft()))
 		} else if i == v.over.Row {
 			return false
 		}
@@ -223,6 +223,7 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 	at := v.posAt(e.Pos, left)
 	line := v.Line(at.Row)
 	start, _ := v.room(at.Row, left)
+	v.byLine = e.Pos.X < start+v.gutter || e.Clicks >= 3
 	switch {
 	case v.OnName != nil && v.nameAt(e.Pos).row >= 0 && (e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModSuper)):
 		v.anchor, v.caret = at, at
@@ -230,10 +231,11 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 		run(v, v.OnName, at, u)
 		u.Invalidate()
 		return true
-	case e.Pos.X < start+v.gutter || e.Clicks >= 3: // the whole line
-		if v.caret = (Pos{at.Row, len(line)}); !e.Mods.Has(input.ModShift) {
-			v.anchor = Pos{at.Row, 0}
+	case v.byLine:
+		if !e.Mods.Has(input.ModShift) {
+			v.anchor = at
 		}
+		v.stretch(at)
 	case e.Clicks == 2:
 		from, to := word(line, at.Col)
 		v.anchor, v.caret = Pos{at.Row, from}, Pos{at.Row, to}
@@ -245,6 +247,18 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 	v.held = true
 	u.Invalidate()
 	return true
+}
+
+// stretch has the selection reach a place. By the line, it takes all of the first line and the last, whichever way it goes.
+func (v *View) stretch(to Pos) {
+	if v.caret = to; !v.byLine {
+		return
+	}
+	if to.Row < v.anchor.Row {
+		v.anchor.Col, v.caret.Col = len(v.Line(v.anchor.Row)), 0
+	} else {
+		v.anchor.Col, v.caret.Col = 0, len(v.Line(to.Row))
+	}
 }
 
 func (v *View) key(e input.KeyPress, u *gunim.UI) bool {
@@ -259,6 +273,7 @@ func (v *View) key(e input.KeyPress, u *gunim.UI) bool {
 		return false
 	}
 	page := v.view.H - v.headH() - 2*v.line
+	v.byLine = false
 	move := func(by int) {
 		more, i := e.Mods.Has(input.ModShift), -1
 		for l := v.place(v.caret.Row) + by; i < 0 || v.rows[i].Op == Head || v.rows[i].Op == Declared; l += by {

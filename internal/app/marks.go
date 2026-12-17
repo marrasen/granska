@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/marrasen/granska/internal/flow/home"
 	"github.com/marrasen/granska/internal/gitlab"
+	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/granska/internal/ui/shell"
 	"github.com/marrasen/gunim"
@@ -72,19 +74,43 @@ func (a *app) stand(ctx context.Context) {
 	}
 }
 
+// topic names a merge request among those whose drafts are kept.
+func topic(mr model.MR) string { return fmt.Sprintf("%s/%s!%d", mr.Server, mr.Project, mr.IID) }
+
+// draft keeps what the user has written and not sent yet, for as long as granska runs.
+func (a *app) draft(mr model.MR, d kit.Draft) {
+	if a.drafts[topic(mr)] == nil {
+		a.drafts[topic(mr)] = map[string]string{}
+	}
+	if a.drafts[topic(mr)][d.Key] = d.Text; d.Text == "" {
+		delete(a.drafts[topic(mr)], d.Key)
+	}
+}
+
+// notice shows a notice about a merge request, which names it if another one is open by now, or none.
+func (a *app) notice(mr model.MR, t kit.Told) {
+	if a.review == nil || topic(a.mr) != topic(mr) {
+		t.Title = fmt.Sprintf("!%d: %s", mr.IID, t.Title)
+	}
+	a.say(t)
+}
+
 // write has GitLab take what the user says, and reads what was said again.
 func (a *app) write(ctx context.Context, in kit.Say) {
 	w := a.work
 	a.apart(ctx, func() func() {
 		there, err := w.from.say(ctx, w.project.ID, w.mr, in.Remark)
 		return func() {
-			if a.review != w.review {
-				return
+			if there {
+				a.draft(w.mr, kit.Draft{Key: in.Key})
 			}
+			here := a.review != nil && topic(a.mr) == topic(w.mr)
 			if err == nil {
-				a.tell(kit.Said{Key: in.Key, There: true})
-				a.tell(kit.Told{Title: "It is in GitLab now", Kind: widget.ToastSuccess})
-				a.discuss(ctx)
+				if here {
+					a.tell(kit.Said{Key: in.Key, There: true})
+					a.discuss(ctx)
+				}
+				a.notice(w.mr, kit.Told{Title: "Your comment is in GitLab now", Kind: widget.ToastSuccess})
 				return
 			}
 			words := kit.Shorten(err.Error(), 400)
@@ -94,11 +120,15 @@ func (a *app) write(ctx context.Context, in kit.Say) {
 				}
 				words += ". The token needs " + needs + ", which you can give it in GitLab"
 			}
-			a.tell(kit.Said{Key: in.Key, Failed: words, There: there})
 			if there {
-				a.tell(kit.Told{Title: "Your answer is there, but the thread isn't changed", Body: words, Kind: widget.ToastWarning})
+				a.notice(w.mr, kit.Told{Title: "Your answer is there, but the thread isn't changed", Body: words, Kind: widget.ToastWarning})
+			} else if !here {
+				a.notice(w.mr, kit.Told{Title: "Your comment isn't in GitLab", Body: words + " What you wrote is still there when you open it again.", Kind: widget.ToastError})
 			}
-			a.discuss(ctx) // it may have got there without our hearing of it
+			if here {
+				a.tell(kit.Said{Key: in.Key, Failed: words, There: there})
+				a.discuss(ctx) // it may have got there without our hearing of it
+			}
 		}
 	})
 }
@@ -114,27 +144,26 @@ func (a *app) approve(ctx context.Context, on bool) {
 			err = w.from.Unapprove(ctx, w.project.ID, w.mr.IID)
 		}
 		return func() {
-			if a.review != w.review {
-				return
-			}
 			var e *gitlab.Error
 			switch errors.As(err, &e); {
 			case err == nil && on:
-				a.tell(kit.Told{Title: "Approved", Kind: widget.ToastSuccess})
+				a.notice(w.mr, kit.Told{Title: "Approved", Kind: widget.ToastSuccess})
 			case err == nil:
-				a.tell(kit.Told{Title: "Your approval is taken back", Kind: widget.ToastSuccess})
-			case e != nil && e.Status == http.StatusConflict:
+				a.notice(w.mr, kit.Told{Title: "Your approval is taken back", Kind: widget.ToastSuccess})
+			case e != nil && e.Status == http.StatusConflict && a.review == w.review:
 				a.tell(kit.Told{Title: failed, Body: "Somebody has pushed a newer version than the one you are reading.", Kind: widget.ToastWarning, Button: "Show new version", Do: shell.Renew{}})
 			case e != nil && e.Status == http.StatusUnauthorized: // what GitLab says to one who may not approve
-				a.tell(kit.Told{Title: failed, Body: "GitLab says that you may not approve this one. It may be your own.", Kind: widget.ToastError})
+				a.notice(w.mr, kit.Told{Title: failed, Body: "GitLab says that you may not approve this one. It may be your own.", Kind: widget.ToastError})
 			default:
 				words := kit.Shorten(err.Error(), 400)
 				if refused(err) {
 					words += ". The token needs Merge Request: Approve, which you can give it in GitLab"
 				}
-				a.tell(kit.Told{Title: failed, Body: words, Kind: widget.ToastError})
+				a.notice(w.mr, kit.Told{Title: failed, Body: words, Kind: widget.ToastError})
 			}
-			a.discuss(ctx)
+			if a.review == w.review {
+				a.discuss(ctx)
+			}
 		}
 	})
 }
@@ -154,18 +183,23 @@ func (a *app) hearMark(ctx context.Context, in gunim.Intent) bool {
 		a.apart(ctx, func() func() {
 			err := work()
 			return func() {
-				if a.review != w.review {
-					return // another one is open by now
+				if a.review == w.review {
+					a.marking = false
 				}
-				a.marking = false
-				a.tell(a.standing())
-				if err != nil {
+				if a.review != nil {
+					a.tell(a.standing()) // another version of the same may be open by now
+				} else {
+					_ = a.refresh(ctx)
+				}
+				if errors.Is(err, home.ErrKeep) {
+					a.notice(w.mr, kit.Told{Title: "GitLab knows, but this computer can't keep it", Body: kit.Shorten(err.Error(), 400), Kind: widget.ToastWarning})
+				} else if err != nil {
 					words := kit.Shorten(err.Error(), 400)
 					if refused(err) {
 						words += ". The token needs Work Item: Create, Update and Delete, which you can give it in GitLab"
 					}
-					a.tell(kit.Told{Title: failed, Body: words, Kind: widget.ToastError})
-				} else if a.standing().Reviewed {
+					a.notice(w.mr, kit.Told{Title: failed, Body: words, Kind: widget.ToastError})
+				} else if a.review == w.review && a.standing().Reviewed {
 					a.tell(kit.Told{Title: "Marked as reviewed", Body: "A comment and a reaction in GitLab say so.", Kind: widget.ToastSuccess})
 				}
 			}

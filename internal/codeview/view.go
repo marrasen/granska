@@ -65,6 +65,7 @@ type View struct {
 
 	anchor, caret Pos
 	held          bool
+	byLine        bool // whole lines are being selected, as by the line numbers
 	left          bool // the keys are on the old side, where both have their line
 	over          Pos  // under the pointer
 	pointer       geom.Point
@@ -434,12 +435,19 @@ func (v *View) Caret() Pos { return v.caret }
 
 // Reading is the place the reader is at: the caret where it is in sight, and else the first line that is.
 func (v *View) Reading() Pos {
-	top := v.restAt(v.y.Target() + v.headH())
-	if y := v.rowY(v.caret.Row); y >= v.rowY(top) && y <= v.y.Target()+v.view.H {
+	if v.inSight(v.caret.Row) {
 		return v.Here()
 	}
-	return Pos{top, 0}
+	return v.firstInSight()
 }
+
+// inSight reports whether a row will be in sight once the view has come to rest. Before it has a size everything is.
+func (v *View) inSight(i int) bool {
+	y := v.rowY(i)
+	return v.line == 0 || y >= v.rowY(v.firstInSight().Row) && y <= v.y.Target()+v.view.H
+}
+
+func (v *View) firstInSight() Pos { return Pos{v.restAt(v.y.Target() + v.headH()), 0} }
 
 // NextChange moves to the first line of the next run of changed lines, or of the one before. It reports whether there is
 // one.
@@ -481,14 +489,18 @@ func (v *View) reveal(i int, far bool, u *gunim.UI) {
 	u.Invalidate()
 }
 
-// Selected is the lines selected, or the line the keys are on: the file, whether the lines are of its old side, and the
+// Selected is the lines selected, or the line the keys are on, or the first in sight if that one isn't: the file, whether the lines are of its old side, and the
 // first and the last from 0. The new side wins where both are selected.
 func (v *View) Selected() (file int, old bool, first, last int, ok bool) {
 	a, b := v.ordered()
+	if a == b {
+		a = v.Here()
+		b = a
+	}
 	if b.Row >= len(v.rows) {
 		return 0, false, 0, 0, false
 	}
-	if b.Row > a.Row && b.Col == 0 {
+	if b.Row > a.Row && b.Col == 0 && !v.byLine {
 		b.Row-- // nothing of the last line is selected
 	}
 	// Of lines that only the old side has, or that stand on the left round a change, the old numbers count.

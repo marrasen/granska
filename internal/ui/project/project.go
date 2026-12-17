@@ -124,7 +124,7 @@ func (p *Pane) list(u *gunim.UI) {
 		}
 	}
 	walk("")
-	p.SetKeys(keys, u)
+	p.SetKeys(keys, kit.In(p.Tree, u))
 }
 
 func (p *Pane) item(k widget.Key) widget.TreeItem {

@@ -7,8 +7,10 @@ import (
 	"strings"
 
 	"github.com/marrasen/granska/internal/codeview"
+	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/icon"
+	"github.com/marrasen/gunim/input"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
 )
@@ -62,7 +64,7 @@ func (s *Diff) list(u *gunim.UI) {
 			keys = append(keys, fileKey(i))
 		}
 	}
-	s.tree.SetKeys(keys, u)
+	s.tree.SetKeys(keys, kit.In(s.tree, u))
 }
 
 // row is the key of the row that stands for a file: its own, or that of the folder it is shut in.
@@ -142,4 +144,19 @@ func (s *Diff) pick(k widget.Key, u *gunim.UI) gunim.Intent {
 	i, _ := strconv.Atoi(string(k[1:]))
 	s.Pick(func() { s.view.ShowFile(i, u) }, u)
 	return nil
+}
+
+// listKeys are the keys in the list. There v and x are about the file under the cursor, wherever the diff is.
+func (s *Diff) listKeys(e input.KeyPress, u *gunim.UI) bool {
+	plain := !e.Mods.Has(input.ModControl) && !e.Mods.Has(input.ModAlt)
+	if plain && (e.Key == input.KeyV || e.Key == input.KeyX) {
+		if k, ok := s.tree.Cursor(); ok && k[0] == 'f' {
+			i, _ := strconv.Atoi(string(k[1:]))
+			s.view.ShowFile(i, u)
+			return s.onFile(e, i, u)
+		}
+		s.Tell(kit.Told{Title: "Go to a file first", Kind: widget.ToastInfo}, u)
+		return true
+	}
+	return s.keys(e, u)
 }

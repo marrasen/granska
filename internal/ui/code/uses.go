@@ -232,7 +232,7 @@ func (s *Uses) keys(u *gunim.UI) {
 			keys = append(keys, useKey(i))
 		}
 	}
-	s.tree.SetKeys(keys, u)
+	s.tree.SetKeys(keys, kit.In(s.tree, u))
 }
 
 func (s *Uses) item(k widget.Key) widget.TreeItem {

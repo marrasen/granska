@@ -24,6 +24,7 @@ import (
 type lab struct {
 	*gitlab.Client
 	server string
+	token  string
 
 	mu sync.Mutex
 	id int // the user's, once asked for
@@ -31,7 +32,7 @@ type lab struct {
 
 func newLab(server, token string) (*lab, error) {
 	c, err := gitlab.New(server, token, http.DefaultTransport)
-	return &lab{Client: c, server: server}, err
+	return &lab{Client: c, server: server, token: token}, err
 }
 
 // me is the user's number.

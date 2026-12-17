@@ -42,6 +42,9 @@ type Said struct {
 	There  bool
 }
 
+// Draft says what is written and not sent yet, to have it again when the change is next shown.
+type Draft struct{ Key, Text string }
+
 // composing is the dialog where a comment is written.
 type composing struct {
 	topic  Topic
@@ -77,12 +80,12 @@ func (g *Page) Compose(on gunim.Node, t Topic, u *gunim.UI) {
 		return
 	}
 	if c.drafts == nil {
-		c.drafts, c.going = map[string]string{}, map[string]bool{}
+		c.drafts = map[string]string{}
 	}
 	c.topic, c.box, c.words = t, widget.NewDialog(t.Title), widget.NewTextArea()
 	c.words.Rows, c.words.MaxRows, c.words.Placeholder = 5, 14, "Write in Markdown"
 	c.words.SetText(c.drafts[t.key()], nil)
-	c.words.OnChange = func(text string, _ *gunim.UI) gunim.Intent { c.drafts[t.key()] = text; return nil }
+	c.words.OnChange = func(text string, _ *gunim.UI) gunim.Intent { c.drafts[t.key()] = text; return Draft{t.key(), text} }
 
 	about := widget.NewLabel(t.About)
 	about.MaxLines, about.Color = 8, widget.Placeholder
@@ -133,29 +136,37 @@ func (c *composing) send(u *gunim.UI) gunim.Intent {
 	if c.box == nil || c.box.OK().Disabled || r.Body == "" && r.Resolve == nil {
 		return nil
 	}
+	if c.going == nil {
+		c.going = map[string]bool{}
+	}
 	c.going[c.topic.key()] = true
 	c.busy(true, u)
 	c.failed.SetOpen(false, u)
 	return Say{c.topic.key(), r}
 }
 
-// Said tells the dialog how it went. It closes unless the words are still to be sent.
-func (g *Page) Said(s Said, u *gunim.UI) {
+// Drafts gives the page what was written before and not sent.
+func (g *Page) Drafts(all map[string]string) { g.say.drafts = all }
+
+// Said tells the dialog how it went. It closes unless the words are still to be sent. The answer is false if there is no
+// dialog about them any more.
+func (g *Page) Said(s Said, u *gunim.UI) bool {
 	c := &g.say
 	delete(c.going, s.Key)
 	if s.There {
 		delete(c.drafts, s.Key)
 	}
 	if c.box == nil || c.topic.key() != s.Key {
-		return
+		return false
 	}
 	c.busy(false, u)
 	if s.Failed == "" || s.There {
 		c.box.Close(u)
 		c.box = nil
-		return
+		return true
 	}
 	c.wrong.Text = s.Failed
 	c.failed.SetOpen(true, u)
 	u.Invalidate()
+	return true
 }

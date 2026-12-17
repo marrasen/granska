@@ -28,7 +28,19 @@ func TestComposeKeepsWords(t *testing.T) {
 	w.Input(input.TextInput{Text: "long words"})
 	press(input.KeyEnter, input.ModControl)
 	press(input.KeyEnter, input.ModControl) // not twice
-	said := (<-w.Client().Intents()).Intent.(Say)
+	var said Say
+	var draft Draft // the application hears of the words before they are sent
+	for said.Key == "" {
+		switch in := (<-w.Client().Intents()).Intent.(type) {
+		case Draft:
+			draft = in
+		case Say:
+			said = in
+		}
+	}
+	if draft.Key != said.Key || draft.Text != "long words" {
+		t.Errorf("the draft is %+v", draft)
+	}
 	if said.Body != "long words" || said.Thread != "1" {
 		t.Fatalf("sent %+v", said)
 	}
@@ -52,9 +64,9 @@ func TestComposeKeepsWords(t *testing.T) {
 	if g.say.box != nil || g.say.drafts[said.Key] != "" {
 		t.Error("what was sent is still to be sent")
 	}
-	select {
-	case e := <-w.Client().Intents():
-		t.Errorf("sent %v too", e.Intent)
-	default:
+	for len(w.Client().Intents()) > 0 {
+		if in, ok := (<-w.Client().Intents()).Intent.(Say); ok {
+			t.Errorf("sent %v too", in)
+		}
 	}
 }

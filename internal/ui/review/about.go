@@ -52,6 +52,15 @@ func NewOverview(mr model.MR) *Overview {
 	return o
 }
 
+// Focusable implements [gunim.Focusable], for the keys that scroll.
+func (o *Overview) Focusable() bool { return true }
+
+// Handle implements [gunim.Handler].
+func (o *Overview) Handle(e input.Event, u *gunim.UI) bool {
+	_, key := e.(input.KeyPress)
+	return key && o.list.Handle(e, u)
+}
+
 // Set shows what is known.
 func (o *Overview) Set(a About, u *gunim.UI) {
 	o.about = &a
@@ -76,7 +85,7 @@ func (o *Overview) Set(a About, u *gunim.UI) {
 	for i := range keys { // a row is made once for each key
 		keys[i] += widget.Key("/" + strconv.Itoa(o.turn))
 	}
-	o.list.SetKeys(keys, u)
+	o.list.SetKeys(keys, kit.In(o.list, u))
 }
 
 // Renew shows the same again, now that more may be known of what its words name.

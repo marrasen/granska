@@ -54,6 +54,9 @@ func (g *Page) Wait(on gunim.Node, p Progress, u *gunim.UI) {
 		w.show(u)
 	case !w.quit && (w.forget == nil || was == (Progress{})):
 		w.forget = u.After(soon, func(u *gunim.UI) {
+			if !u.Holds(on) || u.Presence(on) == gunim.Exiting {
+				return // another page has taken its place
+			}
 			w.box = widget.NewProgressDialog(w.now.Title)
 			w.box.OnDismiss = func(*gunim.UI) gunim.Intent {
 				w.box, w.quit = nil, true

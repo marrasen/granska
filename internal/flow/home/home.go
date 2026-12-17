@@ -159,7 +159,15 @@ func (f *Flow) View() View {
 	return v
 }
 
-func (f *Flow) save() error { return f.keep.SetHome(f.server, f.kept) }
+// ErrKeep is in the answer of everything that was done and can't be written down on this computer.
+var ErrKeep = errors.New("the list of merge requests can't be written down")
+
+func (f *Flow) save() error {
+	if err := f.keep.SetHome(f.server, f.kept); err != nil {
+		return fmt.Errorf("%w: %w", ErrKeep, err)
+	}
+	return nil
+}
 
 func (f *Flow) project(path string) *Project {
 	for i := range f.kept.Projects {

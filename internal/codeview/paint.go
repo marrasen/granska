@@ -391,7 +391,7 @@ func (v *View) paintCode(p *paint.Painter, th *theme.Live, face *text.Face, size
 			}
 			p.RRect(geom.Rc(x+l.marks[0], y, l.marks[1]-l.marks[0], v.line), 3, paint.Solid(faint(c, v.clear(i))))
 		}
-		for n := v.hitsFrom(i); n < len(v.hits) && v.hits[n].row == i; n++ {
+		for n := v.hitsFrom(i); n < len(v.hits) && v.hits[n].row == i && v.hits[n].from < longest; n++ {
 			c := FindFill
 			if n == v.hit {
 				c = FindHere
