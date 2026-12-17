@@ -11,6 +11,7 @@ import (
 // The code asked about. A name to ask at stands between « and ».
 var code = map[string]string{
 	"go.mod": "module example.com/m\n\ngo 1.27\n",
+	"c/c.go": "package c\n\nimport _ \"example.com/m/generated\"\n",
 	"a/a.go": `package a
 
 import "unsafe"
@@ -98,13 +99,16 @@ func TestAnswers(t *testing.T) {
 	if _, err := e.Definition(t.Context(), asked["missing"]); err == nil {
 		t.Error("a name that isn't declared was found")
 	}
-	uses, _, err := e.References(t.Context(), asked["Fill"])
+	uses, missing, err := e.References(t.Context(), asked["Fill"])
 	got := make([]string, len(uses))
 	for i, p := range uses {
 		got[i] = short(p)
 	}
 	if want := "b/b.go:7 b/b.go:8 b/b_test.go:5"; err != nil || strings.Join(got, " ") != want {
 		t.Errorf("Fill is used at %v, %v; want %s", got, err, want)
+	}
+	if got := fmt.Sprint(missing); got != "{[] [example.com/m/generated]}" {
+		t.Errorf("a download is offered for code that isn't checked in: %s", got)
 	}
 	is, doc, err := e.Hover(t.Context(), asked["Fill"])
 	if want := "func (*Box).Fill(n int)"; err != nil || is != want || doc != "Fill puts things in." {

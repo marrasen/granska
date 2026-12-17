@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,7 @@ import (
 type Server interface {
 	Definition(ctx context.Context, at model.Point) ([]model.Point, error)
 	// Usages are where a name is used, and the packages that weren't there to look in.
-	Usages(ctx context.Context, at model.Point) (uses []model.Point, missing []string, err error)
+	Usages(ctx context.Context, at model.Point) (uses []model.Point, missing Missing, err error)
 	Hover(ctx context.Context, at model.Point) (string, error)
 	Gone() bool // it has ended by itself
 	Stop()
@@ -44,15 +45,22 @@ var ErrLanguage = errors.New("granska can only look things up in Go code so far"
 // ErrNothing is the answer where there is no name, or none that leads anywhere.
 var ErrNothing = errors.New("nothing to go to here")
 
-// Missing is the answer where packages aren't on this computer.
-type Missing struct{ Packages []string }
+// Missing is the answer where packages aren't on this computer. A download may bring Packages, but not Lost.
+type Missing struct{ Packages, Lost []string }
 
 func (m *Missing) Error() string {
-	list := m.Packages
+	if len(m.Packages) > 0 {
+		return "The code needs packages that aren't on this computer: " + some(m.Packages)
+	}
+	return "Go can't find " + some(m.Lost) + ". A download won't help. It may be generated code that isn't checked in, or missing from go.mod or go.sum"
+}
+
+// some are the first of a list.
+func some(list []string) string {
 	if len(list) > 3 {
 		list = append(append([]string{}, list[:3]...), fmt.Sprintf("%d more", len(list)-3))
 	}
-	return "The code needs packages that aren't on this computer: " + strings.Join(list, ", ")
+	return strings.Join(list, ", ")
 }
 
 // Step is a place on the way the reader came.
@@ -73,7 +81,7 @@ type Uses struct {
 	Of      string
 	List    []Use
 	Total   int // may be more than are listed
-	Missing []string
+	Missing Missing
 }
 
 // State is what the screen shows. It isn't changed once made.
@@ -97,19 +105,43 @@ type Flow struct {
 	servers [2]Server
 	idle    *time.Timer
 	trail   []entry
-	last    string // the file looked up from last, to fetch packages for
+	last    string // the project's file looked up from last
 	lastOld bool
+	offer   offer           // the last packages said to be missing
+	tried   map[string]bool // those that a download didn't bring
 	texts   map[string]string
 }
 
 type entry struct {
 	Step
 	uses *Uses
+	from model.Spot // where the usages were asked for
+}
+
+// offer is what a download is to bring, and the file that needs it.
+type offer struct {
+	dir, file string
+	packages  []string
+}
+
+// sort moves the packages that a download already failed to bring to the lost ones, and keeps the rest to offer.
+func (f *Flow) sort(m *Missing) {
+	o := offer{dir: f.dirs[side(f.lastOld)], file: f.last}
+	for _, p := range m.Packages {
+		if f.tried[o.dir+p] {
+			m.Lost = append(m.Lost, p)
+		} else {
+			o.packages = append(o.packages, p)
+		}
+	}
+	if m.Packages = o.packages; len(o.packages) > 0 {
+		f.offer = o
+	}
 }
 
 // New makes the flow for a change.
 func New(mr model.MR, files []diff.File, w World) *Flow {
-	return &Flow{mr: mr, files: files, world: w, texts: map[string]string{}}
+	return &Flow{mr: mr, files: files, world: w, texts: map[string]string{}, tried: map[string]bool{}}
 }
 
 // rest is how long a server may be idle before it is stopped, as it holds much memory.
@@ -268,6 +300,9 @@ func (f *Flow) Follow(ctx context.Context, from model.Spot, name string) (State,
 	defer f.mu.Unlock()
 	var found []model.Point
 	err := f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, err = s.Definition(ctx, p); return err })
+	if m := (*Missing)(nil); errors.As(err, &m) {
+		f.sort(m)
+	}
 	if err != nil {
 		return State{}, err
 	}
@@ -295,15 +330,19 @@ func (f *Flow) Usages(ctx context.Context, from model.Spot, name string) (State,
 
 func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (State, error) {
 	var found []model.Point
-	var missing []string
+	var missing Missing
 	err := f.ask(ctx, from, func(s Server, p model.Point) (err error) { found, missing, err = s.Usages(ctx, p); return err })
+	if m := (*Missing)(nil); errors.As(err, &m) {
+		f.sort(m)
+	}
 	if err != nil {
 		return State{}, err
 	}
+	f.sort(&missing)
 	u := &Uses{Of: name, Total: len(found), Missing: missing}
 	if len(found) == 0 {
-		if len(missing) > 0 {
-			return State{}, &Missing{missing}
+		if len(missing.Packages) > 0 {
+			return State{}, &missing
 		}
 		return State{}, fmt.Errorf("%s isn't used anywhere in the project", name)
 	}
@@ -343,7 +382,21 @@ func (f *Flow) usages(ctx context.Context, from model.Spot, name string) (State,
 			s.Changed = s.Changed || s.At.Line >= r[0] && s.At.Line < r[1]
 		}
 	}
-	return f.push(ctx, from, entry{Step: Step{At: u.List[0].At, Name: name}, uses: u})
+	to := entry{Step: Step{At: u.List[0].At, Name: name}, uses: u, from: from}
+	n := len(f.trail)
+	if n == 0 || f.trail[n-1].uses == nil || f.trail[n-1].from != from || f.trail[n-1].Name != name {
+		return f.push(ctx, from, to)
+	}
+	// The same question once more, as after a download, is no new step.
+	if at := f.trail[n-1].At; slices.ContainsFunc(u.List, func(x Use) bool { return x.At == at }) {
+		to.At = at
+	}
+	trail := append(append([]entry{}, f.trail[:n-1]...), to)
+	s, err := f.state(ctx, trail)
+	if err == nil {
+		f.trail = trail
+	}
+	return s, err
 }
 
 // push goes to a new place. The one left is remembered as it was left, to come back to.
@@ -468,17 +521,22 @@ func fold(code string) string {
 	return strings.Join(out, "\n")
 }
 
-// Fetch downloads the packages that the code looked at last needs. The servers start anew, to see them.
+// Fetch downloads the packages last said to be missing. The servers start anew, to see them.
 func (f *Flow) Fetch(ctx context.Context, say func(string)) error {
 	f.mu.Lock()
-	file, dir := f.last, f.dirs[side(f.lastOld)]
+	o := f.offer
 	f.mu.Unlock()
-	if file == "" {
+	if o.file == "" {
 		return ErrNothing
 	}
-	if err := f.world.Fetch(ctx, dir, file, say); err != nil {
+	if err := f.world.Fetch(ctx, o.dir, o.file, say); err != nil {
 		return err
 	}
+	f.mu.Lock()
+	for _, p := range o.packages {
+		f.tried[o.dir+p] = true
+	}
+	f.mu.Unlock()
 	f.Close()
 	return nil
 }

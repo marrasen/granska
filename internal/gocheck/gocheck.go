@@ -145,8 +145,8 @@ func (e *Engine) at(ctx context.Context, at Place) (n name, err error) {
 			return n, ErrNothing
 		}
 		if n.what == nil {
-			if gone := v.missing(p); len(gone) > 0 {
-				return n, &Missing{gone}
+			if gone := v.missing(p); gone.any() {
+				return n, gone
 			}
 			return n, fmt.Errorf("can't tell what %s is", n.ident.Name)
 		}
@@ -193,7 +193,11 @@ func (n name) packagePlace() (Place, error) {
 	}
 	p := n.v.packages[path]
 	if p == nil || len(p.GoFiles) == 0 {
-		return Place{}, &Missing{[]string{n.path}}
+		gone := &Missing{}
+		if gone.add(path, p); gone.any() {
+			return Place{}, gone
+		}
+		return Place{}, errors.New("code in C can't be looked up")
 	}
 	best := 0
 	for i, f := range p.GoFiles {
@@ -238,20 +242,20 @@ func (e *Engine) builtin(ctx context.Context, n name) (Place, error) {
 }
 
 // References are the places in the project where the name at a place is used, its declaration left out. For a method
-// they include the calls through an interface, which may be meant for another type. Missing names
-// packages that aren't on this computer: code that needs them may use it too, and not be in the list.
-func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missing []string, err error) {
+// they include the calls through an interface, which may be meant for another type. Code that
+// needs the missing packages may use it too, and not be in the list.
+func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missing Missing, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	n, err := e.at(ctx, at)
 	if err != nil {
-		return nil, nil, err
+		return nil, missing, err
 	}
 	if n.what == nil {
-		return nil, nil, errors.New("usages of a whole package aren't listed")
+		return nil, missing, errors.New("usages of a whole package aren't listed")
 	}
 	if !n.what.Pos().IsValid() {
-		return nil, nil, fmt.Errorf("%s is a part of Go itself", n.what.Name())
+		return nil, missing, fmt.Errorf("%s is a part of Go itself", n.what.Name())
 	}
 	declared := e.place(n.what.Pos(), len(n.what.Name()))
 	home := filepath.Dir(declared.File)
@@ -260,7 +264,7 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 	// Asked from inside a dependency, the project's usages are of what was listed before.
 	if e.inside(at.File) {
 		if err := e.all(ctx, v, at.File); err != nil {
-			return nil, nil, err
+			return nil, missing, err
 		}
 	}
 	inTests := map[string]bool{} // packages whose copy made for tests holds all the plain one does
@@ -274,9 +278,7 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 	for _, p := range v.packages {
 		switch {
 		case p.Dir == "":
-			if p.ImportPath != "C" {
-				missing = append(missing, p.ImportPath)
-			}
+			missing.add(p.ImportPath, p)
 		case !p.ours && !e.inside(p.Dir) && same(p.Dir) != same(home), strings.HasSuffix(p.ImportPath, ".test"),
 			p.ForTest != "" && p.ForTest != strings.TrimSuffix(p.name(), "_test"), p.ForTest == "" && inTests[p.name()],
 			local && same(p.Dir) != same(home):
@@ -284,7 +286,8 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 			look = append(look, p)
 		}
 	}
-	slices.Sort(missing)
+	slices.Sort(missing.Packages)
+	slices.Sort(missing.Lost)
 
 	// Only packages with the word in them are read, and of those only the functions that have it.
 	has := make([]bool, len(look))
@@ -303,12 +306,12 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 		}
 	}
 	if err := e.ready(ctx, v, some...); err != nil {
-		return nil, nil, err
+		return nil, missing, err
 	}
 	targets := map[Place]bool{declared: true}
 	others, err := e.through(ctx, v, n, declared, some)
 	if err != nil {
-		return nil, nil, err
+		return nil, missing, err
 	}
 	for _, p := range others {
 		targets[p] = true

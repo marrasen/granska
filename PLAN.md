@@ -190,7 +190,8 @@ clones or fetches, and `go mod download`, on a click, for modules that are kept 
   yours, the app offers to fetch it. Only the version number is taken from the repo's `go.mod`, never its `toolchain` line, and
   Go checks the download.
 - **Missing Go modules make usages wrong, not only incomplete.** In a test, gopls said 0 where the answer was 1, with no error.
-  So when a module is missing, the app says so beside every list of usages, with the download button.
+  So when a module is missing, the app says so beside every list of usages, and offers the download once for each question.
+  What Go knows no place to get, such as generated code that isn't checked in, is named without the offer.
 - **npm packages.** The repo's own workspace packages are always linked into `head/`, or a jump from one to another stops at
   the import line. Outside packages are linked one by one from a checkout you name in settings, if its lockfile matches.
   Linking a whole `node_modules` folder opened files from the wrong checkout. A package name that would place a link outside

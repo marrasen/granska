@@ -39,6 +39,7 @@ type pkg struct {
 	GoFiles, Imports         []string
 	ImportMap                map[string]string
 	DepOnly                  bool
+	Error                    *struct{ Err string } // why it can't be found
 
 	ours bool           // the project's own, not a dependency
 	api  *types.Package // its declarations, without what is in its functions
@@ -64,7 +65,7 @@ func same(file string) string {
 
 // list adds what `go list` says about some packages and all they import.
 func (e *Engine) list(ctx context.Context, v *view, dir string, tests bool, what string) error {
-	args := []string{"list", "-e", "-deps", "-json=ImportPath,Dir,ForTest,GoFiles,Imports,ImportMap,DepOnly", "-tags=" + v.tags}
+	args := []string{"list", "-e", "-deps", "-json=ImportPath,Dir,ForTest,GoFiles,Imports,ImportMap,DepOnly,Error", "-tags=" + v.tags}
 	if tests {
 		args = append(args, "-test")
 	}
@@ -162,35 +163,44 @@ func (e *Engine) all(ctx context.Context, v *view, file string) error {
 	return nil
 }
 
-// Missing is the answer where code needs packages that aren't on this computer.
-type Missing struct{ Packages []string }
+// Missing is the answer where code needs packages that aren't on this computer. A download may bring Packages. Lost are
+// those that Go knows no place to get, such as generated code that isn't checked in.
+type Missing struct{ Packages, Lost []string }
 
 func (m *Missing) Error() string {
-	if len(m.Packages) == 1 {
-		return m.Packages[0] + " isn't on this computer"
-	}
-	return fmt.Sprintf("%s and %d more packages aren't on this computer", m.Packages[0], len(m.Packages)-1)
+	return "can't find " + strings.Join(slices.Concat(m.Packages, m.Lost), ", ")
 }
 
-// missing are the packages that aren't on this computer among all that some import.
-func (v *view) missing(some ...*pkg) (out []string) {
+func (m *Missing) any() bool { return len(m.Packages)+len(m.Lost) > 0 }
+
+// add notes a package that isn't here, where p is what go list says of it, or nil.
+func (m *Missing) add(path string, p *pkg) {
+	switch {
+	case path == "C":
+	case p != nil && p.Error != nil && strings.Contains(p.Error.Err, "GOPROXY=off"): // it would have asked a server
+		m.Packages = append(m.Packages, path)
+	default:
+		m.Lost = append(m.Lost, path)
+	}
+}
+
+// missing are the packages that aren't on this computer among all that p imports.
+func (v *view) missing(p *pkg) *Missing {
+	out := &Missing{}
 	seen := map[*pkg]bool{}
 	var walk func(*pkg)
 	walk = func(p *pkg) {
 		if seen[p] {
 			return
 		}
-		if seen[p] = true; p.Dir == "" && p.ImportPath != "C" {
-			out = append(out, p.ImportPath)
+		if seen[p] = true; p.Dir == "" {
+			out.add(p.ImportPath, p)
 		}
 		for _, q := range v.imports(p) {
 			walk(q)
 		}
 	}
-	for _, p := range some {
-		walk(p)
-	}
-	slices.Sort(out)
+	walk(p)
 	return out
 }
 

@@ -55,7 +55,12 @@ type app struct {
 	lookTurn int
 	lookStop context.CancelFunc // ends the lookup at hand
 	restStop context.CancelFunc // ends the one for the name the pointer rests on
-	again    func()             // the last lookup, once more
+	asked    bool               // the lookup at hand is a new question, not a step back or along a list
+	again    func()             // the last question once more, when a download may give it a better answer
+
+	fetching  string // what is said of the download at hand, or nothing
+	fetched   chan fetched
+	fetchStop context.CancelFunc
 }
 
 // work is a change ready to show and to look around in.
@@ -81,7 +86,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), stop: func() {}, o: o,
-		looked: make(chan looked), lookStop: func() {}, restStop: func() {}}
+		looked: make(chan looked), lookStop: func() {}, restStop: func() {}, fetched: make(chan fetched), fetchStop: func() {}}
 	if a.settings, err = a.store.Settings(); err != nil {
 		return fmt.Errorf("reading the settings: %w", err)
 	}
@@ -159,6 +164,10 @@ func (a *app) serve(ctx context.Context) error {
 					return err
 				}
 			}
+		case f := <-a.fetched:
+			if err := a.arrived(f); err != nil {
+				return err
+			}
 		case d := <-a.opened:
 			if d.turn == a.turn {
 				if err := a.show(ctx, d); err != nil {
@@ -206,6 +215,7 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		a.stop()
 		a.lookStop()
 		a.restStop()
+		a.endFetch()
 		go a.browse.Close() // apart, as it waits for a lookup to end
 		a.state.Working, a.state.Error = "", ""
 		return errors.Join(a.client.Unmount("review"), a.client.Mount(gunim.Root, "start", "start", a.state))
@@ -274,6 +284,7 @@ func (a *app) open(ctx context.Context, do func(ctx context.Context, say func(st
 func (a *app) endLooking() {
 	a.lookStop()
 	a.restStop()
+	a.fetchStop()
 	if a.browse != nil {
 		a.browse.Close()
 	}

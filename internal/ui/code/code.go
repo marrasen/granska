@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -200,17 +201,13 @@ func (s *Screen) list(was *browse.Uses, u *gunim.UI) {
 				files++
 			}
 		}
-		s.count.Text = fmt.Sprintf("%s is used in %d places, in %d files", uses.Of, uses.Total, files)
-		if uses.Total == 1 {
-			s.count.Text = uses.Of + " is used in 1 place"
-		}
+		s.count.Text = fmt.Sprintf("%s is used in %s, in %s", uses.Of, count(uses.Total, "place"), count(files, "file"))
 		if uses.Total > len(uses.List) {
 			s.count.Text = fmt.Sprintf("%s is used in %d places. The first %d:", uses.Of, uses.Total, len(uses.List))
 		}
 		s.short.Text = ""
-		if n := len(uses.Missing); n > 0 {
-			s.short.Text = fmt.Sprintf("There may be more: %d packages the project needs aren't on this computer, such as %s", n, uses.Missing[0])
-			kit.Tell(s.toasts, kit.Told{Title: "Some usages may be missing", Body: s.short.Text, Kind: widget.ToastWarning, Fetch: true}, u)
+		if m := uses.Missing; len(m.Packages)+len(m.Lost) > 0 { // in the past, as the list may be shown again after a download
+			s.short.Text = fmt.Sprintf("There may be more: %s not found, such as %s", count(len(m.Packages)+len(m.Lost), "package"), slices.Concat(m.Packages, m.Lost)[0])
 		}
 		s.keys(u)
 	}
@@ -219,6 +216,13 @@ func (s *Screen) list(was *browse.Uses, u *gunim.UI) {
 			s.tree.SetCursor(useKey(i), u)
 		}
 	}
+}
+
+func count(n int, of string) string {
+	if n == 1 {
+		return "1 " + of
+	}
+	return fmt.Sprintf("%d %ss", n, of)
 }
 
 func useKey(i int) widget.Key { return widget.Key("u" + strconv.Itoa(i)) }
@@ -251,7 +255,7 @@ func (s *Screen) item(k widget.Key) widget.TreeItem {
 			n++
 		}
 		name := browse.Name(x.At)
-		return widget.TreeItem{Text: path.Base(name) + "   " + path.Dir(name), Branch: true, Open: !s.shut[x.At.Path], Icon: icon.File, Detail: strconv.Itoa(n)}
+		return widget.TreeItem{Text: path.Base(name) + "   " + strings.TrimPrefix(path.Dir(name), "."), Branch: true, Open: !s.shut[x.At.Path], Icon: icon.File, Detail: strconv.Itoa(n)}
 	}
 	it := widget.TreeItem{Text: kit.Shorten(x.Line, 120), Depth: 1, Detail: strconv.Itoa(x.At.Line + 1), Face: widget.MonoFont, Icon: icon.Dot}
 	if x.Changed {

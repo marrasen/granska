@@ -24,8 +24,8 @@ func (w world) at(file string, line, col int) model.Point {
 func (w world) Definition(context.Context, model.Point) ([]model.Point, error) {
 	return []model.Point{w.at("a.go", 0, 5)}, nil
 }
-func (w world) Usages(context.Context, model.Point) ([]model.Point, []string, error) {
-	return []model.Point{w.at("b.go", 0, 2), w.at("b.go", 1, 5)}, nil, nil
+func (w world) Usages(context.Context, model.Point) ([]model.Point, Missing, error) {
+	return []model.Point{w.at("b.go", 0, 2), w.at("b.go", 1, 5)}, Missing{}, nil
 }
 func (w world) Texts(_ context.Context, _ string, files []string) (out [][]byte, err error) {
 	for _, f := range files {
@@ -45,6 +45,9 @@ func TestThereAndBack(t *testing.T) {
 	}
 	if s, err = f.Follow(ctx, s.At, "Hi"); err != nil || s.Uses == nil || len(s.Trail) != 2 {
 		t.Fatalf("a click on the declaration gave %+v, %v", s, err)
+	}
+	if s, err = f.Usages(ctx, s.Trail[0].At, "Hi"); err != nil || len(s.Trail) != 2 {
+		t.Fatalf("the same question again, as after a download, gave the trail %+v, %v", s.Trail, err)
 	}
 	if s, err = f.Show(ctx, 1); err != nil || s.At != (model.Spot{Path: "b.go", Line: 1, Col: 6, Len: 2}) || len(s.Trail) != 2 {
 		t.Fatalf("the second usage is at %+v, %v", s.At, err)

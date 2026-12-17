@@ -70,8 +70,8 @@ const (
 )
 
 type usages struct {
-	Places  []lsp.Location `json:"places"`
-	Missing []string       `json:"missing"`
+	Places  []lsp.Location  `json:"places"`
+	Missing gocheck.Missing `json:"missing"`
 }
 
 func told(err error) error {
@@ -79,7 +79,7 @@ func told(err error) error {
 	if !errors.As(err, &m) {
 		return err
 	}
-	names, _ := json.Marshal(m.Packages)
+	names, _ := json.Marshal(m)
 	return &lsp.Error{Code: missingCode, Message: m.Error(), Data: names}
 }
 

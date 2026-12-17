@@ -195,7 +195,7 @@ func heard(err error) error {
 	var e *lsp.Error
 	if errors.As(err, &e) {
 		m := &browse.Missing{}
-		if e.Code == missingCode && json.Unmarshal(e.Data, &m.Packages) == nil && len(m.Packages) > 0 {
+		if e.Code == missingCode && json.Unmarshal(e.Data, m) == nil {
 			return m
 		}
 		return errors.New(e.Message)
@@ -211,13 +211,13 @@ func (s server) Definition(ctx context.Context, at model.Point) ([]model.Point, 
 	return points(all)
 }
 
-func (s server) Usages(ctx context.Context, at model.Point) ([]model.Point, []string, error) {
+func (s server) Usages(ctx context.Context, at model.Point) ([]model.Point, browse.Missing, error) {
 	var got usages
 	if err := s.Ask(ctx, usagesMethod, place(at), &got); err != nil {
-		return nil, nil, heard(err)
+		return nil, browse.Missing{}, heard(err)
 	}
 	all, err := points(got.Places)
-	return all, got.Missing, err
+	return all, browse.Missing(got.Missing), err
 }
 
 func (s server) Hover(ctx context.Context, at model.Point) (string, error) {
