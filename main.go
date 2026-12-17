@@ -20,7 +20,8 @@ import (
 const usage = `granska                                         asks for a merge request to open
 granska <a merge request's address>             opens it
 granska diff <folder> <commit> <commit>         compares two commits of a repository on this computer
-granska measure <any of the above>              opens it for about 20 seconds and measures the window
+granska measure <any of the above>              opens it for about 20 seconds, measures the window, and writes the
+                                                result to granska-measure.txt in the folder you are in
 granska probe [options] <a merge request's address>
 
 The last measures whether granska will work on this computer and with your GitLab, and writes the result to
@@ -39,7 +40,7 @@ func main() {
 // open shows the window.
 func open(args []string) error {
 	o := app.Options{Shot: os.Getenv("GRANSKA_SHOT")}
-	measure := len(args) > 1 && args[0] == "measure"
+	measure := len(args) > 0 && args[0] == "measure"
 	if measure {
 		args = args[1:]
 	}
@@ -53,11 +54,16 @@ func open(args []string) error {
 		return fmt.Errorf("can't make sense of %q", args)
 	}
 	if measure {
-		f, err := os.Create("granska-measure.txt")
+		at, err := filepath.Abs("granska-measure.txt")
 		if err != nil {
 			return err
 		}
-		defer func() { _ = f.Close() }()
+		f, err := os.Create(at)
+		if err != nil {
+			return err
+		}
+		fmt.Println("Measuring. The window closes by itself when it is done. The result goes to", at)
+		defer func() { _ = f.Close(); fmt.Println("\nWritten to", at) }()
 		o.Measure = io.MultiWriter(os.Stdout, f)
 	}
 	hideConsole()
