@@ -68,7 +68,22 @@ type Error struct {
 	Wait    time.Duration // how long the server asks us to wait, when it is too busy for us
 }
 
-func (e *Error) Error() string { return fmt.Sprintf("GitLab answered %d: %s", e.Status, e.Message) }
+func (e *Error) Error() string {
+	switch e.Status {
+	case http.StatusUnauthorized:
+		return "GitLab doesn't accept this token. It may have expired, or be for another server"
+	case http.StatusForbidden:
+		return "GitLab says this token may not do that: " + e.Message
+	case http.StatusNotFound:
+		return "GitLab finds nothing at that address, or the token may not see it"
+	}
+	return fmt.Sprintf("GitLab answered %d: %s", e.Status, e.Message)
+}
+
+// Token tells whether another token might get another answer.
+func (e *Error) Token() bool {
+	return e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden
+}
 
 // call sends one request to a path below /api and reads its JSON answer into out. It returns the answer's headers.
 func (c *Client) call(ctx context.Context, method, path string, query url.Values, in, out any) (http.Header, error) {
@@ -139,7 +154,7 @@ type Token struct {
 type Project struct {
 	ID   int    `json:"id"`
 	Path string `json:"path_with_namespace"`
-	SSH  string `json:"ssh_url_to_repo"`
+	HTTP string `json:"http_url_to_repo"`
 }
 
 // MR is a merge request.

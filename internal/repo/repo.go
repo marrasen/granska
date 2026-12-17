@@ -5,22 +5,30 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/marrasen/granska/internal/proc"
 )
 
-// Repo is a bare clone of our own. The user's checkouts are never touched.
+// Remote is where a clone comes from. With a token git goes over https and needs no key. Without one it gets in as the
+// user's own git does.
+type Remote struct{ Address, Token string }
+
+// Repo is a bare clone of our own, or a repository of the user's that is only read.
 type Repo struct {
 	Dir      string
+	Remote   Remote
 	Progress func(string) // gets git's own words on how far a download is; may be nil
 }
 
@@ -33,11 +41,29 @@ var safe = []string{
 // openssh matches a command that is OpenSSH's own ssh, which takes the options below. PuTTY's plink doesn't.
 var openssh = regexp.MustCompile(`(?i)^\s*("[^"]*[/\\]ssh(\.exe)?"|'[^']*[/\\]ssh(\.exe)?'|(\S*[/\\])?ssh(\.exe)?)(\s|$)`)
 
-// fetch runs git with the user's own settings, to reach the server. Nobody sees a question ssh may ask, such as for a
-// passphrase, so ssh is told to fail instead. Whatever else goes silent is stopped after quiet.
-func fetch(ctx context.Context, quiet time.Duration, progress func(string), args ...string) error {
-	s := proc.Spec{Kind: proc.GitFetch, Path: "git", Quiet: quiet, Progress: progress,
-		Args: append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.longpaths=true"}, args...)}
+// login is the settings that let git in with the token. They go in its environment, where other users can't see them as
+// they could a command line, and name the server, so that git sends the token to no other.
+func (r Remote) login() ([]string, error) {
+	u, err := url.Parse(r.Address)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
+		return nil, fmt.Errorf("%q is not an address a token is for", r.Address)
+	}
+	settings := [][2]string{
+		{"http." + u.Scheme + "://" + u.Host + "/.extraHeader", "Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("oauth2:"+r.Token))},
+		{"http.followRedirects", "false"},
+		{"credential.helper", ""}, // none of the user's, which could open a window to ask
+		// A user's own rule may turn https into ssh, as is common for Go's private modules. The longest rule wins.
+		{"url." + r.Address + ".insteadOf", r.Address},
+	}
+	env := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(len(settings))}
+	for i, s := range settings {
+		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, s[0]), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, s[1]))
+	}
+	return env, nil
+}
+
+// ssh is the setting that has ssh fail where it would ask something, such as for a passphrase, since nobody sees it.
+func ssh(ctx context.Context) []string {
 	command := os.Getenv("GIT_SSH_COMMAND")
 	if command == "" {
 		own, _ := proc.Run(ctx, proc.Spec{Kind: proc.GitFetch, Dir: os.TempDir(), Path: "git", Args: []string{"config", "core.sshCommand"}})
@@ -49,15 +75,36 @@ func fetch(ctx context.Context, quiet time.Duration, progress func(string), args
 		command = "ssh"
 	}
 	if openssh.MatchString(command) {
-		s.Env = []string{"GIT_SSH_COMMAND=" + command + " -o BatchMode=yes -o ConnectTimeout=15"}
+		return []string{"GIT_SSH_COMMAND=" + command + " -o BatchMode=yes -o ConnectTimeout=15"}
+	}
+	return nil
+}
+
+// ErrToken is the answer to a token that may not read code.
+var ErrToken = errors.New("GitLab won't let git in with this token. It needs read_repository, or Code: Download on a fine-grained token")
+
+// fetch runs git with the user's own settings, to reach the server. It is stopped once it says nothing for quiet.
+func (r Remote) fetch(ctx context.Context, quiet time.Duration, progress func(string), args ...string) error {
+	s := proc.Spec{Kind: proc.GitFetch, Path: "git", Quiet: quiet, Progress: progress,
+		Args: append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.longpaths=true"}, args...)}
+	if r.Token != "" {
+		var err error
+		if s.Env, err = r.login(); err != nil {
+			return err
+		}
+	} else {
+		s.Env = ssh(ctx)
 	}
 	_, err := proc.Run(ctx, s)
+	if err != nil && r.Token != "" && (strings.Contains(err.Error(), "could not read Username") || strings.Contains(err.Error(), "Authentication failed")) {
+		return ErrToken
+	}
 	return err
 }
 
-// Reach finds out in a moment whether git gets in at address, before a download that may take minutes.
-func Reach(ctx context.Context, address string) error {
-	return fetch(ctx, 30*time.Second, nil, "ls-remote", "--quiet", "--", address, "HEAD")
+// Reach finds out in a moment whether git gets in, before a download that may take minutes.
+func Reach(ctx context.Context, r Remote) error {
+	return r.fetch(ctx, 30*time.Second, nil, "ls-remote", "--quiet", "--", r.Address, "HEAD")
 }
 
 // silence is how long a download may say nothing. Git reports at least every few seconds while data comes.
@@ -69,24 +116,31 @@ func local(ctx context.Context, dir string, args ...string) ([]byte, error) {
 
 // Clone makes a bare clone in dir. A checkout the user has saves the download when reference names it. It is only
 // read, and shares no files with the clone, so deleting the clone can't touch it.
-func Clone(ctx context.Context, address, dir, reference string, progress func(string)) (Repo, error) {
-	r := Repo{dir, progress}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+func Clone(ctx context.Context, from Remote, dir, reference string, progress func(string)) (Repo, error) {
+	r := Repo{dir, from, progress}
+	part := dir + ".part" // moved into place once whole, so a clone cut short is never taken for one
+	if err := errors.Join(os.MkdirAll(filepath.Dir(dir), 0o755), os.RemoveAll(part)); err != nil {
 		return r, err
 	}
 	args := []string{"clone", "--progress", "--bare", "--no-hardlinks"}
 	if reference != "" {
 		args = append(args, "--reference", reference, "--dissociate")
 	}
-	return r, fetch(ctx, silence, progress, append(args, "--", address, dir)...)
+	if err := from.fetch(ctx, silence, progress, append(args, "--", from.Address, part)...); err != nil {
+		return r, errors.Join(err, os.RemoveAll(part))
+	}
+	return r, os.Rename(part, dir)
 }
 
 var sha = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // Fetch gets commits by their full names. GitLab still hands them out after it has deleted a merge request's refs. A
-// ref of our own keeps each from git's clean-up.
+// ref of our own keeps each from git's clean-up. A repository without a Remote is the user's own, and nothing is done to it.
 func (r Repo) Fetch(ctx context.Context, commits ...string) error {
-	args := []string{"--git-dir", r.Dir, "fetch", "--progress", "--no-tags", "origin"}
+	if r.Remote.Address == "" {
+		return nil
+	}
+	args := []string{"--git-dir", r.Dir, "fetch", "--progress", "--no-tags", "--", r.Remote.Address}
 	n := len(args)
 	for _, c := range commits {
 		if !sha.MatchString(c) {
@@ -101,7 +155,16 @@ func (r Repo) Fetch(ctx context.Context, commits ...string) error {
 	if len(args) == n {
 		return nil
 	}
-	return fetch(ctx, silence, r.Progress, args...)
+	return r.Remote.fetch(ctx, silence, r.Progress, args...)
+}
+
+// Resolve is the full name of the commit that a name such as main or HEAD~2 stands for.
+func (r Repo) Resolve(ctx context.Context, name string) (string, error) {
+	b, err := local(ctx, r.Dir, "rev-parse", "--verify", "--quiet", "--end-of-options", name+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("there is no commit %q in %s", name, r.Dir)
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 // Has reports whether a commit is here already.
@@ -162,7 +225,7 @@ func (r Repo) Diff(ctx context.Context, base, head string) ([]byte, error) {
 	if !sha.MatchString(base) || !sha.MatchString(head) {
 		return nil, fmt.Errorf("%q and %q are not two commits' full names", base, head)
 	}
-	return local(ctx, r.Dir, "diff", "-U0", "--raw", "-z", "--patch", "--full-index", "--find-renames=30%", "--no-ext-diff", "--no-textconv", "--no-color", base, head)
+	return local(ctx, r.Dir, "diff", "-U0", "--raw", "--no-abbrev", "-z", "--patch", "--find-renames=30%", "--no-ext-diff", "--no-textconv", "--no-color", base, head)
 }
 
 // Changed are the paths of the files that differ between two commits and exist in head.
@@ -174,7 +237,11 @@ func (r Repo) Changed(ctx context.Context, base, head string) ([]string, error) 
 	return split(b), err
 }
 
-// Texts reads files as they are in a commit, in the order asked for, without a checkout. One that isn't there is nil.
+// tooLarge is the size from which a file is left out of Texts.
+const tooLarge = 4 << 20
+
+// Texts reads files as they are in a commit, in the order asked for, without a checkout. One that isn't there, isn't a
+// file or is larger than 4 MB is nil.
 func (r Repo) Texts(ctx context.Context, commit string, files []string) ([][]byte, error) {
 	if !sha.MatchString(commit) {
 		return nil, fmt.Errorf("%q is not a commit's full name", commit)
@@ -210,6 +277,13 @@ func (r Repo) Texts(ctx context.Context, commit string, files []string) ([][]byt
 		var size int64
 		if _, err := fmt.Sscanf(head, "%s %s %d\n", &name, &kind, &size); err != nil {
 			return nil, fmt.Errorf("%s: git answered %q", f, head)
+		}
+		if size > tooLarge || kind != "blob" {
+			if _, err := in.Discard(int(size + 1)); err != nil {
+				return nil, fmt.Errorf("%s: %w", f, err)
+			}
+			out = append(out, nil)
+			continue
 		}
 		b := make([]byte, size+1) // and the line break after it
 		if _, err := io.ReadFull(in, b); err != nil {

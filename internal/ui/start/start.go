@@ -1,0 +1,147 @@
+// Package start is the screen that asks what to open, and the first time for a token and a folder.
+package start
+
+import (
+	"github.com/marrasen/granska/internal/ui/kit"
+	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/icon"
+	"github.com/marrasen/gunim/theme"
+	"github.com/marrasen/gunim/widget"
+)
+
+// State is what the screen shows.
+type State struct {
+	Address   string
+	Folder    string
+	NeedToken bool   // there is no token for the address's server yet, or it was turned down
+	Working   string // what is being done, while something is
+	Error     string
+}
+
+// What the screen asks of the application.
+type (
+	// Open asks for a merge request to be opened. Token is empty when none was typed.
+	Open struct{ Address, Token, Folder string }
+	// Stop asks for the work to be given up.
+	Stop struct{}
+	// Choose asks for a folder to be chosen.
+	Choose struct{}
+	// Tokens asks for GitLab's page where tokens are made.
+	Tokens struct{ Address string }
+)
+
+// Screen asks what to open.
+type Screen struct {
+	kit.Page
+	address, token, folder *widget.TextField
+	ask, work              *widget.Fold
+	open, stop             *widget.Button
+	doing, wrong           *widget.Label
+	shown                  State
+}
+
+// New makes the screen.
+func New(s State) *Screen {
+	c := &Screen{address: widget.NewTextField(), token: widget.NewTextField(), folder: widget.NewTextField(),
+		open: widget.NewButton("Open"), stop: widget.NewButton("Stop"), doing: widget.NewLabel(""), wrong: widget.NewLabel("")}
+	title := widget.NewLabel("Open a merge request")
+	title.Size = widget.HeadingSize
+	c.address.Placeholder = "https://gitlab.example.com/group/project/-/merge_requests/123"
+	c.address.SetText(s.Address, nil)
+	c.folder.SetText(s.Folder, nil)
+	c.token.Secret, c.token.EyeLabel, c.token.EyeHideLabel = true, "Show the token", "Hide the token"
+	send := func(string, *gunim.UI) gunim.Intent { return c.ready() }
+	c.address.OnCommit, c.token.OnCommit, c.folder.OnCommit = send, send, send
+	c.open.Kind, c.open.OnClick = widget.ButtonPrimary, func(*gunim.UI) gunim.Intent { return c.ready() }
+	c.stop.OnClick = widget.Sends(Stop{})
+
+	browse := widget.NewIconButton(icon.FolderOpen, "Choose a folder")
+	browse.OnClick = widget.Sends(Choose{})
+	folder := widget.Row(c.folder, browse)
+	folder.Grow(c.folder, 1)
+	tokens := widget.NewLink("Make one in GitLab")
+	tokens.Icon, tokens.IconAfter = icon.ExternalLink, true
+	tokens.OnClick = func(*gunim.UI) gunim.Intent { return Tokens{c.address.Text()} }
+	c.ask = widget.NewFold(part("Token", c.token,
+		"It needs to read projects, merge requests and code. On a fine-grained token that is Project, Merge Request, Commit and "+
+			"Code: Download. On an older kind it is read_api and read_repository. It is kept sealed on this computer.", tokens), s.NeedToken)
+
+	c.doing.Color, c.doing.MaxLines = widget.Placeholder, 1
+	c.wrong.Color, c.wrong.Selectable = widget.FieldError, true
+	busy := widget.NewProgressBar()
+	busy.Indeterminate = true
+	c.work = widget.NewFold(gap(widget.Column(busy, c.doing), 8), false)
+
+	all := gap(widget.Column(title, part("Address", c.address, "", nil), c.ask,
+		part("Folder for granska's copies", folder, "granska clones projects here, and never touches your own checkouts.", nil),
+		widget.Row(c.open, c.stop), c.work, c.wrong), 18)
+	all.Cross, all.PartGaps = widget.CrossStretch, true
+	middle := widget.NewBox(widget.NewSized(all, 620, 0))
+	middle.Align = widget.AlignAt(0.5, 0.35)
+	c.Page = kit.NewPage(middle)
+	return c
+}
+
+func gap(f *widget.Flex, px float32) *widget.Flex {
+	f.Gap, f.Cross = theme.Fixed(px), widget.CrossStretch
+	return f
+}
+
+// part is a field under its name, with some words and a link under it.
+func part(name string, field gunim.Node, words string, link gunim.Node) gunim.Node {
+	head := widget.NewLabel(name)
+	head.Face = widget.MediumFont
+	col := gap(widget.Column(head, field), 6)
+	if words != "" {
+		w := widget.NewLabel(words)
+		w.Color = widget.Placeholder
+		col = gap(widget.Column(head, field, w), 6)
+		if link != nil {
+			col = gap(widget.Column(head, field, w, link), 6)
+			col.Align(link, widget.CrossStart)
+		}
+	}
+	return col
+}
+
+func (s *Screen) ready() gunim.Intent {
+	if s.shown.Working != "" || s.address.Text() == "" {
+		return nil
+	}
+	return Open{s.address.Text(), s.token.Text(), s.folder.Text()}
+}
+
+// Set shows another state. What the user is typing stays, unless the application has something else to show there.
+func (s *Screen) Set(now State, u *gunim.UI) {
+	if now.Address != s.shown.Address {
+		s.address.SetText(now.Address, u)
+	}
+	if now.Folder != s.shown.Folder {
+		s.folder.SetText(now.Folder, u)
+	}
+	s.ask.SetOpen(now.NeedToken, u)
+	s.work.SetOpen(now.Working != "", u)
+	if now.Working != "" {
+		s.doing.Text = now.Working
+	}
+	s.wrong.Text = now.Error
+	s.open.Disabled, s.stop.Disabled = now.Working != "", now.Working == ""
+	if now.NeedToken && !s.shown.NeedToken && now.Address != "" {
+		u.FocusFirstLaidOut(s.token)
+	}
+	s.shown = now
+	u.Invalidate()
+}
+
+// Register makes the screen known to a window under the name start.
+func Register(w *gunim.Window) {
+	gunim.RegisterView(w, "start", New, func(s *Screen, now State, u *gunim.UI) {
+		if s.shown == (State{}) {
+			u.SetTitle("granska")
+			if !now.NeedToken || now.Address == "" {
+				u.FocusFirstLaidOut(s.address)
+			}
+		}
+		s.Set(now, u)
+	})
+}

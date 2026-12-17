@@ -13,12 +13,12 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/mark"
-	"github.com/marrasen/granska/internal/probe/window"
 	"github.com/marrasen/granska/internal/proc"
 	"github.com/marrasen/granska/internal/repo"
 	"github.com/marrasen/granska/internal/servers"
@@ -28,10 +28,9 @@ import (
 type Options struct {
 	MR        string // a merge request's web address
 	Token     string
-	Reference string // a checkout of the same project, to save the download
-	Address   string // where to clone from, instead of the project's ssh address
-	Write     bool   // try the mark on MR: it comments and reacts, then takes both away
-	Window    bool
+	Reference string    // a checkout of the same project, to save the download
+	Address   string    // where to clone from, with the user's own git settings, instead of the project's address with the token
+	Write     bool      // try the mark on MR: it comments and reacts, then takes both away
 	Cache     string    // holds the language servers and, while it runs, the clones
 	Live      io.Writer // a console to show a step's progress on, or nil
 }
@@ -66,18 +65,14 @@ func Run(ctx context.Context, o Options, w io.Writer) error {
 		return err
 	}
 	g := r.gitlab(ctx, c, name, iid, o.Write)
-	tree := ""
 	if g.project.ID != 0 && g.mr.Refs.Head != "" {
-		tree = r.code(ctx, g, work, o)
+		r.code(ctx, g, work, o)
 	}
 	if ctx.Err() != nil {
 		return errors.New("stopped")
 	}
 	if proc.Windows {
 		r.windows(ctx, work)
-	}
-	if o.Window && tree != "" {
-		r.window(ctx, tree)
 	}
 	return nil
 }
@@ -178,28 +173,27 @@ func (r *report) write(ctx context.Context, c *gitlab.Client, g found) {
 }
 
 // code clones the project, checks the merge request out and tries the language servers on it. It returns the checkout.
-func (r *report) code(ctx context.Context, g found, work string, o Options) string {
+func (r *report) code(ctx context.Context, g found, work string, o Options) {
 	r.head("git")
 	from := time.Now()
 	took := func() string { s := fmt.Sprintf("%.2f s", time.Since(from).Seconds()); from = time.Now(); return s }
-	address := o.Address
-	if address == "" {
-		address = g.project.SSH
+	remote := repo.Remote{Address: o.Address}
+	if o.Address == "" {
+		remote = repo.Remote{Address: g.project.HTTP, Token: o.Token}
 	}
 	r.doing("reach it with git")
-	if !r.line("reach it with git", repo.Reach(ctx, address), "%s", took()) {
-		r.print("        Try it by hand, and answer what it asks: git ls-remote " + address + " HEAD")
+	if !r.line("reach it with git", repo.Reach(ctx, remote), "%s, with the token: %v", took(), remote.Token != "") {
 		if o.Reference == "" {
-			return ""
+			return
 		}
 		r.print("        Going on with what your own clone has. It is only read.")
-		address, o.Reference = o.Reference, ""
+		remote, o.Reference = repo.Remote{Address: o.Reference}, ""
 		from = time.Now()
 	}
 	r.doing("clone")
-	rp, err := repo.Clone(ctx, address, filepath.Join(work, "repo.git"), o.Reference, r.progress)
+	rp, err := repo.Clone(ctx, remote, filepath.Join(work, "repo.git"), o.Reference, r.progress)
 	if !r.line("clone", err, "%s", took()) {
-		return ""
+		return
 	}
 	r.doing("fetch the MR")
 	head, base := g.mr.Refs.Head, g.mr.Refs.Base
@@ -208,7 +202,7 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 		head, base = g.old.Refs.Head, g.old.Refs.Base
 		if head == "" || !r.line("use the old merged MR instead", rp.Fetch(ctx, head, base), "!%d", g.old.IID) {
 			r.print("        Give a merge request whose commits your clone has, such as one merged before your last pull.")
-			return ""
+			return
 		}
 		from = time.Now()
 	}
@@ -223,7 +217,7 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 	from = time.Now()
 	r.doing("check it out")
 	if !r.line("check it out", rp.Checkout(ctx, first, head), "%s", took()) {
-		return ""
+		return
 	}
 	r.doing("check it out again")
 	err = rp.Checkout(ctx, second, head)
@@ -239,7 +233,7 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 	all, err := rp.Files(ctx, head)
 	if err != nil {
 		r.line("files", err, "")
-		return first
+		return
 	}
 	dir := servers.Dir(filepath.Join(o.Cache, "servers"))
 	for _, l := range languages {
@@ -254,7 +248,7 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 			continue
 		}
 		if ctx.Err() != nil {
-			return ""
+			return
 		}
 		from = time.Now()
 		r.doing(l.name + " server, downloading it if it isn't here")
@@ -287,7 +281,6 @@ func (r *report) code(ctx context.Context, g found, work string, o Options) stri
 			r.line(l.name+", "+run.what, nil, "%v", t)
 		}
 	}
-	return first
 }
 
 // goLine is the version of Go that a go.mod asks for.
@@ -308,7 +301,7 @@ func (r *report) reading(ctx context.Context, rp repo.Repo, head, tree string) {
 	files, err := rp.Files(ctx, head)
 	var code []string
 	for _, f := range files {
-		if window.Code[strings.ToLower(path.Ext(f))] && len(code) < 300 {
+		if slices.Contains([]string{".go", ".ts", ".tsx", ".js", ".jsx", ".php"}, path.Ext(f)) && len(code) < 300 {
 			code = append(code, f)
 		}
 	}
@@ -340,25 +333,4 @@ func (r *report) modules(ctx context.Context, s proc.Spec, root string) {
 	out, err := proc.Run(ctx, s)
 	missing := strings.Count(string(out), "missing")
 	r.line("Go packages it uses", err, "%d, of which %d are missing here", strings.Count(string(out), "\n"), missing)
-}
-
-// window starts the program again with a window, so the memory it shows is a window's alone.
-func (r *report) window(ctx context.Context, tree string) {
-	r.head("Window (it opens for about 15 seconds; leave it in front)")
-	self, err := os.Executable()
-	if err != nil {
-		r.line("window", err, "")
-		return
-	}
-	out, err := proc.Run(ctx, proc.Spec{Kind: proc.Self, Path: self, Args: []string{"probe-window", tree}})
-	for line := range strings.Lines(string(out)) {
-		what, text, _ := strings.Cut(strings.TrimSpace(line), ": ")
-		if text == "" {
-			what, text = "diff", what
-		}
-		r.line(what, nil, "%s", text)
-	}
-	if err != nil {
-		r.line("window", err, "")
-	}
 }

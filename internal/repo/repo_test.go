@@ -2,6 +2,8 @@ package repo
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +58,7 @@ func TestHostileMergeRequest(t *testing.T) {
 	write(filepath.Join(home, "evil"), hook+"cat\n")
 	write(filepath.Join(home, ".gitconfig"), "[core]\n\thooksPath = "+filepath.ToSlash(home)+"/hooks\n[filter \"evil\"]\n\tsmudge = "+filepath.ToSlash(home)+"/evil\n")
 
-	r, err := Clone(ctx, "file://"+filepath.ToSlash(src), filepath.Join(dir, "bare.git"), "", nil)
+	r, err := Clone(ctx, Remote{Address: "file://" + filepath.ToSlash(src)}, filepath.Join(dir, "bare.git"), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +91,37 @@ func TestHostileMergeRequest(t *testing.T) {
 	if err != nil || len(texts) != 3 || string(texts[0]) != "package a\n\nvar A = 1\n" || texts[1] != nil || string(texts[2]) != "*.go filter=evil\n" {
 		t.Errorf("texts: %q, %v", texts, err)
 	}
+	if err := (Repo{Dir: src}).Fetch(ctx, base); err != nil || git("for-each-ref", "refs/granska") != "" {
+		t.Errorf("wrote to the user's own repository, %v", err)
+	}
 	if err := r.Fetch(ctx, "--upload-pack=evil"); err == nil {
 		t.Error("took an option for a commit")
+	}
+}
+
+// The token gets git in over https, also where a rule of the user's turns https into ssh, and goes to no other server.
+func TestTokenGoesToItsServerOnly(t *testing.T) {
+	var asked, strays []string
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { strays = append(strays, r.Header.Get("Authorization")) }))
+	defer other.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, password, _ := r.BasicAuth()
+		asked = append(asked, password)
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[url \"git@nowhere.invalid:\"]\n\tinsteadOf = "+server.URL+"/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := Reach(context.Background(), Remote{Address: server.URL + "/a/b.git", Token: "secret"})
+	if err == nil || strings.Contains(err.Error(), "secret") {
+		t.Errorf("error: %v", err)
+	}
+	if len(asked) != 1 || asked[0] != "secret" || len(strays) > 0 {
+		t.Errorf("the server was asked with %q, another with %q", asked, strays)
 	}
 }

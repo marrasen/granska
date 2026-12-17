@@ -1,4 +1,4 @@
-// Command granska reviews GitLab merge requests in a native window. So far it only measures whether it can: see PLAN.md.
+// Command granska reviews GitLab merge requests in a native window. See PLAN.md.
 package main
 
 import (
@@ -12,44 +12,71 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"time"
 
+	"github.com/marrasen/granska/internal/app"
 	"github.com/marrasen/granska/internal/probe"
-	"github.com/marrasen/granska/internal/probe/window"
 )
 
-const usage = `granska probe [options] <a merge request's address>
+const usage = `granska                                         asks for a merge request to open
+granska <a merge request's address>             opens it
+granska diff <folder> <commit> <commit>         compares two commits of a repository on this computer
+granska measure <any of the above>              opens it for about 20 seconds and measures the window
+granska probe [options] <a merge request's address>
 
-Measures whether granska will work on this computer and with your GitLab, and writes the result to
+The last measures whether granska will work on this computer and with your GitLab, and writes the result to
 granska-probe.txt. It asks for a token, or reads it from GRANSKA_GITLAB_TOKEN. The report holds no token
 and no code. It does hold the project's merge request numbers, commit names and your user name.
 
 `
 
 func main() {
-	began := time.Now()
-	if err := run(began); err != nil {
+	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "granska:", err)
 		os.Exit(1)
 	}
 }
 
-func run(began time.Time) error {
-	if len(os.Args) == 3 && os.Args[1] == "probe-window" {
-		return window.Run(os.Args[2], os.Getenv("GRANSKA_SHOT"), began)
+// open shows the window.
+func open(args []string) error {
+	o := app.Options{Shot: os.Getenv("GRANSKA_SHOT")}
+	measure := len(args) > 1 && args[0] == "measure"
+	if measure {
+		args = args[1:]
+	}
+	switch {
+	case len(args) == 4 && args[0] == "diff":
+		o.Local = args[1:]
+	case len(args) == 1 && strings.Contains(args[0], "://"):
+		o.Address = args[0]
+	case len(args) > 0:
+		fmt.Fprint(os.Stderr, usage)
+		return fmt.Errorf("can't make sense of %q", args)
+	}
+	if measure {
+		f, err := os.Create("granska-measure.txt")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		o.Measure = io.MultiWriter(os.Stdout, f)
+	}
+	hideConsole()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return app.Run(ctx, o)
+}
+
+func run() error {
+	if len(os.Args) < 2 || os.Args[1] != "probe" {
+		return open(os.Args[1:])
 	}
 	f := flag.NewFlagSet("probe", flag.ExitOnError)
 	o := probe.Options{}
 	yes := f.Bool("yes", false, "download the language servers without asking")
 	f.BoolVar(&o.Write, "write", false, "also try the review mark: comment and react on the merge request, then take both away. The comment sends a mail")
-	f.BoolVar(&o.Window, "window", true, "also open a window with a large diff and measure it")
-	f.StringVar(&o.Reference, "checkout", "", "a folder with your clone of the same project. It is only read: it saves the download, and stands in for GitLab if ssh can't get in")
-	f.StringVar(&o.Address, "clone", "", "clone from this address instead of the project's ssh address")
+	f.StringVar(&o.Reference, "checkout", "", "a folder with your clone of the same project. It is only read: it saves the download, and stands in for GitLab if git can't get in")
+	f.StringVar(&o.Address, "clone", "", "clone from this address and with your own git settings, instead of with the token")
 	f.Usage = func() { _, _ = fmt.Fprint(f.Output(), usage); f.PrintDefaults() }
-	if len(os.Args) < 2 || os.Args[1] != "probe" {
-		f.Usage()
-		return errors.New("only probe exists so far")
-	}
 	_ = f.Parse(os.Args[2:])
 	if f.NArg() != 1 {
 		f.Usage()

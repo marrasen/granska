@@ -1,0 +1,246 @@
+// Package app connects the parts, the flows and the screens. It decides nothing about merge requests.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image/png"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"time"
+
+	"github.com/marrasen/granska/internal/codeview"
+	flow "github.com/marrasen/granska/internal/flow/review"
+	"github.com/marrasen/granska/internal/gitlab"
+	"github.com/marrasen/granska/internal/repo"
+	"github.com/marrasen/granska/internal/store"
+	"github.com/marrasen/granska/internal/ui/review"
+	"github.com/marrasen/granska/internal/ui/start"
+	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/driver"
+	"github.com/marrasen/gunim/geom"
+	"github.com/marrasen/gunim/theme"
+	"github.com/marrasen/gunim/widget"
+)
+
+// Options are what the command line asks for.
+type Options struct {
+	Address string    // a merge request to open, or nothing for the start screen
+	Local   []string  // a local repository's folder and two commits to compare, instead
+	Shot    string    // save a picture here once the change has shown for a moment, and end
+	Measure io.Writer // measure the window while it shows the change, write it here, and end
+}
+
+type app struct {
+	client   gunim.Client
+	window   *gunim.Window
+	store    store.Store
+	settings store.Settings
+	state    start.State
+	review   *flow.Flow
+	opened   chan opened
+	stop     context.CancelFunc // ends the work on what is being opened, or on what is open
+	turn     int                // counts what was asked to be opened, so that an answer come too late is known
+	o        Options
+}
+
+// opened is the end of opening a change, or word of how far it has come.
+type opened struct {
+	turn      int
+	doing     string
+	review    *flow.Flow
+	err       error
+	needToken bool
+}
+
+// Run shows the window until it is closed. It must run on the program's first goroutine.
+func Run(ctx context.Context, o Options) error {
+	debug.SetGCPercent(50) // the files' texts make up most of the memory, and change seldom
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), stop: func() {}, o: o}
+	if a.settings, err = a.store.Settings(); err != nil {
+		return fmt.Errorf("reading the settings: %w", err)
+	}
+	if a.settings.Folder == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		a.settings.Folder = filepath.Join(home, "granska")
+	}
+	return gunim.Main(ctx, func(g *gunim.App) error {
+		w, err := g.NewWindow(gunim.WindowOptions{Title: "granska", Size: geom.Sz(1500, 950), Root: widget.NewSurface(), Theme: look(g),
+			PlaceFile: filepath.Join(a.store.Dir, "window.json"), ZoomKeys: true})
+		if err != nil {
+			return err
+		}
+		start.Register(w)
+		review.Register(w)
+		a.client, a.window = w.Client(), w
+		return a.serve(ctx)
+	})
+}
+
+// look is the theme that goes with the system's settings.
+func look(g *gunim.App) theme.Theme {
+	l, err := g.SystemLook()
+	if err != nil {
+		return widget.Dark()
+	}
+	base := widget.Light().With(codeview.Light...)
+	if l.Dark {
+		base = widget.Dark()
+	}
+	return widget.ForLook(base, l)
+}
+
+func (a *app) serve(ctx context.Context) error {
+	defer func() { a.stop() }()
+	if a.o.Measure != nil {
+		if pause(ctx, 2*time.Second) == nil {
+			a.measured("an empty window")
+		}
+	}
+	a.state = start.State{Address: a.settings.Last, Folder: a.settings.Folder}
+	switch {
+	case a.o.Local != nil:
+		a.open(ctx, func(ctx context.Context, say func(string)) (*flow.Flow, error) { return a.local(ctx, a.o.Local) })
+	case a.o.Address != "":
+		a.state.Address = a.o.Address
+		a.openMR(ctx, start.Open{Address: a.o.Address, Folder: a.settings.Folder})
+	default:
+		a.state.NeedToken = !a.hasToken(a.settings.Last)
+	}
+	if err := a.client.Mount(gunim.Root, "start", "start", a.state); err != nil {
+		return err
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case e, ok := <-a.client.Intents():
+			if !ok {
+				return a.client.Err()
+			}
+			if err := a.hear(ctx, e.Intent); err != nil {
+				return err
+			}
+		case d := <-a.opened:
+			if d.turn == a.turn {
+				if err := a.show(ctx, d); err != nil {
+					return err
+				}
+			}
+		}
+	}
+}
+
+func (a *app) hear(ctx context.Context, in gunim.Intent) error {
+	switch in := in.(type) {
+	case start.Open:
+		a.openMR(ctx, in)
+	case start.Stop:
+		a.stop()
+		a.turn++
+		a.state.Working = ""
+	case start.Choose:
+		// The dialog waits for the user, and the window's other wishes must not wait with it.
+		found, err := a.client.ChooseFiles(ctx, driver.ChooseOptions{Title: "Folder for granska's copies", Folders: true, Folder: a.state.Folder})
+		if err != nil {
+			a.state.Error = err.Error()
+		} else if len(found) > 0 {
+			a.state.Folder = found[0]
+		}
+	case start.Tokens:
+		base, _, _, err := gitlab.ParseMR(in.Address)
+		if err != nil {
+			a.state.Error = "Type the merge request's address first, so granska knows which GitLab it is"
+			break
+		}
+		return a.client.OpenLink(base + "/-/user_settings/personal_access_tokens")
+	case review.Viewed:
+		if err := a.review.SetViewed(in.File, in.On); err != nil {
+			return fmt.Errorf("keeping what you have viewed: %w", err)
+		}
+		return nil
+	case review.Browse:
+		return a.client.OpenLink(a.review.Change.MR.URL)
+	case review.Leave:
+		a.stop()
+		a.state.Working, a.state.Error = "", ""
+		return errors.Join(a.client.Unmount("review"), a.client.Mount(gunim.Root, "start", "start", a.state))
+	default:
+		return nil
+	}
+	return a.client.Update("start", a.state)
+}
+
+func (a *app) show(ctx context.Context, d opened) error {
+	if d.review == nil {
+		a.state.Working, a.state.Error, a.state.NeedToken = d.doing, "", a.state.NeedToken || d.needToken
+		if d.err != nil {
+			a.state.Error = d.err.Error()
+		}
+		return a.client.Update("start", a.state)
+	}
+	a.review, a.state.Working, a.state.Error, a.state.NeedToken = d.review, "", "", false
+	if err := errors.Join(a.client.Mount(gunim.Root, "review", "review", d.review.Change, "review"), a.client.Unmount("start")); err != nil {
+		return err
+	}
+	ctx, a.stop = context.WithCancel(ctx)
+	go func() {
+		err := review.Colour(ctx, d.review.Change, func(c review.Coloured) error { return a.client.Patch("review", c) })
+		if a.o.Measure != nil && err == nil {
+			err = a.measure(ctx, d.review.Change)
+		}
+		if a.o.Shot != "" && err == nil {
+			err = errors.Join(pause(ctx, time.Second), a.shoot(ctx))
+		}
+		if a.o.Measure != nil || a.o.Shot != "" {
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "granska:", err)
+			}
+			a.client.Close()
+		}
+	}()
+	return nil
+}
+
+// open does work apart from the window and shows what comes of it.
+func (a *app) open(ctx context.Context, work func(ctx context.Context, say func(string)) (*flow.Flow, error)) {
+	a.stop()
+	a.turn++
+	turn := a.turn
+	ctx, a.stop = context.WithCancel(ctx)
+	a.state.Working, a.state.Error = "Opening", ""
+	tell := func(d opened) {
+		d.turn = turn
+		select {
+		case a.opened <- d:
+		case <-ctx.Done():
+		}
+	}
+	go func() {
+		r, err := work(ctx, func(s string) { tell(opened{doing: s}) })
+		var refused *gitlab.Error
+		tell(opened{review: r, err: err, needToken: errors.As(err, &refused) && refused.Token() || errors.Is(err, repo.ErrToken)})
+	}()
+}
+
+func (a *app) shoot(ctx context.Context) error {
+	img, err := a.client.Shot(ctx)
+	if err != nil {
+		return err
+	}
+	f, err := os.Create(a.o.Shot)
+	if err != nil {
+		return err
+	}
+	return errors.Join(png.Encode(f, img), f.Close())
+}

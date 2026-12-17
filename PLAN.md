@@ -4,8 +4,9 @@ A native app for reviewing GitLab merge requests. Read the diff, ctrl+click into
 the MR as reviewed by hand, also after it has merged. Built in Go on [gunim](https://github.com/marrasen/gunim).
 "granska" is Swedish for "to review" and a working name.
 
-Status, 2026-12-17: step 0 is written, and has run on public projects on a Linux server. It has not run on the laptop yet. "Measured" means measured on a 32-thread server, often limited to 4 cores. The
-laptop has not been tested, and neither has the real GitLab server. Step 0 does both.
+Status, 2026-12-17: the probe (step 0) has run on the laptop twice, and its numbers are in section 7. Step 1 is written: it
+opens an MR and shows its diff. It has been tried against a stand-in for GitLab on the Linux server, not yet on the laptop or
+with the real GitLab.
 
 Known about the setup: the laptop runs Windows with 32 GB, of which about 6 GB is free on a normal day. GitLab is 19.6, Free
 tier, self-hosted, and its hostname has no part that is exactly `gitlab`. Projects are in Go, TypeScript/React and PHP.
@@ -58,7 +59,7 @@ Main keys. `Enter` or ctrl+click: go to definition. `u`: usages. `Alt+Left`: bac
 |-|-|-|
 | 1 | **Mark = one comment with a hidden marker, plus one emoji reaction** | GitLab refuses approvals on merged MRs on every tier, so Premium doesn't change this. The comment holds the SHA. The emoji makes "merged, not marked by me" one request. |
 | 2 | **Local git makes every diff** | GitLab's API drops large files. With `--find-renames=30%`, 12 of 12 sampled MRs matched GitLab's own diff. |
-| 3 | **Fetch by exact SHA into our own bare clone** | GitLab deletes `refs/merge-requests/N/head` 14 days after merge, but the SHA can still be fetched (measured on gitlab.com). Your checkouts are never touched. Adding a project clones it once, faster if you point to a checkout you have. |
+| 3 | **Fetch by exact SHA into our own bare clone** | GitLab deletes `refs/merge-requests/N/head` 14 days after merge, but the SHA can still be fetched (measured on gitlab.com). **git gets in with the GitLab token over https**, so no SSH key or passphrase is needed. The clones live in a folder you choose, as `<folder>/<server>/<project>.git`, and a project is cloned the first time one of its MRs is opened. Your own checkouts are never touched. |
 | 4 | **One folder per opened MR**, with a fixed path: `head/`, `base/` (made on the first jump from a removed line, or the first question) and `mr.diff` | Language servers and the AI need real files. A worktree takes 0.1 s and 29 MB for a 400k-line repo. Keep the 10 last used. |
 | 5 | **Language servers: gopls, and TypeScript 7's own `tsc --lsp`**, through one small client | TS 7 is a native binary, needs no Node, and takes 0.2 to 0.3 GB on a 267k-line repo. vtsls took 3 times that or more. typescript-language-server ran code from the repo. All servers are pinned versions, fetched once after asking: `tsc` and PHPantom by checksum, gopls built with your Go, which fetches Go 1.27 for that build if yours is older. gopls starts in the folder of the nearest `go.mod` or `go.work`, since from the top of a repo with `backend/` and `frontend/` it found nothing. |
 | 6 | **PHP: PHPantom**, the same way | One Rust binary with a Windows build, MIT, needs no PHP or Node. On a 200k-line Laravel app: first jump 0.05 s, usages 0.2 s, 135 MB. On Symfony (2 million lines): 0.25 s, 1.5 s, 0.7 GB. Intelephense needs Node and charges for some features; Phpactor needs PHP. |
@@ -71,19 +72,20 @@ Main keys. `Enter` or ctrl+click: go to definition. `u`: usages. `Alt+Left`: bac
 
 ### Two decisions that may change
 
-- **gopls or our own engine.** We start with gopls because it exists and uses the same client as TypeScript. A 300-line
-  spike on `go/types` is the alternative. It agreed with gopls on 5,000 of 5,000 sampled identifiers, but lacks hover and
+- **gopls or our own engine: our own, in step 2.** On the laptop gopls took 6.0 s to the first jump in a newly opened MR, over
+  the limit of 2.5 s set below. A 300-line spike on `go/types` is the start of ours. It agreed with gopls on 5,000 of 5,000 sampled identifiers, but lacks hover and
   `go.work`. I guess 1,000 lines to finish it.
 
-  | First jump, 400k-line repo | gopls, limited to 500 MiB | Own engine |
-  |-|-|-|
-  | Repo never seen before | 6 s, peak 0.8 to 1.1 GB | 1 s |
-  | Newly opened MR | **2.0 s** | 1 s |
-  | MR opened before | 0.6 s | 1 s |
-  | Memory, settled | 0.4 to 0.6 GB | under 0.2 GB |
+  | First jump | gopls on the server, 400k lines | gopls on the laptop, your own repo | Own engine, on the server |
+  |-|-|-|-|
+  | Repo never seen before | 6 s, peak 0.8 to 1.1 GB | 10.2 s | 1 s |
+  | Newly opened MR | 2.0 s | **6.0 s** | 1 s |
+  | MR opened before | 0.6 s | 1.2 s | 1 s |
+  | Memory, settled | 0.4 to 0.6 GB | 0.3 to 0.4 GB | under 0.2 GB |
 
-  **Switch if a newly opened MR takes over 2.5 s on the laptop, or gopls settles above 700 MB.** With 2.0 s on the server,
-  that may well happen. Our engine would speak LSP too, so nothing else changes. The symbol index answers while either starts.
+  The limit was: switch if a newly opened MR takes over 2.5 s on the laptop, or gopls settles above 700 MB. The laptop may be
+  about 3 times slower for our engine too, so step 2 measures that first, before it is finished. Ours speaks LSP as well, so
+  gopls stays as the fallback and nothing else changes. The symbol index answers while either starts.
 - **Where `codeview` and the tokenizer live.** They belong in gunim, but gunim is public and its API would be pinned while
   it still moves. They start here as packages that import only gunim and the standard library, and move when the API has
   been still for a while.
@@ -118,12 +120,13 @@ Manually reviewed at `eddc845a8bef`.
 | Where | Permission | For |
 |-|-|-|
 | Projects | Project, Merge Request, Commit: Read | lists, MRs, threads |
+| Projects | Code: Download | git clone and fetch |
 | Projects | Work Item: Read, Create, Update, Delete | comments and reactions on MRs live here |
 | User | User, Project, Merge Request, Event, Personal Access Token: Read | who you are, activity, when the token expires |
 | Instance | Metadata: Read | the server's version |
 
-Leave out the three writes until step 4, if you like. It can't push, merge or approve. Git uses your SSH key. The token is
-stored with Windows' own encryption (DPAPI), in pure Go code you already have in another app.
+Leave out the three writes until step 4, if you like. It can't push, merge or approve. An older kind of
+token needs `read_api` and `read_repository` for steps 1 to 3. The token is stored with Windows' own encryption (DPAPI), in pure Go code you already have in another app.
 
 With such a token, a missing permission makes GitLab's GraphQL return an empty list *without an error*. So each
 needed permission is tested with one REST call at login, and **a list that could not be read never shows as empty.**
@@ -166,7 +169,8 @@ downloading modules or installing packages is a button, never automatic. In test
 through plain `claude -p` (hooks, `.mcp.json`), Go (`toolchain` line, cgo), pnpm, typescript-language-server and PHPantom.
 
 **One package, `proc`, starts every program,** from one table: program, variables let through, variables set. No other package
-may import `os/exec`. The GitLab token never reaches a child process. The rows that matter:
+may import `os/exec`. The GitLab token reaches one child process, `git` while it clones or fetches: through its environment, never its arguments or
+a file, and only for GitLab's own address. Redirects to another server are refused. The rows that matter:
 
 | Program | Rule |
 |-|-|
@@ -175,7 +179,7 @@ may import `os/exec`. The GitLab token never reaches a child process. The rows t
 | Every program on Windows | `SystemRoot`, `USERPROFILE`, `LOCALAPPDATA` and `TEMP` take the place of `HOME` |
 | PHPantom | Empty `PATH`, and **`.phpantom.toml` is deleted from `head/` and `base/`**. A planted one ran its own commands without any file being opened. Without it, nothing ran |
 | TypeScript | Empty `PATH`. Its "don't install types" setting did not stop it from starting `npm` |
-| git fetch | Your config, `HOME` and `SSH_AUTH_SOCK` |
+| git clone and fetch | Your config and `HOME`, for proxies and certificates. The token as a header for the one server, and no other saved password |
 | git checkout | None of your config, since a hook and a filter from it did run. Symlinks become text files. Long paths on |
 | npm, pnpm, yarn, on a click | `--ignore-scripts`, and `--ignore-pnpmfile` for pnpm |
 
@@ -197,20 +201,22 @@ may import `os/exec`. The GitLab token never reaches a child process. The rows t
 
 | | Measured on the server | Measured on the laptop | Limit on the laptop |
 |-|-|-|-|
-| Start to first paint | 65 to 200 ms | 230 ms, without making the diff | 400 ms |
-| Click on a downloaded MR to readable diff | about 50 ms, added up from its parts | not yet | 150 ms |
+| Start to first paint | 65 to 200 ms | 164 ms after the diff was made | 400 ms |
+| Click on a downloaded MR to readable diff | 0.25 s for 300 files and 18,800 changed lines, colours 0.3 s later | not yet | 150 ms, 600 ms for 300 files |
 | Frame, scrolling a 56,000-row diff | 0.05 ms average, 27 ms worst | 0.2 to 0.8 ms average, 3.4 ms worst | 2 ms average, 8 ms worst |
-| Memory without language servers | 220 to 278 MB, about 170 of it software graphics | **351 to 376 MB**, 65 of it Go's | 200 MB |
-| gopls, settled | 0.4 to 0.6 GB | not yet | 700 MB |
+| Memory without language servers | 265 to 287 MB, of which an empty window is 184 | **352 to 376 MB**, 288 to 312 of it the window's own, 65 of it Go's | 200 MB |
+| gopls, settled | 0.4 to 0.6 GB | 0.3 to 0.4 GB | 700 MB |
 | PHPantom, tsc | 0.14 GB, 0.2 to 0.3 GB | not yet, 0.12 GB | 400 MB each |
 | **Everything while reviewing one Go MR, chat open** | about 1 GB, added up | not yet | **1.2 GB** |
 | Idle CPU | 0.02% | 0.52% | 0.5% |
 
-The laptop's window is over its memory limit. About 300 MB of it isn't Go's, and may be the graphics driver's or shared with
-other programs. The next report tells them apart. Making a 300-file diff took 2.2 s there, against under 0.1 s here, probably
-because a virus scanner looks at each file first. So **a diff's text is read through git, never from the checkout.**
+The laptop's window is over its memory limit. Before it opened the program had 40 MB of its own, and after it 288 MB. Go holds
+65 MB, and gunim's own textures should be well under 100 MB, so the rest is probably the two graphics drivers it starts on
+Windows, OpenGL and Direct3D. `granska measure <MR URL>` tells: it measures an empty window before it opens the MR. Reading 300
+files took 92 ms through git there, 1.9 s from a new checkout and 13 ms from the checkout again, probably because a virus
+scanner looks at each file first. So **a diff's text is read through git, never from the checkout.**
 
-The 27 ms frames come from colouring a 30,000-line file on the window's goroutine. Colouring moves to the background.
+The 27 ms frames came from colouring a 30,000-line file on the window's goroutine. That is now done in the background.
 Servers start on the first ctrl+hover or jump, not when an MR opens, and stop after 5 idle minutes. With 6 GB free, that
 matters more than speed.
 
@@ -272,25 +278,25 @@ and reruns in 85% of commits.
 
 Each step ends in something you can use. Sizes are guesses in lines of code.
 
-**0. Skeleton and probe** (written). Repo, `make check`, rules. `granska probe <MR URL>`
+**0. Skeleton and probe** (done). Repo, `make check`, rules. `granska probe <MR URL>`
 runs on the laptop and prints a report:
 - GitLab: version, scopes, fetch by SHA of an old merged MR. It changes nothing, except with `--write`, which tries the mark
   on an MR you name.
 - Language servers: time and memory of tsc and PHPantom, and of gopls for a new repo, a new MR and one opened before. On
   your largest repos, and on one with Go in a subfolder.
-- What is installed: git, Go, claude, T3, and whether the SSH key reaches GitLab.
-- Window: frame time and memory with a large diff.
+- What is installed: git, Go, claude, T3, and whether git gets in to GitLab.
+- Window: frame time and memory. Now done by `granska measure`, on a real MR.
 - Windows: folder links, a 260-character path, deleting a worktree a server runs in, and that deleting an MR's folder
   leaves the packages it links to alone.
 
 *Done when:* the report from your laptop is in, and the decisions in section 3 stand or have been changed.
 
-**1. Read a merge request** (4,000). `granska <MR URL>` opens a real MR, open or merged: file list, coloured unified diff,
+**1. Read a merge request** (written, not yet used for a real review). `granska <MR URL>` opens a real MR, open or merged: file list, coloured unified diff,
 changed words, expandable context, viewed files, find in file, copy reference. A read token is asked for once.
 `granska diff <repo> <base> <head>` does the same for any local repo.
 *Done when:* you have read three real MRs in it, and a 300-file change meets section 7 on the laptop.
 
-**2. Look around** (2,500). Definition, usages, hover, the trail, symbol and text search, for Go, TypeScript and PHP, from
+**2. Look around** (3,500, with our own Go engine). Definition, usages, hover, the trail, symbol and text search, for Go, TypeScript and PHP, from
 added and removed lines, and on into dependencies.
 *Done when:* from 20 places in one Go, one TypeScript and one PHP repo of yours, every jump lands right or says it is a guess. From here on it can
 replace the detour through GoLand.
@@ -305,8 +311,7 @@ replace the detour through GoLand.
 *Done when:* you ask about a selection and follow a link in the answer without touching the mouse.
 
 That is version 1, about 12,000 lines. Then: GitHub repo and CI, replying to threads and line comments, side by side, peeking
-at a definition between the lines, implementations and callers, approve on open MRs, our own Go engine if the numbers
-ask for it.
+at a definition between the lines, implementations and callers, approve on open MRs.
 
 Cut for good unless you miss it: tabs and docking, completion and rename, merging, automatic AI review.
 
@@ -314,10 +319,10 @@ Cut for good unless you miss it: tabs and docking, completion and rename, mergin
 
 | Risk | How we find out early |
 |-|-|
-| The laptop's graphics driver takes a lot of memory. Speed is fine: 60 frames a second | Step 0, second report |
-| 26 of the laptop's 32 GB are taken already | The 1.2 GB limit in section 7. If it can't hold, our own Go engine comes first |
+| The laptop's graphics driver takes a lot of memory. Speed is fine: 60 frames a second | `granska measure`, with an empty window first |
+| 26 of the laptop's 32 GB are taken already | The 1.2 GB limit in section 7. Our own Go engine helps too |
 | TypeScript 7 ignores `baseUrl`, so `import "components/Button"` stops at the import line (tested). `@/…` aliases work | `symbols` follows the import itself. About 100 lines, in step 2 |
-| GitLab can't fetch an old merged SHA. Not tested on yours yet, as ssh didn't get in | Step 0, once the key works. Fallback: the API's diff |
+| GitLab can't fetch an old merged SHA. Not tested on yours yet | Opening an old merged MR in step 1. Fallback: the API's diff |
 | Windows: folder links, long paths, files locked by a running server | All passed on the laptop |
 | Go modules take space on the laptop: 570 MB for one project in a test | They are only downloaded on a click |
 | PHPantom is young (1.0 came out in November 2026) | Pinned version; the symbol index answers without it |
@@ -326,11 +331,11 @@ Cut for good unless you miss it: tabs and docking, completion and rename, mergin
 
 ## 12. Still open
 
-Answered on 2026-12-17: Windows with 32 GB, GitLab 19.6, one mail per reviewed MR is fine, TypeScript repos are mid-size.
+Answered on 2026-12-17: Windows with 32 GB, GitLab 19.6, one mail per reviewed MR is fine, TypeScript repos are mid-size, and git uses
+the GitLab token instead of SSH.
 Work goes on with the defaults in brackets.
 
-1. Your SSH key has a passphrase. Does Windows' `ssh-agent` keep it, or does granska ask for it at start? [agent]
-2. Where does T3's server run: on the laptop, or on a machine you reach over ssh? [ssh]
-3. Are the PHP projects Laravel, and do they use Blade templates? [yes]
-4. Does a tsconfig of yours use `baseUrl`? [no]
+1. Where does T3's server run: on the laptop, or on a machine you reach over ssh? [ssh]
+2. Are the PHP projects Laravel, and do they use Blade templates? [yes]
+3. Does a tsconfig of yours use `baseUrl`? [no]
 5. Do you want the limit of 1 line of test for every 2 lines of code enforced? [yes]

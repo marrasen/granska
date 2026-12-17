@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -18,4 +19,15 @@ func secret(in *bufio.Reader) (string, error) {
 	}
 	s, err := in.ReadString('\n')
 	return strings.TrimSpace(s), err
+}
+
+// hideConsole closes the console Windows opened for granska alone, as when it is started with a double click. One it was
+// started from stays.
+func hideConsole() {
+	kernel32 := windows.NewLazySystemDLL("kernel32.dll")
+	var ids [2]uint32
+	n, _, _ := kernel32.NewProc("GetConsoleProcessList").Call(uintptr(unsafe.Pointer(&ids[0])), uintptr(len(ids)))
+	if n == 1 {
+		_, _, _ = kernel32.NewProc("FreeConsole").Call()
+	}
 }

@@ -12,3 +12,5 @@ func secret(in *bufio.Reader) (string, error) {
 	s, err := in.ReadString('\n')
 	return strings.TrimSpace(s), err
 }
+
+func hideConsole() {}
