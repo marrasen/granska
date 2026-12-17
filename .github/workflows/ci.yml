@@ -1,0 +1,48 @@
+# PLAN.md, section 9, says why it looks like this. The aim is a minute with a warm cache.
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths: &code ["**", "!*.md", "!research/**"] # internal/ui/kit/howto.md is part of the program
+  pull_request:
+    paths: *code
+
+permissions:
+  contents: read
+
+concurrency: # a newer push cancels the older run
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [test, lint cross]
+    name: ${{ matrix.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BUDGET: 4 # these machines are slower than a laptop
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false # its key stays the same until go.sum changes, so what it keeps grows stale
+      - uses: actions/cache/restore@v6
+        with:
+          path: &kept |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+            ~/go/pkg/mod
+          key: go-${{ matrix.run }}-${{ github.sha }}
+          restore-keys: go-${{ matrix.run }}-
+      - run: make -j2 ${{ matrix.run }}
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v6
+        with:
+          path: *kept
+          key: go-${{ matrix.run }}-${{ github.sha }}
