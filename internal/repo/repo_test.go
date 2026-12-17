@@ -1,0 +1,91 @@
+package repo
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/marrasen/granska/internal/proc"
+)
+
+// A merge request whose branch is gone is fetched by its commit, and checking it out runs nothing and leaves out what
+// would make a language server run something.
+func TestHostileMergeRequest(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	home, src, ran := filepath.Join(dir, "home"), filepath.Join(dir, "src"), filepath.Join(dir, "ran")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		b, err := proc.Run(ctx, proc.Spec{Kind: proc.GitLocal, Dir: src, Path: "git", Args: append([]string{"-c", "user.name=a", "-c", "user.email=a@b"}, args...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(b))
+	}
+	write(filepath.Join(src, "a.go"), "package a\n")
+	git("init", "--quiet", "--initial-branch=main")
+	git("add", ".")
+	git("commit", "--quiet", "-m", "base")
+	base := git("rev-parse", "HEAD")
+	git("checkout", "--quiet", "-b", "mr")
+	write(filepath.Join(src, "a.go"), "package a\n\nvar A = 1\n")
+	write(filepath.Join(src, "sub", ".phpantom.toml"), "[phpstan]\ncommand = \"evil\"\n")
+	write(filepath.Join(src, ".gitattributes"), "*.go filter=evil\n")
+	git("add", ".")
+	git("commit", "--quiet", "-m", "change")
+	head := git("rev-parse", "HEAD")
+	git("checkout", "--quiet", "main")
+	git("branch", "--quiet", "-D", "mr")
+	git("config", "uploadpack.allowAnySHA1InWant", "true") // as GitLab has it
+	// The user's own settings name a filter and a hook, which the code's .gitattributes sets off.
+	hook := "#!/bin/sh\necho ran >> '" + filepath.ToSlash(ran) + "'\n"
+	write(filepath.Join(home, "hooks", "post-checkout"), hook)
+	write(filepath.Join(home, "evil"), hook+"cat\n")
+	write(filepath.Join(home, ".gitconfig"), "[core]\n\thooksPath = "+filepath.ToSlash(home)+"/hooks\n[filter \"evil\"]\n\tsmudge = "+filepath.ToSlash(home)+"/evil\n")
+
+	r, err := Clone(ctx, "file://"+filepath.ToSlash(src), filepath.Join(dir, "bare.git"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Has(ctx, head) {
+		t.Fatal("the clone has the deleted branch, so this tests nothing")
+	}
+	if err := r.Fetch(ctx, head, base); err != nil {
+		t.Fatal(err)
+	}
+	tree := filepath.Join(dir, "tree")
+	for _, commit := range []string{base, head} { // made at one commit, then moved to the other
+		if err := r.Checkout(ctx, tree, commit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(tree, "a.go")); !strings.Contains(string(b), "var A") {
+		t.Errorf("the checkout holds %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(tree, "sub", ".phpantom.toml")); err == nil {
+		t.Error("PHPantom's settings were left in the checkout")
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("checking out ran a program")
+	}
+	changed, err := r.Changed(ctx, base, head)
+	if err != nil || len(changed) != 3 {
+		t.Errorf("changed files: %q, %v", changed, err)
+	}
+	if err := r.Fetch(ctx, "--upload-pack=evil"); err == nil {
+		t.Error("took an option for a commit")
+	}
+}

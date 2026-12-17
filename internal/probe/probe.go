@@ -1,0 +1,288 @@
+// Package probe finds out, on the user's own computer and GitLab, whether the plan's numbers and decisions hold.
+// It prints a report and writes the same to a file.
+package probe
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/marrasen/granska/internal/gitlab"
+	"github.com/marrasen/granska/internal/mark"
+	"github.com/marrasen/granska/internal/proc"
+	"github.com/marrasen/granska/internal/repo"
+	"github.com/marrasen/granska/internal/servers"
+)
+
+// Options says what to try.
+type Options struct {
+	MR        string // a merge request's web address
+	Token     string
+	Reference string // a checkout of the same project, to save the download
+	Address   string // where to clone from, instead of the project's ssh address
+	Write     bool   // try the mark on MR: it comments and reacts, then takes both away
+	Window    bool
+	Cache     string // holds the language servers and, while it runs, the clones
+}
+
+// report prints each line as it comes, so a long step shows how far it got.
+type report struct{ w io.Writer }
+
+func (r report) head(s string) { _, _ = fmt.Fprintf(r.w, "\n%s\n", s) }
+
+func (r report) line(what string, err error, format string, args ...any) bool {
+	state, text := "ok  ", fmt.Sprintf(format, args...)
+	if err != nil {
+		state = "FAIL"
+		text = strings.TrimSpace(text + " " + strings.Join(strings.Fields(err.Error()), " "))
+	}
+	_, _ = fmt.Fprintf(r.w, "  %s  %-34s %s\n", state, what, text)
+	return err == nil
+}
+
+// Run does everything in order. What fails is written down, and the rest goes on.
+func Run(ctx context.Context, o Options, w io.Writer) error {
+	r := report{w}
+	base, name, iid, err := gitlab.ParseMR(o.MR)
+	if err != nil {
+		return err
+	}
+	work := filepath.Join(o.Cache, "probe")
+	if err := os.RemoveAll(work); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(work) }()
+
+	r.computer(ctx)
+	c, err := gitlab.New(base, o.Token, http.DefaultTransport)
+	if err != nil {
+		return err
+	}
+	g := r.gitlab(ctx, c, name, iid, o.Write)
+	tree := ""
+	if g.project.ID != 0 && g.mr.Refs.Head != "" {
+		tree = r.code(ctx, g, work, o)
+	}
+	if proc.Windows {
+		r.windows(ctx, work)
+	}
+	if o.Window && tree != "" {
+		r.window(ctx, tree)
+	}
+	return nil
+}
+
+func (r report) computer(ctx context.Context) {
+	r.head("Computer")
+	total, free := proc.SystemMemory()
+	r.line("system", nil, "%s/%s, %d processors, %.1f GB memory, %.1f GB free", runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), gb(total), gb(free))
+	for _, t := range [][]string{{"git", "--version"}, {"go", "version"}, {"claude", "--version"}, {"t3", "--version"}} {
+		at, err := proc.Find(t[0])
+		if err != nil {
+			r.line(t[0], errors.New("not found"), "")
+			continue
+		}
+		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		out, err := proc.Run(ctx, proc.Spec{Kind: proc.Tool, Dir: os.TempDir(), Path: at, Args: t[1:]})
+		cancel()
+		r.line(t[0], err, "%s", strings.TrimSpace(string(out)))
+	}
+}
+
+func gb(n int64) float64 { return float64(n) / (1 << 30) }
+
+// found is what GitLab told us.
+type found struct {
+	project gitlab.Project
+	mr      gitlab.MR
+	old     gitlab.MR // merged so long ago that GitLab has deleted its refs
+}
+
+func (r report) gitlab(ctx context.Context, c *gitlab.Client, name string, iid int, write bool) (g found) {
+	r.head("GitLab")
+	v, err := c.Version(ctx)
+	r.line("version", err, "%s", v)
+	me, err := c.Me(ctx)
+	r.line("who the token belongs to", err, "%s", me.Username)
+	t, err := c.Self(ctx)
+	r.line("the token", err, "scopes %s, expires %s", strings.Join(t.Scopes, " "), t.Expires)
+	if g.project, err = c.Project(ctx, name); !r.line("project", err, "found") {
+		return g
+	}
+	id := g.project.ID
+	if g.mr, err = c.MR(ctx, id, iid); !r.line("merge request", err, "%s, head %.8s", g.mr.State, g.mr.Refs.Head) {
+		return g
+	}
+	for _, what := range []string{"versions", "commits", "discussions", "notes", "award_emoji"} {
+		n, err := c.Check(ctx, id, iid, what)
+		r.line("may read "+what, err, "%d", n)
+	}
+	n, err := c.Events(ctx)
+	r.line("may read your activity", err, "%d events", n)
+
+	from := time.Now()
+	list, err := c.Unmarked(ctx, name, mark.Emoji, from.AddDate(0, -2, 0))
+	r.line("merged, not marked by you", err, "%d in two months, in %d ms", len(list), time.Since(from).Milliseconds())
+
+	// GitLab deletes the refs 14 days after a merge. The commits should still be there.
+	ms, err := c.MRs(ctx, id, url.Values{"state": {"merged"}, "per_page": {"1"}, "order_by": {"updated_at"},
+		"updated_before": {time.Now().AddDate(0, 0, -30).Format(time.RFC3339)}})
+	switch {
+	case err != nil:
+		r.line("an old merged MR", err, "")
+	case len(ms) == 0:
+		r.line("an old merged MR", nil, "none older than 30 days, so fetching one isn't tested")
+	default:
+		g.old, err = c.MR(ctx, id, ms[0].IID)
+		r.line("an old merged MR", err, "!%d, head %.8s", g.old.IID, g.old.Refs.Head)
+	}
+	if write {
+		r.write(ctx, c, g)
+	}
+	return g
+}
+
+// write tries the mark and takes it away again.
+func (r report) write(ctx context.Context, c *gitlab.Client, g found) {
+	id, iid := g.project.ID, g.mr.IID
+	m := mark.Mark{Head: g.mr.Refs.Head, Base: g.mr.Refs.Base}
+	note, err := c.AddNote(ctx, id, iid, m.Format())
+	if r.line("writing the comment", err, "on a merge request that is %s", g.mr.State) {
+		m.Tested = true
+		r.line("changing it", c.EditNote(ctx, id, iid, note, m.Format()), "")
+		r.line("deleting it", c.DeleteNote(ctx, id, iid, note), "")
+	}
+	reaction, err := c.React(ctx, id, iid, mark.Emoji)
+	if r.line("reacting", err, "") {
+		if g.mr.MergedAt != nil {
+			list, err := c.Unmarked(ctx, g.project.Path, mark.Emoji, g.mr.MergedAt.Add(-time.Minute))
+			for _, n := range list {
+				if n == fmt.Sprint(iid) {
+					err = errors.New("the merge request is still in the list")
+				}
+			}
+			r.line("leaves the unmarked list", err, "")
+		}
+		r.line("taking the reaction away", c.Unreact(ctx, id, iid, reaction), "")
+	}
+}
+
+// code clones the project, checks the merge request out and tries the language servers on it. It returns the checkout.
+func (r report) code(ctx context.Context, g found, work string, o Options) string {
+	r.head("git")
+	from := time.Now()
+	took := func() string { s := fmt.Sprintf("%.2f s", time.Since(from).Seconds()); from = time.Now(); return s }
+	address := o.Address
+	if address == "" {
+		address = g.project.SSH
+	}
+	rp, err := repo.Clone(ctx, address, filepath.Join(work, "repo.git"), o.Reference)
+	if !r.line("clone", err, "%s", took()) {
+		return ""
+	}
+	head, base := g.mr.Refs.Head, g.mr.Refs.Base
+	err = rp.Fetch(ctx, head, base)
+	if !r.line("fetch the MR by its commits", err, "%s", took()) {
+		return ""
+	}
+	if old := g.old.Refs; old.Head != "" {
+		here := rp.Has(ctx, old.Head)
+		err = rp.Fetch(ctx, old.Head, old.Base)
+		r.line("fetch the old MR by its commits", err, "%s, already in the clone: %v", took(), here)
+	}
+	trees := filepath.Join(work, "trees")
+	first, second := filepath.Join(trees, "1", "head"), filepath.Join(trees, "2", "head")
+	from = time.Now()
+	if !r.line("check it out", rp.Checkout(ctx, first, head), "%s", took()) {
+		return ""
+	}
+	err = rp.Checkout(ctx, second, head)
+	r.line("check it out again", err, "%s", took())
+	d, err := rp.Diff(ctx, base, head)
+	changed, err2 := rp.Changed(ctx, base, head)
+	r.line("diff", errors.Join(err, err2), "%s, %d files, %d KB", took(), len(changed), len(d)>>10)
+
+	r.head("Language servers (a jump into a package that isn't installed here counts as not found)")
+	all, err := rp.Files(ctx, head)
+	if err != nil {
+		r.line("files", err, "")
+		return first
+	}
+	dir := servers.Dir(filepath.Join(o.Cache, "servers"))
+	for _, l := range languages {
+		var files []string
+		for _, f := range append(changed, all...) {
+			if l.has(f) {
+				files = append(files, f)
+			}
+		}
+		if len(files) == 0 {
+			r.line(l.name, nil, "no such code here")
+			continue
+		}
+		from = time.Now()
+		s, err := l.start(ctx, dir, work)
+		if !r.line(l.name+" server", err, "ready in %s", took()) {
+			continue
+		}
+		for _, run := range []struct{ what, tree string }{{"new repo", first}, {"new MR", second}, {"same MR again", second}} {
+			root, spots := l.spots(run.tree, files, 20)
+			if len(spots) == 0 {
+				r.line(l.name+", "+run.what, nil, "found no names to jump from")
+				break
+			}
+			if l.name == "Go" && run.tree == first {
+				r.modules(ctx, s, filepath.Join(run.tree, filepath.FromSlash(root)))
+			}
+			t, err := try(ctx, s, filepath.Join(run.tree, filepath.FromSlash(root)), spots)
+			if err != nil {
+				r.line(l.name+", "+run.what, err, "in %s:", path.Join("repo", root))
+				continue
+			}
+			r.line(l.name+", "+run.what, nil, "%v", t)
+		}
+	}
+	return first
+}
+
+// modules counts the packages the code uses and this computer doesn't have. Without them gopls finds too few usages,
+// and doesn't say so.
+func (r report) modules(ctx context.Context, s proc.Spec, root string) {
+	s.Dir, s.Path, s.Args = root, "go", []string{"list", "-e", "-deps", "-f", "{{if .Error}}missing{{else}}here{{end}}", "./..."}
+	out, err := proc.Run(ctx, s)
+	missing := strings.Count(string(out), "missing")
+	r.line("Go packages it uses", err, "%d, of which %d are missing here", strings.Count(string(out), "\n"), missing)
+}
+
+// window starts the program again with a window, so the memory it shows is a window's alone.
+func (r report) window(ctx context.Context, tree string) {
+	r.head("Window (it opens for about 15 seconds; leave it in front)")
+	self, err := os.Executable()
+	if err != nil {
+		r.line("window", err, "")
+		return
+	}
+	out, err := proc.Run(ctx, proc.Spec{Kind: proc.Self, Path: self, Args: []string{"probe-window", tree}})
+	for line := range strings.Lines(string(out)) {
+		what, text, _ := strings.Cut(strings.TrimSpace(line), ": ")
+		if text == "" {
+			what, text = "diff", what
+		}
+		r.line(what, nil, "%s", text)
+	}
+	if err != nil {
+		r.line("window", err, "")
+	}
+}

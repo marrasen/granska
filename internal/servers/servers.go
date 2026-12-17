@@ -1,0 +1,208 @@
+// Package servers fetches the language servers: fixed versions, checked against a checksum kept here.
+package servers
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/marrasen/granska/internal/proc"
+)
+
+// Versions of the servers. A new one is a choice: measure it, and try the planted repositories on it.
+const (
+	Gopls      = "v0.25.0"
+	TypeScript = "7.0.2"
+	PHPantom   = "1.1.0"
+)
+
+type archive struct{ url, sum string }
+
+var (
+	typescript = map[string]archive{
+		"windows/amd64": {"https://registry.npmjs.org/@typescript/typescript-win32-x64/-/typescript-win32-x64-7.0.2.tgz",
+			"sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g=="},
+		"linux/amd64": {"https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-7.0.2.tgz",
+			"sha512-EYdf2cNg7rgCWJnxCdJ+F3V39O8ihb37eHAu1LK8oAFizgTQbPOK7zHHXbPt8rX24COqODXeI3sIf0fCXG7H/A=="},
+	}
+	phpantom = map[string]archive{
+		"windows/amd64": {"https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-pc-windows-msvc.zip",
+			"sha256:9b5b93400171881517a36dc34ac330db733399a6faaec7e88eec18d3189d11bd"},
+		"linux/amd64": {"https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz",
+			"sha256:f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7"},
+	}
+)
+
+func exe(name string) string {
+	if proc.Windows {
+		return name + ".exe"
+	}
+	return name
+}
+
+// Dir holds the servers, one folder for each version.
+type Dir string
+
+// TypeScript is the path of TypeScript's own server, fetched if it isn't here. Run it with --lsp --stdio.
+func (d Dir) TypeScript(ctx context.Context) (string, error) {
+	to := filepath.Join(string(d), "typescript-"+TypeScript)
+	bin := filepath.Join(to, "package", "lib", exe("tsc"))
+	return bin, fetch(ctx, typescript, to, bin)
+}
+
+// PHPantom is the path of the PHP server, fetched if it isn't here. Run it with no arguments.
+func (d Dir) PHPantom(ctx context.Context) (string, error) {
+	to := filepath.Join(string(d), "phpantom-"+PHPantom)
+	bin := filepath.Join(to, exe("phpantom_lsp"))
+	return bin, fetch(ctx, phpantom, to, bin)
+}
+
+// Gopls is the path of gopls, built if it isn't here. Go's own checksum database vouches for its source.
+func (d Dir) Gopls(ctx context.Context) (string, error) {
+	to := filepath.Join(string(d), "gopls-"+Gopls)
+	bin := filepath.Join(to, exe("gopls"))
+	if _, err := os.Stat(bin); err == nil {
+		return bin, nil
+	}
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return "", err
+	}
+	_, err := proc.Run(ctx, proc.Spec{Kind: proc.GoDownload, Dir: to, Path: "go",
+		Args: []string{"install", "golang.org/x/tools/gopls@" + Gopls}, Env: []string{"GOBIN=" + to}})
+	return bin, err
+}
+
+func fetch(ctx context.Context, from map[string]archive, to, bin string) error {
+	if _, err := os.Stat(bin); err == nil {
+		return nil
+	}
+	a, ok := from[runtime.GOOS+"/"+runtime.GOARCH]
+	if !ok {
+		return fmt.Errorf("no server for %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, a.url, nil)
+	if err != nil {
+		return err
+	}
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: %s", a.url, res.Status)
+	}
+	b, err := io.ReadAll(io.LimitReader(res.Body, 200<<20))
+	if err != nil {
+		return err
+	}
+	if err := check(b, a.sum); err != nil {
+		return fmt.Errorf("%s: %w", a.url, err)
+	}
+	// Unpacked beside its place and then moved there, so half a server is never found.
+	part := to + ".part"
+	if err := os.RemoveAll(part); err != nil {
+		return err
+	}
+	if err := unpack(b, part); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(to); err != nil {
+		return err
+	}
+	return os.Rename(part, to)
+}
+
+func check(b []byte, sum string) error {
+	got := ""
+	if strings.HasPrefix(sum, "sha512-") {
+		h := sha512.Sum512(b)
+		got = "sha512-" + base64.StdEncoding.EncodeToString(h[:])
+	} else {
+		h := sha256.Sum256(b)
+		got = "sha256:" + hex.EncodeToString(h[:])
+	}
+	if got != sum {
+		return errors.New("the download doesn't match its checksum")
+	}
+	return nil
+}
+
+func unpack(b []byte, to string) error {
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(to)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	put := func(name string, r io.Reader) error {
+		name = path.Clean(strings.ReplaceAll(name, `\`, "/"))
+		if err := root.MkdirAll(path.Dir(name), 0o755); err != nil {
+			return err
+		}
+		f, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(f, r)
+		return errors.Join(err, f.Close())
+	}
+	if bytes.HasPrefix(b, []byte("PK")) {
+		z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+		if err != nil {
+			return err
+		}
+		for _, e := range z.File {
+			if !e.Mode().IsRegular() {
+				continue
+			}
+			r, err := e.Open()
+			if err != nil {
+				return err
+			}
+			if err := errors.Join(put(e.Name, r), r.Close()); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	g, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	t := tar.NewReader(g)
+	for {
+		h, err := t.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if h.Typeflag == tar.TypeReg {
+			if err := put(h.Name, t); err != nil {
+				return err
+			}
+		}
+	}
+}

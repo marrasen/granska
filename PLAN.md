@@ -4,7 +4,7 @@ A native app for reviewing GitLab merge requests. Read the diff, ctrl+click into
 the MR as reviewed by hand, also after it has merged. Built in Go on [gunim](https://github.com/marrasen/gunim).
 "granska" is Swedish for "to review" and a working name.
 
-Status: plan, 2026-12-17. No code yet. "Measured" means measured on a 32-thread server, often limited to 4 cores. The
+Status, 2026-12-17: step 0 is written, and has run on public projects on a Linux server. It has not run on the laptop yet. "Measured" means measured on a 32-thread server, often limited to 4 cores. The
 laptop has not been tested, and neither has the real GitLab server. Step 0 does both.
 
 Known about the setup: the laptop runs Windows with 32 GB, of which about 6 GB is free on a normal day. GitLab is 19.6, Free
@@ -180,7 +180,9 @@ may import `os/exec`. The GitLab token never reaches a child process. The rows t
 | npm, pnpm, yarn, on a click | `--ignore-scripts`, and `--ignore-pnpmfile` for pnpm |
 
 - **Guesses are said to be guesses.** gopls doesn't load files that use cgo, are for another OS, or need a build tag. They get
-  matches by name, and *usages* adds those, marked. If a module is missing or the repo needs a newer Go, the app says so.
+  matches by name, and *usages* adds those, marked. If the repo needs a newer Go, the app says so.
+- **Missing Go modules make usages wrong, not only incomplete.** In a test, gopls said 0 where the answer was 1, with no error.
+  So when a module is missing, the app says so beside every list of usages, with the download button.
 - **npm packages.** The repo's own workspace packages are always linked into `head/`, or a jump from one to another stops at
   the import line. Outside packages are linked one by one from a checkout you name in settings, if its lockfile matches.
   Linking a whole `node_modules` folder opened files from the wrong checkout. A package name that would place a link outside
@@ -264,7 +266,7 @@ and reruns in 85% of commits.
 
 Each step ends in something you can use. Sizes are guesses in lines of code.
 
-**0. Skeleton and probe** (1,500, much of it lifted from the spikes). Repo, `make check`, rules. `granska probe <MR URL>`
+**0. Skeleton and probe** (written). Repo, `make check`, rules. `granska probe <MR URL>`
 runs on the laptop and prints a report:
 - GitLab: version, scopes, fetch by SHA of an old merged MR. It changes nothing, except with `--write`, which tries the mark
   on an MR you name.
@@ -311,6 +313,7 @@ Cut for good unless you miss it: tabs and docking, completion and rename, mergin
 | TypeScript 7 ignores `baseUrl`, so `import "components/Button"` stops at the import line (tested). `@/…` aliases work | `symbols` follows the import itself. About 100 lines, in step 2 |
 | GitLab can't fetch an old merged SHA | Step 0. Fallback: the API's diff |
 | Windows: folder links, long paths, files locked by a running server. Nothing has been tried there yet | Step 0 |
+| Go modules take space on the laptop: 570 MB for one project in a test | They are only downloaded on a click |
 | PHPantom is young (1.0 came out in November 2026) | Pinned version; the symbol index answers without it |
 | claude changes its flags | Checked in a planted folder for each new version, and on every start |
 | `codeview` grows into an editor | It stays read-only, and has the 3,000-line limit |
