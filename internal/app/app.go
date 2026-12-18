@@ -74,13 +74,14 @@ type app struct {
 	end  context.CancelFunc // ends the work on it
 	last chan struct{}      // closed once the one before has let go of its files
 
-	looked   chan looked
-	lookTurn int
-	lookStop context.CancelFunc           // ends the lookup at hand
-	restStop context.CancelFunc           // ends the one for the name the pointer rests on
-	drafts   map[string]map[string]string // what was written about each merge request and not sent
-	going    map[string]map[string]string // and the comments on their way, by the same names
-	again    func()                       // the last question once more, when a download may give it a better answer
+	looked    chan looked
+	lookTurn  int
+	lookStop  context.CancelFunc           // ends the lookup at hand
+	restStop  context.CancelFunc           // ends the one for the name the pointer rests on
+	storyStop context.CancelFunc           // ends the listing of a file's commits, when another is asked for
+	drafts    map[string]map[string]string // what was written about each merge request and not sent
+	going     map[string]map[string]string // and the comments on their way, by the same names
+	again     func()                       // the last question once more, when a download may give it a better answer
 
 	fetching  string // what is said of the download at hand, or nothing
 	fetched   chan fetched
@@ -119,7 +120,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	none := func() {}
 	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), later: make(chan func()), stop: none, end: none, o: o, free: make(chan struct{}),
-		drafts: map[string]map[string]string{}, going: map[string]map[string]string{}, looked: make(chan looked), lookStop: none, restStop: none, fetched: make(chan fetched), fetchStop: none, last: make(chan struct{})}
+		drafts: map[string]map[string]string{}, going: map[string]map[string]string{}, looked: make(chan looked), lookStop: none, restStop: none, storyStop: none, fetched: make(chan fetched), fetchStop: none, last: make(chan struct{})}
 	close(a.last)
 	close(a.free)
 	if a.settings, err = a.store.Settings(); err != nil {

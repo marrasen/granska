@@ -27,7 +27,7 @@ func NewPreview() *Preview {
 	p.name.MaxLines = 2
 	p.view.OnLink = func(url string) gunim.Intent {
 		if strings.Contains(url, "://") {
-			return kit.Link{URL: url, Sure: true}
+			return kit.Link{URL: url} // the file is somebody else's, so the user is asked first
 		}
 		return nil
 	}

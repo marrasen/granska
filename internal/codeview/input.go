@@ -229,7 +229,9 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 		run(v, v.OnTalk, i, u)
 		return true
 	}
-	if bx, _ := v.room(i, v.leftAt(e.Pos.X)); v.OnComment != nil && v.rows[i].Op <= Del && e.Pos.X >= bx && e.Pos.X < bx+v.col+v.addW() {
+	// The comment button, where it shows. A Shift+click there still stretches the selection.
+	if bx, _ := v.room(i, v.leftAt(e.Pos.X)); v.OnComment != nil && v.rows[i].Op <= Del && v.over.Row == i && !e.Mods.Has(input.ModShift) &&
+		e.Pos.X >= bx+v.col/2 && e.Pos.X < bx+v.col/2+v.addW() {
 		v.left = v.leftAt(e.Pos.X)
 		if a, b := v.ordered(); a == b || i < a.Row || i > b.Row { // a selection that holds the line is what is commented on
 			v.anchor, v.caret = Pos{i, 0}, Pos{i, len(v.Line(i))}

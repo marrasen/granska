@@ -168,10 +168,14 @@ func (a *app) hearCode(ctx context.Context, in gunim.Intent) bool {
 		} else {
 			web = ""
 		}
+		a.storyStop()
+		ctx, a.storyStop = context.WithCancel(ctx)
 		go func() {
 			h := code.Historied{At: in.At, Web: web}
 			var err error
-			if h.Commits, err = b.History(ctx, in.At); err != nil {
+			if h.Commits, err = b.History(ctx, in.At); ctx.Err() != nil {
+				return // another file's were asked for
+			} else if err != nil {
 				h.Failed = kit.Shorten(err.Error(), 300)
 			}
 			a.tell(h)
