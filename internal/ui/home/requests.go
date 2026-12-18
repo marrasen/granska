@@ -173,8 +173,20 @@ func (r *Requests) Set(st State, u *gunim.UI) {
 // mine reports whether the table shows a merge request of a project.
 func (r *Requests) mine(project string) bool { return r.Project == "" || project == r.Project }
 
-// fill gives the table its rows.
+// key tells a row from the others, as rows come and go above it.
+func (q request) key() string {
+	if q.head != "" {
+		return q.head
+	}
+	return fmt.Sprintf("%t %s!%d", q.left != nil, q.item.MR.Project, q.item.MR.IID)
+}
+
+// fill gives the table its rows. The row selected stays selected.
 func (r *Requests) fill(u *gunim.UI) {
+	was := ""
+	if i := r.grid.Selected(); i >= 0 && i < len(r.rows) {
+		was = r.rows[i].key()
+	}
 	f := Filter{Words: r.filter.Text(), Whose: r.whose.Selected(), State: r.which.Selected()}
 	var left, todo, over []request
 	for i := range r.state.Left {
@@ -219,7 +231,11 @@ func (r *Requests) fill(u *gunim.UI) {
 	u = kit.In(r.grid, u)
 	r.grid.SetRows(len(r.rows), u)
 	r.blank.SetOpen(len(r.rows) == 0, u)
-	if r.grid.Selected() < 0 && len(r.rows) > 1 {
+	at := slices.IndexFunc(r.rows, func(q request) bool { return q.key() == was })
+	switch {
+	case at >= 0:
+		r.grid.SetSelected(at, u)
+	case len(r.rows) > 1:
 		r.grid.SetSelected(1, u)
 	}
 	if u != nil {

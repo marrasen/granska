@@ -82,6 +82,9 @@ func (a *app) keepDesk() {
 
 // publish shows the desks how things stand, and closes the windows left with no tabs.
 func (a *app) publish() error {
+	if a.home == nil {
+		return nil
+	}
 	st := a.list()
 	var err error
 	if a.shown && a.screen == "desk" {
@@ -162,11 +165,45 @@ func (a *app) startBoard(path string) {
 	b.Start(a.ctx, func(st issuesui.State) { a.clients.patch(shell.Board{Project: path, State: st}) }, func(t kit.Told) { a.clients.patch(t) })
 }
 
-func (a *app) stopBoards() {
+// leaveDesk stops what the tabs needed, as the desk no longer shows, and puts the tabs of the windows they were
+// dragged out to back in the main window, for the next time.
+func (a *app) leaveDesk() {
 	for p, b := range a.boards {
 		b.Stop()
 		delete(a.boards, p)
 	}
+	clear(a.threads) // the next desk asks for them again
+	for wid, w := range a.desks {
+		delete(a.desks, wid)
+		a.unwindow(wid)
+		w.client.Close()
+	}
+	a.keepDesk()
+	a.setClients()
+}
+
+// unwindow takes a window out of the layout, and puts its tabs back in the main window.
+func (a *app) unwindow(wid int) {
+	for _, id := range a.desk.CloseWindow(wid) {
+		if id == shell.ProjectsTab {
+			a.desk.Add(id, dock.Target{Win: 0, Side: dock.Left})
+		} else {
+			a.desk.Add(id, a.tabSpot(0))
+		}
+	}
+}
+
+// tabSpot is where a tab opens in a window: with the tabs there, which the projects aren't among.
+func (a *app) tabSpot(win int) dock.Target {
+	for _, id := range a.desk.Shown(win) {
+		if id != shell.ProjectsTab {
+			return dock.Target{At: id, Index: -1}
+		}
+	}
+	if w, ok := a.desk.Where(shell.ProjectsTab); ok && w == win {
+		return dock.Target{At: shell.ProjectsTab, Side: dock.Right}
+	}
+	return dock.Target{Win: win, Index: -1}
 }
 
 // thread asks GitLab for an issue and its comments, for its tab.
@@ -207,9 +244,16 @@ func (a *app) hearDesk(in gunim.Intent) bool {
 	case dock.Detach:
 		a.detach(in)
 	case dock.Change:
-		if a.desk.Apply(in) {
-			a.arranged()
+		next := a.desk.Clone()
+		if !next.Apply(in) {
+			break
 		}
+		if w, ok := next.Where(shell.ProjectsTab); !ok || w != 0 {
+			_ = a.publish() // the projects stay in the main window
+			break
+		}
+		a.desk = next
+		a.arranged()
 	case issuesui.Read:
 		a.thread(in.Project, in.IID)
 	case issuesui.Sync:
@@ -240,16 +284,7 @@ func (a *app) openTab(in shell.OpenTab) {
 	if l.Node(in.ID) == nil {
 		to := dock.Target{At: in.Near, Index: -1}
 		if in.Near == "" || in.Near == shell.ProjectsTab || l.Node(in.Near) == nil {
-			to = dock.Target{Win: in.Win, Index: -1}
-			if l.Node(shell.ProjectsTab) != nil {
-				to = dock.Target{At: shell.ProjectsTab, Side: dock.Right}
-			}
-			for _, id := range l.Shown(in.Win) {
-				if id != shell.ProjectsTab {
-					to = dock.Target{At: id, Index: -1}
-					break
-				}
-			}
+			to = a.tabSpot(in.Win)
 		}
 		if !l.Add(in.ID, to) && !l.Add(in.ID, dock.Target{Index: -1}) {
 			return
@@ -289,6 +324,8 @@ func (a *app) detach(in dock.Detach) {
 	d := &deskWindow{client: w.Client(), window: w, id: gunim.ID("desk" + strconv.Itoa(wid))}
 	if err := d.client.Mount(gunim.Root, d.id, "desk", a.list(), "desk"); err != nil {
 		d.client.Close()
+		a.unwindow(wid)
+		a.arranged()
 		return
 	}
 	a.desks[wid] = d
@@ -319,6 +356,10 @@ func (a *app) deskClosed(wid int, d *deskWindow) {
 		return
 	}
 	delete(a.desks, wid)
-	a.desk.CloseWindow(wid)
+	for _, id := range a.desk.CloseWindow(wid) { // closing a window closes its tabs, but the projects stay
+		if id == shell.ProjectsTab {
+			a.desk.Add(id, dock.Target{Win: 0, Side: dock.Left})
+		}
+	}
 	a.arranged()
 }

@@ -374,8 +374,6 @@ func (d *Desk) offer(c homeui.Choices, u *gunim.UI) {
 func (d *Desk) keys(e input.KeyPress, u *gunim.UI) bool {
 	ctrl := e.Mods == input.ModControl
 	switch {
-	case e.Key == input.KeyF5 && e.Mods == 0:
-		u.Send(d, homeui.Sync{})
 	case e.Key == input.KeyF1 && e.Mods == 0:
 		d.help(u)
 	case ctrl && (e.Key == input.KeyW || e.Key == input.KeyF4):
@@ -391,8 +389,13 @@ func (d *Desk) keys(e input.KeyPress, u *gunim.UI) bool {
 // KeyFirst implements [gunim.KeyFirst].
 func (d *Desk) KeyFirst(e input.KeyPress, u *gunim.UI) bool { return d.keys(e, u) }
 
-// Handle implements [gunim.Handler]: what is typed where nothing takes it.
+// Handle implements [gunim.Handler]: what is typed where nothing takes it, and F5 where the tab doesn't, which asks
+// for the merge requests again.
 func (d *Desk) Handle(e input.Event, u *gunim.UI) bool {
+	if k, ok := e.(input.KeyPress); ok && k.Key == input.KeyF5 && k.Mods == 0 {
+		u.Send(d, homeui.Sync{})
+		return true
+	}
 	switch kit.Types(e) {
 	case "/":
 		if f, ok := d.pane(d.dock.Active()).(filtering); ok {

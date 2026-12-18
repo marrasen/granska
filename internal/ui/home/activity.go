@@ -2,6 +2,7 @@ package home
 
 import (
 	"path"
+	"slices"
 	"strconv"
 
 	"github.com/marrasen/granska/internal/model"
@@ -87,7 +88,12 @@ func (a *Activity) Set(st State, u *gunim.UI) {
 	a.fill(u)
 }
 
+// fill gives the table its rows. The row selected stays selected.
 func (a *Activity) fill(u *gunim.UI) {
+	var was model.Event
+	if i := a.grid.Selected(); i >= 0 && i < len(a.rows) {
+		was = a.rows[i]
+	}
 	f := Filter{Words: a.filter.Text()}
 	a.rows = a.rows[:0]
 	for _, e := range a.state.Events {
@@ -106,6 +112,9 @@ func (a *Activity) fill(u *gunim.UI) {
 	u = kit.In(a.grid, u)
 	a.grid.SetRows(len(a.rows), u)
 	a.blank.SetOpen(len(a.rows) == 0, u)
+	if at := slices.IndexFunc(a.rows, func(e model.Event) bool { return e == was }); at >= 0 {
+		a.grid.SetSelected(at, u)
+	}
 	if u != nil {
 		u.Invalidate()
 	}

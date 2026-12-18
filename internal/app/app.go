@@ -243,14 +243,7 @@ func (a *app) serve(ctx context.Context) error {
 // requests stay.
 func (a *app) closed() {
 	a.shown = false
-	a.stopBoards()
-	for wid, w := range a.desks {
-		a.desk.CloseWindow(wid)
-		delete(a.desks, wid)
-		w.client.Close()
-	}
-	a.keepDesk()
-	a.setClients()
+	a.leaveDesk()
 }
 
 // measureEmpty writes down what the main window takes while it shows nothing much.
@@ -282,7 +275,7 @@ func (a *app) turnTo(screen string, state any) error {
 	if screen == "desk" {
 		a.arranged()
 	} else {
-		a.stopBoards()
+		a.leaveDesk()
 	}
 	a.setClients()
 	return err

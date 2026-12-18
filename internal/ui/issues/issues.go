@@ -312,8 +312,12 @@ func (s *Screen) fits(is model.Issue) bool {
 	return true
 }
 
-// fill shows the issues that fit the filter.
+// fill shows the issues that fit the filter. The row selected stays selected.
 func (s *Screen) fill(u *gunim.UI) {
+	was := -1
+	if i := s.grid.Selected(); i >= 0 && i < len(s.rows) {
+		was = s.rows[i].IID
+	}
 	s.rows = s.rows[:0]
 	for _, is := range s.state.Open {
 		if s.fits(is) {
@@ -342,7 +346,11 @@ func (s *Screen) fill(u *gunim.UI) {
 	in := held(s.grid, u)
 	s.grid.SetRows(len(s.rows), in)
 	s.blank.SetOpen(len(s.rows) == 0, in)
-	if s.grid.Selected() < 0 && len(s.rows) > 0 {
+	at := slices.IndexFunc(s.rows, func(is model.Issue) bool { return is.IID == was })
+	switch {
+	case at >= 0:
+		s.grid.SetSelected(at, in)
+	case len(s.rows) > 0:
 		s.grid.SetSelected(0, in)
 	}
 	lanes := make([]issues.Lane, len(s.state.Lanes))
