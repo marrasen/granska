@@ -28,6 +28,8 @@ Next time you open the merge request, the tabs stand as you left them.
 
 In a file, `b` shows beside each line who changed it last, when and why. Press `b` again to take it away. `h` lists the commits that changed the file. Click one to see it in GitLab.
 
+In a Markdown file, `m` shows it as it reads in a *Preview* tab beside it. The preview follows you to the next Markdown file you read. Drag its tab where you want it.
+
 # Asking Claude about some lines
 
 Select the lines, in the diff or in any file, and press `a`. Type your question and press `Enter`. With nothing selected in the diff, the question is about the whole change. Beside *Ask* you choose who answers, Sonnet, Opus, Fable or Haiku, and how hard it thinks. More effort takes longer and uses more of your plan.

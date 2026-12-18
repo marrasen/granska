@@ -73,6 +73,8 @@ type Pane struct {
 	Comment func(at model.Spot, last int, u *gunim.UI)
 	// Question hears that the user wants to ask about some lines.
 	Question func(about *model.Quote, u *gunim.UI)
+	// Preview shows the file as it reads, if it is Markdown.
+	Preview func(u *gunim.UI)
 
 	id    string
 	want  model.Spot // where to be once the file is here
@@ -260,6 +262,8 @@ func (p *Pane) keys(e input.KeyPress, u *gunim.UI) bool {
 		}
 	case input.KeyH:
 		u.Send(p, kit.History{At: p.file.At})
+	case input.KeyM:
+		p.Preview(u)
 	case input.KeyN:
 		p.view.NextChange(!e.Mods.Has(input.ModShift), u)
 	case input.KeyO:

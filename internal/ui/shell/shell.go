@@ -81,6 +81,7 @@ const (
 	aboutPane   = "about"
 	askPane     = "ask"
 	historyPane = "history"
+	previewPane = "preview"
 )
 
 // paneOf names the pane of a spot's file: each file has one as it is now, and one as it was before the change.
@@ -123,6 +124,7 @@ type Shell struct {
 	found *code.Uses
 	steps *code.Uses // the list that j and k go through: the one filled last
 	story *code.Commits
+	md    *code.Preview // a Markdown file as it reads
 	files map[string]*code.Pane
 	homes map[string]home // where panes put away stood
 
@@ -183,6 +185,7 @@ func New(st State) *Shell {
 	s.steps = s.uses
 	s.uses.OnPick, s.found.OnPick, s.names.OnPick = there, there, there
 	s.story = code.NewCommits()
+	s.md = code.NewPreview()
 	s.story.Tell = s.tell
 
 	s.dock.Content, s.dock.Face, s.dock.OnChange = s.pane, s.face, s.changed
@@ -265,6 +268,8 @@ func (s *Shell) pane(id string) gunim.Node {
 		return s.uses
 	case historyPane:
 		return s.story
+	case previewPane:
+		return s.md
 	case searchPane:
 		return s.found
 	case aboutPane:
@@ -287,6 +292,7 @@ func (s *Shell) file(id string) *code.Pane {
 			s.diff.CommentOn(at, last, u)
 		}
 		p.Tell, p.Step = s.tell, func(forward bool, u *gunim.UI) { s.steps.Step(forward, u) }
+		p.Preview = func(u *gunim.UI) { s.preview(id, u) }
 		p.Other = func(at model.Spot, u *gunim.UI) {
 			if !s.diff.Holds(at) {
 				s.tell(kit.Told{Title: "The change doesn't touch this file", Kind: widget.ToastInfo}, u)
@@ -320,6 +326,8 @@ func (s *Shell) face(n *dock.Node) dock.Face {
 		return dock.Face{Title: "Ask", Icon: icon.MessageSquare, Closable: true}
 	case historyPane:
 		return dock.Face{Title: "History", Icon: icon.History, Closable: true}
+	case previewPane:
+		return dock.Face{Title: "Preview", Icon: icon.BookOpen, Closable: true}
 	}
 	at, _ := fileOf(n.ID)
 	name := code.Name(at)
@@ -511,6 +519,9 @@ func Register(w *gunim.Window) {
 	gunim.RegisterPatch(w, name, func(s *Shell, l code.Loaded, u *gunim.UI) {
 		if p := s.files[l.In]; p != nil {
 			p.Set(l, u)
+			if l.In == s.last {
+				s.follow(l.In, u)
+			}
 		}
 	})
 	gunim.RegisterPatch(w, name, func(s *Shell, k code.Peeked, u *gunim.UI) {

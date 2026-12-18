@@ -113,6 +113,7 @@ func (s *Shell) changed(c dock.Change, u *gunim.UI) gunim.Intent {
 			s.last = c.ID
 			defer s.enter(u)
 		}
+		defer s.follow(c.ID, u)
 	}
 	if s.layout.Apply(c) {
 		s.arrange(u)
@@ -153,6 +154,32 @@ func (s *Shell) show(pane string, at *model.Spot, u *gunim.UI) {
 	if reads(pane) {
 		s.last = pane
 		s.reveal(u)
+		s.follow(pane, u)
+	}
+}
+
+// preview shows the Markdown file of a pane as it reads, beside it, and keeps the keys in the file.
+func (s *Shell) preview(pane string, u *gunim.UI) {
+	name, text, ok := s.file(pane).Markdown()
+	if !ok {
+		s.tell(kit.Told{Title: "Only a Markdown file can be shown as it reads", Kind: widget.ToastInfo}, u)
+		return
+	}
+	s.md.Set(pane, name, text, u)
+	if s.layout.Node(previewPane) == nil {
+		s.add(previewPane)
+	}
+	s.layout.Show(previewPane)
+	s.arrange(u)
+}
+
+// follow has the preview, if it is there, show the Markdown file just come to.
+func (s *Shell) follow(pane string, u *gunim.UI) {
+	if _, ok := fileOf(pane); !ok || s.layout.Node(previewPane) == nil {
+		return
+	}
+	if name, text, ok := s.file(pane).Markdown(); ok {
+		s.md.Set(pane, name, text, u)
 	}
 }
 
@@ -179,6 +206,9 @@ func (s *Shell) add(pane string) {
 		l.Add(pane, dock.Target{At: diffPane, Index: 0})
 	case pane == historyPane && l.Node(usesPane) != nil:
 		l.Add(pane, dock.Target{At: usesPane, Index: -1})
+	case pane == previewPane:
+		l.Add(pane, dock.Target{At: s.last, Side: dock.Right})
+		l.SetShare(split(l, pane), 0.5)
 	case pane == askPane:
 		l.Add(pane, dock.Target{At: s.last, Side: dock.Right})
 		l.SetShare(split(l, pane), 1-aside)
