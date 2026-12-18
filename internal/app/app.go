@@ -1,7 +1,8 @@
 // Package app connects the parts, the flows and the screens. It decides nothing about merge requests.
 //
-// The main window holds the start screen, the list of merge requests and the issues. Each merge request opens in a
-// window of its own, which package change runs.
+// The main window holds the start screen, and then the desk: the projects and tabs of their merge requests, what
+// happened in them and their issues. Tabs dragged out of it open in windows of their own, which show the desk too.
+// Each merge request opens in a window of its own, which package change runs.
 package app
 
 import (
@@ -12,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -36,6 +36,7 @@ import (
 	homeui "github.com/marrasen/granska/internal/ui/home"
 	issuesui "github.com/marrasen/granska/internal/ui/issues"
 	"github.com/marrasen/granska/internal/ui/kit"
+	"github.com/marrasen/granska/internal/ui/shell"
 	"github.com/marrasen/granska/internal/ui/start"
 )
 
@@ -56,7 +57,7 @@ type app struct {
 	store    store.Store
 	settings store.Settings
 	state    start.State
-	screen   string // start, home or issues
+	screen   string // start or desk
 	id       gunim.ID
 	screens  int // counts those shown
 	later    chan func()
@@ -68,8 +69,13 @@ type app struct {
 	lab     *lab.Lab   // GitLab, or nil before there is a token
 	home    *home.Flow // the list of its merge requests, or nil with it
 	syncing bool
-	resync  bool         // once more, as a project came meanwhile
-	board   *board.Board // the issues of a project, while they show
+	resync  bool // once more, as a project came meanwhile
+
+	desk    dock.Layout             // the tabs of the main window and of those dragged out of it
+	desks   map[int]*deskWindow     // those, by their number in the layout; the main window is 0 and isn't here
+	boards  map[string]*board.Board // the issues of the projects whose tabs show them
+	threads map[string]issuesui.Thread
+	clients clients // of the windows with a desk, for the boards
 
 	host    *change.Host
 	windows map[string]*change.Window // by the topic of their change
@@ -82,7 +88,8 @@ func Run(ctx context.Context, o Options) error {
 	if err != nil {
 		return err
 	}
-	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, later: make(chan func(), 16), stop: func() {}, o: o, windows: map[string]*change.Window{}}
+	a := &app{desk: keptDesk(store.Store{Dir: filepath.Join(dir, "granska")}), store: store.Store{Dir: filepath.Join(dir, "granska")}, later: make(chan func(), 16), stop: func() {}, o: o, windows: map[string]*change.Window{},
+		desks: map[int]*deskWindow{}, boards: map[string]*board.Board{}, threads: map[string]issuesui.Thread{}}
 	if a.settings, err = a.store.Settings(); err != nil {
 		return fmt.Errorf("reading the settings: %w", err)
 	}
@@ -162,8 +169,7 @@ func (a *app) openMain() error {
 		return err
 	}
 	start.Register(w)
-	homeui.Register(w)
-	issuesui.Register(w)
+	shell.RegisterDesk(w, 0)
 	a.client, a.window, a.shown, a.id, a.screen = w.Client(), w, true, "", ""
 	return nil
 }
@@ -228,13 +234,18 @@ func (a *app) serve(ctx context.Context) error {
 	}
 }
 
-// closed lets go of the main window, which the user closed. The windows of merge requests stay.
+// closed lets go of the main window, which the user closed, and of the windows of its tabs. The windows of merge
+// requests stay.
 func (a *app) closed() {
-	if a.board != nil {
-		a.board.Stop()
-		a.board = nil
-	}
 	a.shown = false
+	a.stopBoards()
+	for wid, w := range a.desks {
+		a.desk.CloseWindow(wid)
+		delete(a.desks, wid)
+		w.client.Close()
+	}
+	a.keepDesk()
+	a.setClients()
 }
 
 // measureEmpty writes down what the main window takes while it shows nothing much.
@@ -251,10 +262,6 @@ func (a *app) measureEmpty(ctx context.Context) {
 
 // turnTo shows another screen in the main window in the place of the one there.
 func (a *app) turnTo(screen string, state any) error {
-	if a.board != nil {
-		a.board.Stop()
-		a.board = nil
-	}
 	was := a.id
 	done := a.state
 	done.Working = kit.Progress{}
@@ -267,6 +274,12 @@ func (a *app) turnTo(screen string, state any) error {
 	if was != "" {
 		err = errors.Join(err, a.client.Unmount(was))
 	}
+	if screen == "desk" {
+		a.arranged()
+	} else {
+		a.stopBoards()
+	}
+	a.setClients()
 	return err
 }
 
@@ -282,8 +295,8 @@ func (a *app) front() {
 	var err error
 	if a.home == nil || a.state.NeedToken {
 		err = a.turnTo("start", a.state)
-	} else if a.screen != "home" {
-		err = a.turnTo("home", a.list())
+	} else if a.screen != "desk" {
+		err = a.turnTo("desk", a.list())
 		a.sync(a.ctx)
 	}
 	if err == nil && a.state.Error != "" {
@@ -301,17 +314,22 @@ func (a *app) refused() {
 	a.front()
 }
 
-// list is what the screen with the merge requests shows.
-func (a *app) list() homeui.State {
-	st := homeui.State{View: a.home.View(), Now: time.Now(), Opening: a.state.Working}
+// list is what the desk shows.
+func (a *app) list() shell.DeskState {
+	st := homeui.State{View: a.home.View(), Now: time.Now()}
 	st.Syncing = a.syncing
-	return st
+	return shell.DeskState{Home: st, Layout: a.desk.Clone()}
 }
 
-// say hands the main window's screen something.
+// say hands the main window's screen something, and the desks in other windows.
 func (a *app) say(patch any) {
 	if a.shown {
 		_ = a.client.Patch(a.screen, patch)
+	}
+	if a.screen == "desk" {
+		for _, w := range a.desks {
+			_ = w.client.Patch("desk", patch)
+		}
 	}
 }
 
@@ -323,7 +341,7 @@ func (a *app) refresh(ctx context.Context) error {
 	switch a.screen {
 	case "start":
 		return a.client.Update(a.id, a.state)
-	case "home":
+	case "desk":
 		if a.state.NeedToken || a.home == nil {
 			a.screen = ""
 			a.front()
@@ -333,23 +351,18 @@ func (a *app) refresh(ctx context.Context) error {
 			a.say(kit.Told{Title: "Something went wrong", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
 			a.state.Error = ""
 		}
-		return a.client.Update(a.id, a.list())
-	case "issues":
-		if a.state.Error != "" {
-			a.say(kit.Told{Title: "Something went wrong", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
-			a.state.Error = ""
-		}
+		return a.publish()
 	}
 	return nil
 }
 
 func (a *app) hear(ctx context.Context, in gunim.Intent) error {
-	if a.board != nil && a.board.Hear(in) {
+	if a.hearDesk(in) {
 		return nil
 	}
 	a.state.Error = ""
 	switch in.(type) {
-	case homeui.Choose, homeui.Add, homeui.Drop, homeui.Clear, homeui.Issues:
+	case homeui.Choose, homeui.Add, homeui.Drop, homeui.Clear:
 		if a.home == nil {
 			return nil // the last click in a list that is gone
 		}
@@ -380,11 +393,6 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		a.openMR(in.Address, "")
 	case homeui.Sync:
 		a.sync(ctx)
-	case homeui.Issues:
-		return a.issues(ctx, in.Project)
-	case issuesui.Back:
-		a.front()
-		return nil
 	case homeui.Settings:
 		a.state.Address, a.state.Change = a.settings.Server, true
 		return a.turnTo("start", a.state)
@@ -409,6 +417,7 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		a.sync(ctx)
 	case homeui.Drop:
 		a.unkept("the project list", a.home.Drop(in.Path))
+		a.dropTabs(in.Path)
 	case homeui.Clear:
 		_, err := a.home.Clear(in.Project, in.Until)
 		a.unkept("the list", err)
@@ -430,26 +439,6 @@ func (a *app) apart(ctx context.Context, do func() func()) {
 		case <-ctx.Done():
 		}
 	}()
-}
-
-// issues shows a project's issues.
-func (a *app) issues(ctx context.Context, path string) error {
-	all := a.home.View().Projects
-	i := slices.IndexFunc(all, func(p home.Project) bool { return p.Path == path })
-	if a.lab == nil || i < 0 {
-		return nil
-	}
-	b, err := board.New(a.lab.Client, a.lab.Server, all[i].Project, a.store)
-	if err != nil {
-		a.state.Error = err.Error()
-		return a.refresh(ctx)
-	}
-	if err := a.turnTo("issues", b.State()); err != nil {
-		return err
-	}
-	a.board = b
-	b.Start(ctx, a.client, a.id)
-	return nil
 }
 
 // unkept tells that something can't be written down on this computer. The user can go on all the same.

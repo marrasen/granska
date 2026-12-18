@@ -1,4 +1,5 @@
-// Package issues is the screen with a project's issues: a list, or a board of lanes to drag them between.
+// Package issues shows a project's issues in a tab: a table, or a board of lists to drag them between; and one issue,
+// with its comments, in a tab of its own.
 package issues
 
 import (
@@ -19,41 +20,49 @@ import (
 	"github.com/marrasen/gunim/widget"
 )
 
-// State is what the screen shows.
+// State is what the tab shows.
 type State struct {
 	issues.View
 	Now time.Time
 }
 
-// What the screen asks of the application.
+// What the tab asks of the application, each about a project.
 type (
-	// Back goes back to the merge requests.
-	Back struct{}
 	// Sync asks GitLab again.
-	Sync struct{}
+	Sync struct{ Project string }
 	// Show shows the issues as a list or as a board, and which board.
 	Show struct {
+		Project string
 		AsBoard bool
 		Kind    issues.Kind
 		Board   int
 	}
-	// Move moves an issue to be the index-th of a lane.
+	// Move moves an issue to be the index-th of a list.
 	Move struct {
+		Project  string
 		IID      int
 		From, To string
 		Index    int
 	}
-	// AddLane adds a lane, and HideLane takes one away, by its key.
-	AddLane  struct{ Key string }
-	HideLane struct{ Key string }
+	// AddLane adds a list, and HideLane takes one away, by its key.
+	AddLane struct {
+		Project, Key string
+	}
+	HideLane struct {
+		Project, Key string
+	}
 )
 
-// Screen shows the issues.
+// Screen shows a project's issues.
 type Screen struct {
-	kit.Page
-	state  State
-	colour map[string]string // of the labels, by name
-	shut   bool              // the closed ones, in the list
+	*kit.Pane
+	// Open opens an issue in a tab of its own.
+	Open func(is model.Issue, u *gunim.UI)
+
+	project string
+	state   State
+	colour  map[string]string // of the labels, by name
+	shut    bool              // the closed ones, in the list
 
 	filter  *widget.TextField
 	mode    *widget.Segmented
@@ -61,21 +70,21 @@ type Screen struct {
 	choices []Show // what kinds offers
 	onBoard *widget.Fold
 	pages   *widget.Pages
-	list    *widget.Tree
+	grid    *widget.DataGrid
+	menu    *widget.ContextMenu
+	acts    []func(u *gunim.UI) gunim.Intent
 	listed  gunim.Node
 	blank   *widget.Fold
 	empty   *widget.Label
 	strip   *strip
 	board   gunim.Node
-	title   *widget.Label
 	status  *widget.Label
 	asking  *kit.Doing
 	failing *widget.Fold
 	failed  *widget.Label
-	toasts  *widget.Toasts
 	lanes   *widget.Palette
-	offered []string // the keys of the lanes offered
-	rows    map[widget.Key]model.Issue
+	offered []string      // the keys of the lists offered
+	rows    []model.Issue // the table's; one with no IID is the heading of the closed ones
 }
 
 func label(words string, quiet bool) *widget.Label {
@@ -91,11 +100,21 @@ func gap(f *widget.Flex, px float32) *widget.Flex {
 	return f
 }
 
-// New makes the screen.
-func New(st State) *Screen {
-	s := &Screen{shut: true, filter: widget.NewTextField(), mode: widget.NewSegmented("List", "Board"), kinds: widget.NewDropdown(nil), list: widget.NewTree(),
-		empty: label("", true), strip: newStrip(), title: label("", false), status: label("", true), asking: kit.NewDoing(false), failed: label("", false),
-		toasts: widget.NewToasts(), lanes: widget.NewPalette(), rows: map[widget.Key]model.Issue{}}
+// The table's columns.
+const (
+	colIID = iota
+	colTitle
+	colLabels
+	colAssignees
+	colMilestone
+	colAuthor
+	colUpdated
+)
+
+// New makes the tab of a project's issues.
+func New(project string, st State) *Screen {
+	s := &Screen{project: project, shut: true, filter: widget.NewTextField(), mode: widget.NewSegmented("List", "Board"), kinds: widget.NewDropdown(nil),
+		empty: label("", true), strip: newStrip(), status: label("", true), asking: kit.NewDoing(false), failed: label("", false), lanes: widget.NewPalette()}
 	button := func(ic *icon.Icon, tip string, do func(u *gunim.UI) gunim.Intent) *widget.IconButton {
 		b := widget.NewIconButton(ic, tip)
 		b.KeepFocus, b.OnClick = true, do
@@ -105,7 +124,7 @@ func New(st State) *Screen {
 	s.filter.OnChange = func(_ string, u *gunim.UI) gunim.Intent { s.fill(u); return nil }
 	s.filter.Keys = func(e input.KeyPress, u *gunim.UI) bool {
 		if e.Key == input.KeyDown && !s.state.AsBoard {
-			u.Focus(s.list)
+			u.Focus(s.grid)
 			return true
 		}
 		return false
@@ -120,17 +139,45 @@ func New(st State) *Screen {
 	}
 	s.kinds.OnChange = func(i int, _ *gunim.UI) gunim.Intent { return s.choices[i] }
 	s.lanes.Placeholder = "Add a list"
-	s.lanes.OnPick = func(i int, _ *gunim.UI) gunim.Intent { return AddLane{s.offered[i]} }
+	s.lanes.OnPick = func(i int, _ *gunim.UI) gunim.Intent { return AddLane{s.project, s.offered[i]} }
 	add := button(icon.Plus, "Add list…", s.addLane)
 	s.onBoard = widget.NewFold(gap(widget.Row(s.kinds, add), 4), false)
 
-	s.list.Item = s.item
-	s.list.OnActivate = s.open
-	s.list.DoubleClick = true
+	s.grid = widget.NewDataGrid(widget.GridColumn{Title: "Issue", Width: 70, Fit: true}, widget.GridColumn{Title: "Title"},
+		widget.GridColumn{Title: "Labels", Width: 180}, widget.GridColumn{Title: "Assignees", Width: 150}, widget.GridColumn{Title: "Milestone", Width: 110},
+		widget.GridColumn{Title: "Author", Width: 120, Fit: true}, widget.GridColumn{Title: "Updated", Width: 90, Fit: true, End: true})
+	s.grid.Row, s.grid.OnActivate = s.row, s.activate
+	s.grid.OnClick = func(i int, u *gunim.UI) gunim.Intent {
+		if i >= 0 && i < len(s.rows) && s.rows[i].IID == 0 {
+			return s.activate(i, u)
+		}
+		return nil
+	}
+	s.grid.Copy = func(i int) string {
+		if i >= 0 && i < len(s.rows) {
+			return s.rows[i].URL
+		}
+		return ""
+	}
+	s.menu = widget.NewContextMenu(s.grid, nil)
+	s.menu.Prepare = func(at geom.Point, _ *gunim.UI) bool {
+		i := s.grid.RowAt(at)
+		if i < 0 || i >= len(s.rows) || s.rows[i].IID == 0 {
+			return false
+		}
+		s.offer(s.rows[i])
+		return true
+	}
+	s.menu.OnPick = func(i int, u *gunim.UI) gunim.Intent {
+		if i < len(s.acts) {
+			return s.acts[i](u)
+		}
+		return nil
+	}
 	nothing := widget.Column(s.empty)
 	nothing.Cross = widget.CrossCenter
 	s.blank = widget.NewFold(nothing, true)
-	over := widget.NewOverlay(s.list)
+	over := widget.NewOverlay(s.menu)
 	over.Add(s.blank, widget.AtCenter, geom.Point{})
 	s.listed = over
 	s.board = widget.NewScrollBars(s.strip)
@@ -139,37 +186,35 @@ func New(st State) *Screen {
 	s.failed.Color, s.failed.MaxLines, s.failed.Selectable = widget.FieldError, 3, true
 	s.failing = widget.NewFold(s.failed, false)
 
-	s.title.Face = widget.MediumFont
-	tools := widget.Row(button(icon.RefreshCw, kit.KeySync.Tip(), widget.Sends(Sync{})), kit.HelpButton(s.help))
-	back := button(icon.ArrowLeft, "Back to merge requests (Alt+Left)", widget.Sends(Back{}))
-	bar := widget.Row(back, s.title, s.status, s.asking, gap(tools, 2))
-	bar.Grow(s.status, 1)
-	bar.Cross = widget.CrossCenter
-	head := widget.NewBox(gap(bar, 12))
-	head.Padding = theme.Fixed(geom.Insets{Left: 8, Right: 12, Top: 8, Bottom: 8})
-	head.Fill, head.Edge, head.Sides = widget.PanelFill, widget.DividerInk, widget.EdgeBottom
-
-	filters := widget.Row(s.filter, s.mode, s.onBoard)
+	filters := widget.Row(s.filter, s.mode, s.onBoard, s.status, s.asking, button(icon.RefreshCw, kit.KeySync.Tip(), func(*gunim.UI) gunim.Intent { return Sync{s.project} }))
 	filters.Grow(s.filter, 1)
 	filters.Cross = widget.CrossCenter
-	body := widget.Column(gap(filters, 10), s.failing, s.pages)
-	body.Cross = widget.CrossStretch
-	body.Grow(s.pages, 1)
-	inner := widget.NewBox(gap(body, 10))
-	inner.Padding = theme.Fixed(geom.Insets{Left: 12, Right: 12, Top: 12, Bottom: 10})
-	layered := widget.NewOverlay(inner)
-	layered.Add(s.toasts, widget.AtBottomRight, geom.Pt(-16, -16))
-	all := gap(widget.Column(head, layered), 0)
-	all.Cross = widget.CrossStretch
-	all.Grow(layered, 1)
-	s.Page = kit.NewPage(all)
+	top := widget.Column(gap(filters, 10), s.failing)
+	top.Cross = widget.CrossStretch
+	bar := widget.NewBox(gap(top, 6))
+	bar.Padding = theme.Fixed(geom.Insets{Left: 10, Right: 10, Top: 8, Bottom: 8})
+	s.Pane = kit.NewPane(s.pages, bar, s.keys)
 	s.Set(st, nil)
 	return s
 }
 
+// Project is the project whose issues show.
+func (s *Screen) Project() string { return s.project }
+
+// Focus is what takes the keyboard as the tab shows.
+func (s *Screen) Focus() gunim.Node {
+	if s.state.AsBoard {
+		return s.filter
+	}
+	return s.grid
+}
+
+// FocusFilter puts the keyboard in the filter.
+func (s *Screen) FocusFilter(u *gunim.UI) { u.Focus(s.filter) }
+
 // shown is how the issues are shown now.
 func (s *Screen) shown() Show {
-	return Show{AsBoard: s.state.AsBoard, Kind: s.state.Kind, Board: s.state.Board}
+	return Show{Project: s.project, AsBoard: s.state.AsBoard, Kind: s.state.Kind, Board: s.state.Board}
 }
 
 // Set shows another state.
@@ -179,7 +224,6 @@ func (s *Screen) Set(st State, u *gunim.UI) {
 	for _, l := range st.Labels {
 		s.colour[l.Name] = l.Color
 	}
-	s.title.Text = "Issues in " + path.Base(st.Project)
 	s.choices = s.choices[:0]
 	var items []widget.MenuItem
 	at := 0
@@ -191,11 +235,11 @@ func (s *Screen) Set(st State, u *gunim.UI) {
 		if st.Kind == issues.Labels && (b.ID == st.Board || st.Board == 0 && len(s.choices) == 0) {
 			at = len(s.choices)
 		}
-		s.choices = append(s.choices, Show{AsBoard: true, Kind: issues.Labels, Board: b.ID})
+		s.choices = append(s.choices, Show{Project: s.project, AsBoard: true, Kind: issues.Labels, Board: b.ID})
 		items = append(items, widget.MenuItem{Label: name, Icon: icon.Kanban})
 	}
 	if len(st.Boards) == 0 {
-		s.choices = append(s.choices, Show{AsBoard: true, Kind: issues.Labels})
+		s.choices = append(s.choices, Show{Project: s.project, AsBoard: true, Kind: issues.Labels})
 		items = append(items, widget.MenuItem{Label: "By label", Icon: icon.Tags})
 	}
 	for _, k := range []struct {
@@ -206,7 +250,7 @@ func (s *Screen) Set(st State, u *gunim.UI) {
 		if st.Kind == k.kind {
 			at = len(s.choices)
 		}
-		s.choices = append(s.choices, Show{AsBoard: true, Kind: k.kind})
+		s.choices = append(s.choices, Show{Project: s.project, AsBoard: true, Kind: k.kind})
 		items = append(items, widget.MenuItem{Label: k.label, Icon: k.icon})
 	}
 	s.kinds.SetItems(items)
@@ -252,7 +296,7 @@ func (s *Screen) fits(is model.Issue) bool {
 	if len(words) == 0 {
 		return true
 	}
-	all := "#" + strconv.Itoa(is.IID) + " " + is.Title + " " + strings.Join(is.Labels, " ")
+	all := "#" + strconv.Itoa(is.IID) + " " + is.Title + " " + is.Author + " " + strings.Join(is.Labels, " ")
 	for _, p := range is.Assignees {
 		all += " " + p.Name + " " + p.Username
 	}
@@ -270,26 +314,21 @@ func (s *Screen) fits(is model.Issue) bool {
 
 // fill shows the issues that fit the filter.
 func (s *Screen) fill(u *gunim.UI) {
-	clear(s.rows)
-	var keys []widget.Key
+	s.rows = s.rows[:0]
 	for _, is := range s.state.Open {
 		if s.fits(is) {
-			k := widget.Key("i" + strconv.Itoa(is.IID))
-			s.rows[k] = is
-			keys = append(keys, k)
+			s.rows = append(s.rows, is)
 		}
 	}
-	var closed []widget.Key
+	var closed []model.Issue
 	for _, is := range s.state.Closed {
 		if s.fits(is) {
-			k := widget.Key("i" + strconv.Itoa(is.IID))
-			s.rows[k] = is
-			closed = append(closed, k)
+			closed = append(closed, is)
 		}
 	}
 	if len(closed) > 0 {
-		if keys = append(keys, "closed"); !s.shut {
-			keys = append(keys, closed...)
+		if s.rows = append(s.rows, model.Issue{Title: "Recently closed"}); !s.shut {
+			s.rows = append(s.rows, closed...)
 		}
 	}
 	switch {
@@ -300,10 +339,11 @@ func (s *Screen) fill(u *gunim.UI) {
 	default:
 		s.empty.Text = "No issues"
 	}
-	s.list.SetKeys(keys, held(s.list, u))
-	s.blank.SetOpen(len(keys) == 0, u)
-	if _, ok := s.list.Cursor(); !ok && len(keys) > 0 {
-		s.list.SetCursor(keys[0], nil)
+	in := held(s.grid, u)
+	s.grid.SetRows(len(s.rows), in)
+	s.blank.SetOpen(len(s.rows) == 0, in)
+	if s.grid.Selected() < 0 && len(s.rows) > 0 {
+		s.grid.SetSelected(0, in)
 	}
 	lanes := make([]issues.Lane, len(s.state.Lanes))
 	for i, l := range s.state.Lanes {
@@ -311,45 +351,91 @@ func (s *Screen) fill(u *gunim.UI) {
 		lanes[i].Issues = slices.DeleteFunc(slices.Clone(l.Issues), func(is model.Issue) bool { return !s.fits(is) })
 	}
 	s.strip.set(s, lanes, u)
+	if u != nil {
+		u.Invalidate()
+	}
 }
 
-func (s *Screen) item(k widget.Key) widget.TreeItem {
-	if k == "closed" {
-		return widget.TreeItem{Text: "Recently closed", Branch: true, Open: !s.shut, Face: widget.MediumFont, Icon: icon.CircleCheck}
+func (s *Screen) row(i int) (widget.GridRow, bool) {
+	if i < 0 || i >= len(s.rows) {
+		return widget.GridRow{}, false
 	}
-	is := s.rows[k]
-	it := widget.TreeItem{Text: "#" + strconv.Itoa(is.IID) + "  " + is.Title, Icon: icon.CircleDot}
+	is := s.rows[i]
+	if is.IID == 0 {
+		ic := icon.CircleCheck
+		if s.shut {
+			ic = icon.ChevronRight
+		}
+		return widget.GridRow{Span: true, Cells: [][]widget.GridSpan{{{Icon: ic, Text: is.Title, Face: widget.MediumFont}}}}, true
+	}
+	cells := make([][]widget.GridSpan, colUpdated+1)
+	ic, ink := icon.CircleDot, widget.SyntaxString
 	if is.State == "closed" {
-		it.Icon, it.Depth, it.Faint = icon.CircleCheck, 1, true
+		ic, ink = icon.CircleCheck, widget.Accent
 	}
-	var about []string
-	if len(is.Labels) > 0 {
-		about = append(about, strings.Join(is.Labels, ", "))
+	cells[colIID] = []widget.GridSpan{{Icon: ic, Ink: ink, Text: "#" + strconv.Itoa(is.IID)}}
+	cells[colTitle] = []widget.GridSpan{{Text: is.Title}}
+	for n, name := range is.Labels {
+		sp := widget.GridSpan{Text: name}
+		if c, ok := hex(s.colour[name]); ok {
+			sp.Ink = theme.Fixed(c)
+		}
+		if n > 0 {
+			cells[colLabels] = append(cells[colLabels], widget.GridSpan{Text: ", ", Faint: true})
+		}
+		cells[colLabels] = append(cells[colLabels], sp)
 	}
+	var who []string
 	for _, p := range is.Assignees {
-		about = append(about, p.Name)
+		who = append(who, p.Name)
 	}
+	cells[colAssignees] = []widget.GridSpan{{Text: strings.Join(who, ", ")}}
 	if is.Milestone != nil {
-		about = append(about, is.Milestone.Title)
+		cells[colMilestone] = []widget.GridSpan{{Text: is.Milestone.Title, Faint: true}}
 	}
-	it.Detail = strings.Join(about, " · ")
-	return it
+	cells[colAuthor] = []widget.GridSpan{{Text: is.Author, Faint: true}}
+	if !is.Updated.IsZero() {
+		cells[colUpdated] = []widget.GridSpan{{Text: kit.Ago(s.state.Now.Sub(is.Updated)), Faint: true}}
+	}
+	return widget.GridRow{Cells: cells, Dim: is.State == "closed"}, true
 }
 
-// open opens an issue in GitLab, or folds the closed ones.
-func (s *Screen) open(k widget.Key, u *gunim.UI) gunim.Intent {
-	if k == "closed" {
+// activate opens an issue, or folds the closed ones.
+func (s *Screen) activate(i int, u *gunim.UI) gunim.Intent {
+	if i < 0 || i >= len(s.rows) {
+		return nil
+	}
+	if s.rows[i].IID == 0 {
 		s.shut = !s.shut
 		s.fill(u)
 		return nil
 	}
-	if is, ok := s.rows[k]; ok {
-		return kit.Link{URL: is.URL}
-	}
+	s.open(s.rows[i], u)
 	return nil
 }
 
-// laneTitle is the title of a lane.
+func (s *Screen) open(is model.Issue, u *gunim.UI) {
+	if s.Open != nil {
+		s.Open(is, u)
+	}
+}
+
+// offer sets the menu's items for an issue.
+func (s *Screen) offer(is model.Issue) {
+	s.acts = []func(u *gunim.UI) gunim.Intent{
+		func(u *gunim.UI) gunim.Intent { s.open(is, u); return nil },
+		func(*gunim.UI) gunim.Intent { return kit.Link{URL: is.URL, Sure: true} },
+		func(u *gunim.UI) gunim.Intent { u.SetClipboard(is.URL); return nil },
+		func(u *gunim.UI) gunim.Intent {
+			u.SetClipboard("#" + strconv.Itoa(is.IID) + " " + is.Title)
+			return nil
+		},
+	}
+	s.menu.SetItems([]widget.MenuItem{{Label: "Open", Icon: icon.CircleDot, Hint: "Enter"}, {Label: "Open in GitLab", Icon: icon.ExternalLink},
+		{Label: "Copy link", Icon: icon.Link, Hint: "Ctrl+C"}, {Label: "Copy number and title", Icon: icon.Copy}})
+}
+
+// laneTitle is the title of a list.
 func (s *Screen) laneTitle(key string) string {
 	for _, l := range s.state.Lanes {
 		if l.Key == key {
@@ -359,7 +445,7 @@ func (s *Screen) laneTitle(key string) string {
 	return ""
 }
 
-// moved is a card let go over a lane, at the index-th place of those shown there, which the filter may have left out
+// moved is a card let go over a list, at the index-th place of those shown there, which the filter may have left out
 // some of.
 func (s *Screen) moved(c carried, to string, index int) gunim.Intent {
 	i := slices.IndexFunc(s.state.Lanes, func(l issues.Lane) bool { return l.Key == to })
@@ -380,10 +466,10 @@ func (s *Screen) moved(c carried, to string, index int) gunim.Intent {
 	default:
 		index = 0
 	}
-	return Move{IID: c.IID, From: c.From, To: to, Index: index}
+	return Move{Project: s.project, IID: c.IID, From: c.From, To: to, Index: index}
 }
 
-// addLane offers the lanes that the board hasn't got.
+// addLane offers the lists that the board hasn't got.
 func (s *Screen) addLane(u *gunim.UI) gunim.Intent {
 	there := map[string]bool{}
 	for _, l := range s.state.Lanes {
@@ -416,35 +502,29 @@ func (s *Screen) addLane(u *gunim.UI) gunim.Intent {
 		s.lanes.Status = "All available lists are already on the board"
 	}
 	at, _ := u.Bounds(s)
-	s.lanes.Open(s, geom.Rc(0, 90, at.Size().W, 0), u)
+	s.lanes.Open(s, geom.Rc(0, 40, at.Size().W, 0), u)
 	s.lanes.SetItems(items, u)
 	return nil
 }
 
-// KeyFirst implements [gunim.KeyFirst].
-func (s *Screen) KeyFirst(e input.KeyPress, u *gunim.UI) bool {
+// keys are the tab's own: F5 asks GitLab again.
+func (s *Screen) keys(e input.KeyPress, u *gunim.UI) bool {
 	switch {
-	case e.Key == input.KeyF5:
-		u.Send(s, Sync{})
-	case e.Key == input.KeyF1:
-		s.help(u)
-	case e.Key == input.KeyLeft && e.Mods == input.ModAlt:
-		u.Send(s, Back{})
+	case e.Key == input.KeyF5 && e.Mods == 0:
+		u.Send(s, Sync{s.project})
+	case e.Key == input.KeyF && e.Mods == input.ModControl:
+		u.Focus(s.filter)
 	default:
 		return false
 	}
 	return true
 }
 
-func (s *Screen) help(u *gunim.UI) { s.Help(s, kit.Issues, u) }
-
 // Handle implements [gunim.Handler]: what is typed where nothing takes it.
 func (s *Screen) Handle(e input.Event, u *gunim.UI) bool {
 	switch kit.Types(e) {
 	case "/":
 		u.Focus(s.filter)
-	case "?":
-		s.help(u)
 	case "b":
 		s.mode.SetSelected(1-s.mode.Selected(), u)
 		u.Send(s, s.mode.OnChange(s.mode.Selected(), u))
@@ -454,23 +534,5 @@ func (s *Screen) Handle(e input.Event, u *gunim.UI) bool {
 	return true
 }
 
-// CatchKey implements [gunim.KeyCatcher], for when nothing has the keyboard.
-func (s *Screen) CatchKey(e input.Event, u *gunim.UI) bool {
-	k, ok := e.(input.KeyPress)
-	return ok && s.KeyFirst(k, u) || s.Handle(e, u)
-}
-
-// Register makes the screen known to a window under the name issues.
-func Register(w *gunim.Window) {
-	const name = "issues"
-	first := true
-	gunim.RegisterView(w, name, func(st State) *Screen { first = true; return New(st) }, func(s *Screen, st State, u *gunim.UI) {
-		if first {
-			first = false
-			u.SetTitle("granska")
-			u.FocusFirstLaidOut(s.filter)
-		}
-		s.Set(st, u)
-	})
-	gunim.RegisterPatch(w, name, func(s *Screen, t kit.Told, u *gunim.UI) { kit.Tell(s.toasts, t, u) })
-}
+// Title is the name of a project's issues tab.
+func Title(project string) string { return "Issues · " + path.Base(project) }

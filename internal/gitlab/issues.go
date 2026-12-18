@@ -62,6 +62,17 @@ func (c *Client) Issues(ctx context.Context, project int, query url.Values, most
 	return pages[Issue](ctx, c, fmt.Sprintf("projects/%d/issues", project), query, most)
 }
 
+// OneIssue is an issue, by its number in the project.
+func (c *Client) OneIssue(ctx context.Context, project, iid int) (Issue, error) {
+	var is Issue
+	return is, c.get(ctx, fmt.Sprintf("projects/%d/issues/%d", project, iid), nil, &is)
+}
+
+// IssueNotes are an issue's comments, the oldest first.
+func (c *Client) IssueNotes(ctx context.Context, project, iid int) ([]Note, error) {
+	return pages[Note](ctx, c, fmt.Sprintf("projects/%d/issues/%d/notes", project, iid), url.Values{"sort": {"asc"}, "order_by": {"created_at"}}, 1000)
+}
+
 // Boards are a project's issue boards.
 func (c *Client) Boards(ctx context.Context, project int) ([]Board, error) {
 	return pages[Board](ctx, c, fmt.Sprintf("projects/%d/boards", project), nil, 100)

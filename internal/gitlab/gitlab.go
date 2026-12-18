@@ -262,19 +262,24 @@ type Project struct {
 
 // MR is a merge request.
 type MR struct {
-	IID      int        `json:"iid"`
-	Title    string     `json:"title"`
-	State    string     `json:"state"`
-	Author   User       `json:"author"`
-	Draft    bool       `json:"draft"`
-	Updated  time.Time  `json:"updated_at"`
-	About    string     `json:"description"`
-	Source   string     `json:"source_branch"`
-	Target   string     `json:"target_branch"`
-	URL      string     `json:"web_url"`
-	MergedAt *time.Time `json:"merged_at"`
-	SHA      string     `json:"sha"` // the head
-	Refs     struct {
+	IID       int        `json:"iid"`
+	Title     string     `json:"title"`
+	State     string     `json:"state"`
+	Author    User       `json:"author"`
+	Draft     bool       `json:"draft"`
+	Updated   time.Time  `json:"updated_at"`
+	About     string     `json:"description"`
+	Source    string     `json:"source_branch"`
+	Target    string     `json:"target_branch"`
+	URL       string     `json:"web_url"`
+	MergedAt  *time.Time `json:"merged_at"`
+	Created   time.Time  `json:"created_at"`
+	SHA       string     `json:"sha"` // the head
+	Labels    []string   `json:"labels"`
+	Comments  int        `json:"user_notes_count"`
+	Reviewers []User     `json:"reviewers"`
+	Conflicts bool       `json:"has_conflicts"`
+	Refs      struct {
 		Base  string `json:"base_sha"`
 		Start string `json:"start_sha"`
 		Head  string `json:"head_sha"`

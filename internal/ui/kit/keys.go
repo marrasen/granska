@@ -29,7 +29,6 @@ const (
 	Start  Screen = "start"
 	List   Screen = "list"
 	Review Screen = "review"
-	Issues Screen = "issues"
 )
 
 // keys are all there are, by where they work.
@@ -38,18 +37,28 @@ var keys = []struct {
 	on    Screen // or "" for every one
 	keys  []Key
 }{
-	{"Merge request list", List, []Key{
-		{"Up or Down", "Move through the list"},
-		{"Enter", "Open the merge request (or click it)"},
+	{"Projects", List, []Key{
+		{"Double-click", "Open the project's merge requests, recent activity and issues in tabs"},
+		{"Right-click", "Open one of them, or stop following the project"},
+	}},
+	{"Merge requests and recent activity", List, []Key{
+		{"Up or Down", "Move through the table"},
+		{"Enter", "Open the merge request in a window of its own (or double-click it)"},
+		{"Right-click", "Open in GitLab, copy the link or branch name, or hide merged ones"},
+		{"Ctrl+C", "Copy the link of the selected rows"},
 		{"/", "Filter, or paste a merge request URL"},
 		KeySync,
 	}},
-	{"Issues", Issues, []Key{
-		{"Enter", "Open the selected issue in GitLab (or click a card)"},
+	{"Issues", List, []Key{
+		{"Enter", "Open the selected issue in a tab (or double-click it or its card)"},
 		{"/", "Filter issues"},
 		{"b", "Switch between board and list"},
-		{"Alt+Left", "Back to merge requests"},
-		KeySync,
+	}},
+	{"Tabs", List, []Key{
+		{"Ctrl+W", "Close tab"},
+		{"Ctrl+Page Up", "Previous tab"},
+		{"Ctrl+Page Down", "Next tab"},
+		{"Drag a tab", "Move it beside another, or out of the window to open it in a new window"},
 	}},
 	{"Reviewing", Review, []Key{
 		{"n", "Next change"},

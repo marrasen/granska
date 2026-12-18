@@ -9,7 +9,6 @@ import (
 
 	"github.com/marrasen/granska/internal/flow/issues"
 	"github.com/marrasen/granska/internal/model"
-	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/anim"
 	"github.com/marrasen/gunim/geom"
@@ -206,7 +205,7 @@ func newLane(sc *Screen, key string) *lane {
 			hide.Tooltip = "Remove this list from the board, also in GitLab. The label is kept"
 		}
 		hide.KeepFocus = true
-		hide.OnClick = func(*gunim.UI) gunim.Intent { return HideLane{key} }
+		hide.OnClick = func(*gunim.UI) gunim.Intent { return HideLane{l.sc.project, key} }
 		parts = append(parts, hide)
 	}
 	head := widget.Row(parts...)
@@ -319,7 +318,7 @@ func (l *lane) drop(d input.Drop, u *gunim.UI) gunim.Intent {
 	return l.sc.moved(c, l.key, index)
 }
 
-// card shows an issue. A click opens it in GitLab, and a drag moves it.
+// card shows an issue. A double click opens it, and a drag moves it.
 func (s *Screen) card(is model.Issue, lane string, drags bool) gunim.Node {
 	title := widget.NewLabel(is.Title)
 	title.MaxLines = 3
@@ -360,20 +359,27 @@ func (s *Screen) card(is model.Issue, lane string, drags bool) gunim.Node {
 	d.Ghost = func() gunim.Node {
 		return widget.NewDragGhost(widget.NewSized(s.card(is, lane, false), laneWide-16, 0), d.press)
 	}
-	d.OnClick = func(*gunim.UI) gunim.Intent { return kit.Link{URL: is.URL} }
+	d.OnClick = func(u *gunim.UI) gunim.Intent {
+		if d.clicks >= 2 {
+			s.open(is, u)
+		}
+		return nil
+	}
 	return d
 }
 
-// dragged is a card that may be dragged, which knows where it was taken hold of, for its picture to be held there.
+// dragged is a card that may be dragged, which knows where it was taken hold of, for its picture to be held there, and
+// whether that was the second click of two.
 type dragged struct {
 	*widget.Draggable
-	press geom.Point
+	press  geom.Point
+	clicks int
 }
 
 // Handle implements [gunim.Handler].
 func (d *dragged) Handle(e input.Event, u *gunim.UI) bool {
 	if p, ok := e.(input.PointerDown); ok {
-		d.press = p.Pos
+		d.press, d.clicks = p.Pos, p.Clicks
 	}
 	return d.Draggable.Handle(e, u)
 }

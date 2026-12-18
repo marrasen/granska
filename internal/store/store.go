@@ -108,6 +108,12 @@ func (s Store) SetHome(server string, v any) error { return s.write(homeOf(serve
 
 func homeOf(server string) string { return "home-" + url.QueryEscape(server) + ".json" }
 
+// Desk reads how the tabs of the main window were arranged into v, and SetDesk keeps it.
+func (s Store) Desk(v any) error { return s.read("desk.json", v) }
+
+// SetDesk is told of with [Store.Desk].
+func (s Store) SetDesk(v any) error { return s.write("desk.json", v) }
+
 // Board reads how the issues of a project are shown into v, and SetBoard keeps it.
 func (s Store) Board(server, project string, v any) error { return s.read(boardOf(server, project), v) }
 

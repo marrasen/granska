@@ -1,0 +1,449 @@
+package shell
+
+import (
+	"encoding/json"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/marrasen/granska/internal/model"
+	homeui "github.com/marrasen/granska/internal/ui/home"
+	issuesui "github.com/marrasen/granska/internal/ui/issues"
+	"github.com/marrasen/granska/internal/ui/kit"
+	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/geom"
+	"github.com/marrasen/gunim/icon"
+	"github.com/marrasen/gunim/input"
+	"github.com/marrasen/gunim/theme"
+	"github.com/marrasen/gunim/widget"
+	"github.com/marrasen/gunim/widget/dock"
+)
+
+// The desk's tabs are the projects and, for a project or with no project for all, one of these, as "mrs:group/app".
+// An issue's is "issue:group/app#12".
+const (
+	ProjectsTab = "projects"
+	issueTab    = "issue"
+)
+
+// Tab is the name of a project's tab of a kind: [homeui.TabRequests], [homeui.TabActivity] or [homeui.TabIssues].
+func Tab(what, project string) string { return what + ":" + project }
+
+// IssueTab is the name of an issue's tab.
+func IssueTab(project string, iid int) string {
+	return issueTab + ":" + project + "#" + strconv.Itoa(iid)
+}
+
+// ParseTab reads a tab's name: its kind, project and, for an issue, the issue's number.
+func ParseTab(id string) (what, project string, iid int) {
+	what, project, _ = strings.Cut(id, ":")
+	if what == issueTab {
+		i := strings.LastIndexByte(project, '#')
+		if i < 0 {
+			return "", "", 0
+		}
+		iid, _ = strconv.Atoi(project[i+1:])
+		project = project[:i]
+	}
+	return what, project, iid
+}
+
+// Known reports whether the desk can show a tab, as for a layout kept from before.
+func Known(id string) bool {
+	what, project, iid := ParseTab(id)
+	switch what {
+	case ProjectsTab:
+		return true
+	case homeui.TabRequests, homeui.TabActivity:
+		return true
+	case homeui.TabIssues:
+		return project != ""
+	case issueTab:
+		return project != "" && iid > 0
+	}
+	return false
+}
+
+// DeskLayout is the layout the desk opens with the first time: the projects at the left, and the merge requests to
+// review in all of them.
+func DeskLayout() dock.Layout {
+	l := dock.NewLayout(true, ProjectsTab, Tab(homeui.TabRequests, ""))
+	l.Move(Tab(homeui.TabRequests, ""), dock.Target{At: ProjectsTab, Side: dock.Right})
+	if p := l.Parent(l.GroupOf(ProjectsTab).ID); p != nil {
+		l.SetShare(p.ID, left)
+	}
+	l.Show(Tab(homeui.TabRequests, ""))
+	return l
+}
+
+// DeskState is what a window of the desk shows.
+type DeskState struct {
+	Home   homeui.State
+	Layout dock.Layout
+}
+
+// What the desk asks of the application, besides what its tabs and the dock ask.
+type (
+	// OpenTab opens a tab, or brings it to the front, in window Win, by the tab Near, which the keys were in last.
+	OpenTab struct {
+		ID   string
+		Win  int
+		Near string
+	}
+	// Board is a project's issues as they are now, for its tab.
+	Board struct {
+		Project string
+		State   issuesui.State
+	}
+)
+
+// Desk is what the main window shows once there is a token, and the windows that its tabs are dragged out to.
+type Desk struct {
+	kit.Page
+	win     int
+	state   homeui.State
+	layout  dock.Layout
+	shown   string // the layout as it was set last
+	want    string // a tab to put the keys in once it shows
+	dock    *dock.Dock
+	panes   map[string]gunim.Node
+	boards  map[string]issuesui.State
+	threads map[string]issuesui.Thread
+	seen    map[string]model.Issue // the issues that tabs were opened for, by their tabs
+
+	projects *homeui.Projects
+	status   *widget.Label
+	asking   *kit.Doing
+	failing  *widget.Fold
+	failed   *widget.Label
+	toasts   *widget.Toasts
+	choices  *widget.Palette
+	offered  []model.Project
+}
+
+// focusing is a tab that says what to put the keys in.
+type focusing interface{ Focus() gunim.Node }
+
+// filtering is a tab with a filter.
+type filtering interface{ FocusFilter(u *gunim.UI) }
+
+// NewDesk makes the desk of window win, 0 being the main window.
+func NewDesk(win int, st DeskState) *Desk {
+	d := &Desk{win: win, dock: dock.NewDock(win), panes: map[string]gunim.Node{}, boards: map[string]issuesui.State{}, threads: map[string]issuesui.Thread{},
+		seen: map[string]model.Issue{}, projects: homeui.NewProjects(), status: widget.NewLabel(""), asking: kit.NewDoing(false), failed: widget.NewLabel(""),
+		toasts: widget.NewToasts(), choices: widget.NewPalette()}
+	d.status.Color, d.status.MaxLines = widget.Placeholder, 1
+	d.failed.Color, d.failed.MaxLines, d.failed.Selectable = widget.FieldError, 4, true
+	d.failing = widget.NewFold(d.failed, false)
+	d.projects.Open = func(project, what string, u *gunim.UI) { d.open(Tab(what, project), u) }
+	d.choices.Placeholder = "Search projects to follow"
+	d.choices.OnPick = func(i int, _ *gunim.UI) gunim.Intent { return homeui.Add{Project: d.offered[i]} }
+
+	d.dock.Content, d.dock.Face, d.dock.Keys = d.pane, d.face, true
+	d.dock.OnChange = func(c dock.Change, u *gunim.UI) gunim.Intent {
+		switch c := c.(type) {
+		case dock.Show:
+			d.focus(c.ID, u)
+		case dock.Detach:
+			if n := d.layout.Node(c.ID); n != nil && slices.Contains(n.Items(), ProjectsTab) {
+				d.dock.SetLayout(d.layout, u) // the projects stay in the main window
+				return nil
+			}
+		}
+		return c
+	}
+	button := func(ic *icon.Icon, tip string, do func(u *gunim.UI) gunim.Intent) *widget.IconButton {
+		b := widget.NewIconButton(ic, tip)
+		b.KeepFocus, b.OnClick = true, do
+		return b
+	}
+	tools := widget.Row(button(icon.Plus, "Follow a project…", func(u *gunim.UI) gunim.Intent { d.choose(u); return nil }),
+		button(icon.RefreshCw, kit.KeySync.Tip(), widget.Sends(homeui.Sync{})), button(icon.Settings, "Settings (server, token and folder)", widget.Sends(homeui.Settings{})),
+		kit.HelpButton(d.help))
+	tools.Gap = theme.Fixed[float32](2)
+	title := widget.NewLabel("granska")
+	title.Face = widget.MediumFont
+	bar := widget.Row(title, d.status, d.asking, tools)
+	bar.Grow(d.status, 1)
+	bar.Gap, bar.Cross = theme.Fixed[float32](12), widget.CrossCenter
+	head := widget.NewBox(widget.Column(bar, d.failing))
+	head.Padding = theme.Fixed(geom.Insets{Left: 16, Right: 12, Top: 6, Bottom: 6})
+	head.Fill, head.Edge, head.Sides = widget.PanelFill, widget.DividerInk, widget.EdgeBottom
+	ground := widget.NewBox(d.dock)
+	ground.Padding = theme.Fixed(geom.Insets{Left: 6, Right: 6, Top: 6, Bottom: 6})
+	over := widget.NewOverlay(ground)
+	over.Add(d.toasts, widget.AtBottomRight, geom.Pt(-16, -16))
+	all := widget.Column(head, over)
+	all.Cross, all.Gap = widget.CrossStretch, theme.Fixed[float32](0)
+	all.Grow(over, 1)
+	d.Page = kit.NewPage(all)
+	d.Set(st, nil)
+	return d
+}
+
+// Set shows another state.
+func (d *Desk) Set(st DeskState, u *gunim.UI) {
+	d.state = st.Home
+	if now := marshal(st.Layout); now != d.shown {
+		d.shown, d.layout = now, st.Layout
+		d.dock.SetLayout(st.Layout, u)
+		mine := map[string]bool{}
+		for _, id := range st.Layout.Items() {
+			if w, ok := st.Layout.Where(id); ok && w == d.win {
+				mine[id] = true
+			}
+		}
+		for id := range d.panes {
+			if !mine[id] {
+				delete(d.panes, id)
+			}
+		}
+		if d.want != "" && mine[d.want] {
+			d.focus(d.want, u)
+			d.want = ""
+		}
+	}
+	h := st.Home
+	switch {
+	case !h.Synced.IsZero():
+		d.status.Text = "Updated " + kit.Ago(h.Now.Sub(h.Synced))
+	case len(h.Projects) > 0:
+		d.status.Text = "Not updated yet"
+	}
+	asking := ""
+	if h.Syncing {
+		asking = "Updating"
+	}
+	d.asking.Set(asking, u)
+	var failed []string
+	for _, p := range h.Projects {
+		if p.Failed != "" {
+			failed = append(failed, "Couldn't load "+p.Path+", so the lists may be incomplete. "+kit.Shorten(p.Failed, 250))
+		}
+		if p.Silent != "" {
+			failed = append(failed, "Couldn't load recent activity in "+p.Path+". "+kit.Shorten(p.Silent, 250))
+		}
+	}
+	if d.failing.SetOpen(len(failed) > 0, u); len(failed) > 0 {
+		d.failed.Text = strings.Join(failed, "\n")
+	}
+	d.projects.Set(h, u)
+	for _, n := range d.panes {
+		switch n := n.(type) {
+		case *homeui.Requests:
+			n.Set(h, u)
+		case *homeui.Activity:
+			n.Set(h, u)
+		}
+	}
+	if u != nil {
+		u.Invalidate()
+	}
+}
+
+// open opens a tab, or brings it to the front.
+func (d *Desk) open(id string, u *gunim.UI) {
+	d.want = id
+	if d.layout.Node(id) != nil {
+		if w, ok := d.layout.Where(id); ok && w == d.win {
+			d.dock.SetActive(id, u)
+			d.focus(id, u)
+			d.want = ""
+		}
+	}
+	u.Send(d, OpenTab{ID: id, Win: d.win, Near: d.dock.Active()})
+}
+
+// focus puts the keys in a tab.
+func (d *Desk) focus(id string, u *gunim.UI) {
+	n := d.pane(id)
+	if f, ok := n.(focusing); ok {
+		n = f.Focus()
+	}
+	if !u.HasFocus(n) {
+		u.FocusFirstLaidOut(n)
+	}
+}
+
+// pane is the node of a tab, made as it is first asked for.
+func (d *Desk) pane(id string) gunim.Node {
+	if id == ProjectsTab {
+		return d.projects
+	}
+	if n := d.panes[id]; n != nil {
+		return n
+	}
+	what, project, iid := ParseTab(id)
+	var n gunim.Node
+	switch what {
+	case homeui.TabRequests:
+		r := homeui.NewRequests(project)
+		r.Tell = d.tell
+		r.Set(d.state, nil)
+		n = r
+	case homeui.TabActivity:
+		a := homeui.NewActivity(project)
+		a.Set(d.state, nil)
+		n = a
+	case homeui.TabIssues:
+		st, ok := d.boards[project]
+		if !ok {
+			st.Project, st.Syncing = project, true
+		}
+		s := issuesui.New(project, st)
+		s.Open = func(is model.Issue, u *gunim.UI) {
+			d.seen[IssueTab(project, is.IID)] = is
+			d.open(IssueTab(project, is.IID), u)
+		}
+		n = s
+	case issueTab:
+		is, ok := d.seen[id]
+		if !ok {
+			is = model.Issue{IID: iid}
+		}
+		v := issuesui.NewDetail(project, is)
+		if t, ok := d.threads[id]; ok {
+			v.Set(t, nil)
+		}
+		n = v
+	default:
+		n = widget.NewLabel("")
+	}
+	d.panes[id] = n
+	return n
+}
+
+// face is how a tab looks.
+func (d *Desk) face(n *dock.Node) dock.Face {
+	if n.ID == ProjectsTab {
+		return dock.Face{Title: "Projects", Icon: icon.FolderTree}
+	}
+	what, project, iid := ParseTab(n.ID)
+	name := path.Base(project)
+	switch what {
+	case homeui.TabRequests:
+		if project == "" {
+			return dock.Face{Title: "To review", Icon: icon.Inbox, Closable: true}
+		}
+		return dock.Face{Title: name, More: "merge requests", Icon: icon.GitPullRequest, Closable: true}
+	case homeui.TabActivity:
+		if project == "" {
+			return dock.Face{Title: "Recent activity", Icon: icon.History, Closable: true}
+		}
+		return dock.Face{Title: name, More: "activity", Icon: icon.History, Closable: true}
+	case homeui.TabIssues:
+		return dock.Face{Title: name, More: "issues", Icon: icon.Kanban, Closable: true}
+	case issueTab:
+		f := dock.Face{Title: "#" + strconv.Itoa(iid), More: name, Icon: icon.CircleDot, Closable: true}
+		if is, ok := d.seen[n.ID]; ok && is.Title != "" {
+			f.Title += " " + kit.Shorten(is.Title, 30)
+		}
+		if t, ok := d.threads[n.ID]; ok && t.Issue.Title != "" {
+			f.Title = "#" + strconv.Itoa(iid) + " " + kit.Shorten(t.Issue.Title, 30)
+		}
+		return f
+	}
+	return dock.Face{Title: n.ID, Closable: true}
+}
+
+func (d *Desk) tell(t kit.Told, u *gunim.UI) { kit.Tell(d.toasts, t, u) }
+
+func (d *Desk) help(u *gunim.UI) { d.Help(d, kit.List, u) }
+
+// choose offers the projects there are to follow.
+func (d *Desk) choose(u *gunim.UI) {
+	d.choices.Items, d.offered, d.choices.Status = nil, nil, "Loading projects"
+	at, _ := u.Bounds(d)
+	d.choices.Open(d, geom.Rc(0, 60, at.Size().W, 0), u)
+	u.Send(d, homeui.Choose{})
+}
+
+func (d *Desk) offer(c homeui.Choices, u *gunim.UI) {
+	d.offered = c.List
+	items := make([]widget.PaletteItem, len(c.List))
+	for i, p := range c.List {
+		items[i] = widget.PaletteItem{Title: path.Base(p.Path), Also: []string{p.Path}, Detail: path.Dir(p.Path), Icon: icon.Folder, Key: widget.Key(p.Path)}
+	}
+	d.choices.SetItems(items, u)
+	d.choices.SetQuery(d.choices.Query(), u)
+	d.choices.SetStatus(c.Failed, u)
+}
+
+// keys are the desk's own.
+func (d *Desk) keys(e input.KeyPress, u *gunim.UI) bool {
+	ctrl := e.Mods == input.ModControl
+	switch {
+	case e.Key == input.KeyF5 && e.Mods == 0:
+		u.Send(d, homeui.Sync{})
+	case e.Key == input.KeyF1 && e.Mods == 0:
+		d.help(u)
+	case ctrl && (e.Key == input.KeyW || e.Key == input.KeyF4):
+		if id := d.dock.Active(); id != "" && id != ProjectsTab {
+			u.Send(d, dock.Close{ID: id})
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+// KeyFirst implements [gunim.KeyFirst].
+func (d *Desk) KeyFirst(e input.KeyPress, u *gunim.UI) bool { return d.keys(e, u) }
+
+// Handle implements [gunim.Handler]: what is typed where nothing takes it.
+func (d *Desk) Handle(e input.Event, u *gunim.UI) bool {
+	switch kit.Types(e) {
+	case "/":
+		if f, ok := d.pane(d.dock.Active()).(filtering); ok {
+			f.FocusFilter(u)
+		}
+	case "?":
+		d.help(u)
+	default:
+		return false
+	}
+	return true
+}
+
+// CatchKey implements [gunim.KeyCatcher], for when nothing has the keyboard.
+func (d *Desk) CatchKey(e input.Event, u *gunim.UI) bool {
+	k, ok := e.(input.KeyPress)
+	return ok && d.keys(k, u) || d.Handle(e, u)
+}
+
+// RegisterDesk makes the desk of window win known to it under the name desk.
+func RegisterDesk(w *gunim.Window, win int) {
+	const name = "desk"
+	first := true
+	gunim.RegisterView(w, name, func(st DeskState) *Desk { first = true; return NewDesk(win, st) }, func(d *Desk, st DeskState, u *gunim.UI) {
+		if first {
+			first = false
+			u.SetTitle("granska")
+			d.dock.Refresh(u)
+			if id := d.dock.Active(); id != "" {
+				d.focus(id, u)
+			}
+		}
+		d.Set(st, u)
+	})
+	gunim.RegisterPatch(w, name, (*Desk).offer)
+	gunim.RegisterPatch(w, name, (*Desk).tell)
+	gunim.RegisterPatch(w, name, func(d *Desk, b Board, u *gunim.UI) {
+		d.boards[b.Project] = b.State
+		if s, ok := d.panes[Tab(homeui.TabIssues, b.Project)].(*issuesui.Screen); ok {
+			s.Set(b.State, kit.In(s, u))
+		}
+	})
+	gunim.RegisterPatch(w, name, func(d *Desk, t issuesui.Thread, u *gunim.UI) {
+		id := IssueTab(t.Project, t.IID)
+		d.threads[id] = t
+		if v, ok := d.panes[id].(*issuesui.Detail); ok {
+			v.Set(t, u)
+		}
+		d.dock.Refresh(u)
+	})
+}
+
+// MarshalDesk is a layout as the application keeps it.
+func MarshalDesk(l dock.Layout) json.RawMessage { return json.RawMessage(marshal(l)) }

@@ -22,6 +22,12 @@ type MR struct {
 	Draft   bool
 	Updated time.Time
 	Merged  time.Time // or zero
+	Created time.Time
+	// What the list of merge requests shows besides. A single one asked for has them too.
+	Labels    []string
+	Comments  int
+	Reviewers []string
+	Conflicts bool
 }
 
 // Project is a project on the server.

@@ -1,4 +1,4 @@
-// Package board connects the screen of a project's issues to GitLab, and keeps it up to date while it shows.
+// Package board connects the tab of a project's issues to GitLab, and keeps it up to date while it shows.
 package board
 
 import (
@@ -24,20 +24,20 @@ import (
 // every is how often GitLab is asked again while the issues show, for what others moved.
 const every = 30 * time.Second
 
-// Board is the screen of a project's issues while it shows.
+// Board is the work behind a project's issues while a tab shows them.
 type Board struct {
-	flow   *issues.Flow
-	client gunim.Client
-	id     gunim.ID
-	ctx    context.Context // ends with the screen
-	stop   context.CancelFunc
-	kick   chan struct{} // asks for GitLab to be asked at once
-	jobs   chan job      // the changes for GitLab, one at a time and in turn
+	flow *issues.Flow
+	show func(issuesui.State)
+	say  func(kit.Told)
+	ctx  context.Context // ends with the tab
+	stop context.CancelFunc
+	kick chan struct{} // asks for GitLab to be asked at once
+	jobs chan job      // the changes for GitLab, one at a time and in turn
 
 	mu sync.Mutex // one state at a time to the screen, so an old one never comes after a new
 }
 
-// New makes the work behind the screen of a project's issues. It is shown with [Board.State] and then started.
+// New makes the work behind a project's issues. It is started with [Board.Start].
 func New(c *gitlab.Client, server string, p model.Project, keep store.Store) (*Board, error) {
 	f, err := issues.New(p.Path, &world{c: c, id: p.ID}, keeper{keep, server, p.Path}, time.Now)
 	if err != nil {
@@ -49,10 +49,11 @@ func New(c *gitlab.Client, server string, p model.Project, keep store.Store) (*B
 // State is what the screen shows now.
 func (b *Board) State() issuesui.State { return issuesui.State{View: b.flow.View(), Now: time.Now()} }
 
-// Start keeps the screen of id up to date, until Stop.
-func (b *Board) Start(ctx context.Context, client gunim.Client, id gunim.ID) {
+// Start keeps what show shows up to date, and has say tell what went wrong, until Stop. They are called from other
+// goroutines, one at a time.
+func (b *Board) Start(ctx context.Context, show func(issuesui.State), say func(kit.Told)) {
 	b.ctx, b.stop = context.WithCancel(ctx)
-	b.client, b.id = client, id
+	b.show, b.say = show, say
 	go b.poll(b.ctx)
 	go b.work(b.ctx)
 }
@@ -100,6 +101,9 @@ func (b *Board) kickOff() {
 	}
 }
 
+// Again shows the state once more, as for a window that has just opened.
+func (b *Board) Again() { b.push() }
+
 // Stop ends the asking.
 func (b *Board) Stop() { b.stop() }
 
@@ -143,18 +147,20 @@ func tooOften(err error) time.Duration {
 func (b *Board) push() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_ = b.client.Update(b.id, b.State())
+	b.show(b.State())
 }
 
-// tell shows a notice over the screen.
+// tell shows a notice.
 func (b *Board) tell(title string, err error) {
-	if b.ctx.Err() != nil { // another screen may show by now
+	if b.ctx.Err() != nil { // the tab may be gone by now
 		return
 	}
-	_ = b.client.Patch("issues", kit.Told{Title: title, Body: kit.Shorten(err.Error(), 600), Kind: widget.ToastError})
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.say(kit.Told{Title: title, Body: kit.Shorten(err.Error(), 600), Kind: widget.ToastError})
 }
 
-// Hear does what the screen asks, apart from going back. It reports whether it was asked anything of its own.
+// Hear does what the tab asks. It reports whether it was asked anything of its own.
 func (b *Board) Hear(in gunim.Intent) bool {
 	switch in := in.(type) {
 	case issuesui.Sync:
@@ -306,4 +312,29 @@ func (w *world) AddList(ctx context.Context, board, label int) error {
 
 func (w *world) DropList(ctx context.Context, board, list int) error {
 	return w.c.DropList(ctx, w.id, board, list)
+}
+
+// Thread is an issue as GitLab has it now, with its comments.
+func Thread(ctx context.Context, c *gitlab.Client, p model.Project, iid int) issuesui.Thread {
+	t := issuesui.Thread{Project: p.Path, IID: iid}
+	var is gitlab.Issue
+	var notes []gitlab.Note
+	var failed [2]error
+	var wg sync.WaitGroup
+	wg.Go(func() { is, failed[0] = c.OneIssue(ctx, p.ID, iid) })
+	wg.Go(func() { notes, failed[1] = c.IssueNotes(ctx, p.ID, iid) })
+	wg.Wait()
+	if err := errors.Join(failed[:]...); err != nil {
+		t.Failed = "Couldn't load the issue. " + kit.Shorten(err.Error(), 300)
+	}
+	if is.IID != 0 {
+		t.Issue = issuesOf([]gitlab.Issue{is})[0]
+	}
+	for _, n := range notes {
+		if !n.System {
+			t.Notes = append(t.Notes, model.Note{Author: n.Author.Name, At: n.Created, Body: n.Body})
+		}
+	}
+	t.Now = time.Now()
+	return t
 }

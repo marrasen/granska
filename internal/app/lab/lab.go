@@ -75,6 +75,10 @@ func (l *Lab) Model(project string, m gitlab.MR) model.MR {
 	if m.MergedAt != nil {
 		out.Merged = *m.MergedAt
 	}
+	out.Created, out.Labels, out.Comments, out.Conflicts = m.Created, m.Labels, m.Comments, m.Conflicts
+	for _, r := range m.Reviewers {
+		out.Reviewers = append(out.Reviewers, r.Name)
+	}
 	return out
 }
 
