@@ -62,6 +62,8 @@ type Diff struct {
 	progress *widget.Label
 	bar      *widget.ProgressBar
 	find     *codeview.Finder
+	menu     *widget.ContextMenu
+	acts     []func(u *gunim.UI) gunim.Intent
 }
 
 // New makes the panes for a change. The diff's has a name, for [kit.Rest].
@@ -132,7 +134,15 @@ func New(id string, c Change) *Diff {
 	}
 	s.tree.Item, s.tree.OnActivate = s.item, s.pick
 	s.tree.DoubleClick = true
-	s.Pane = kit.NewPane(widget.NewScrollBars(s.view), s.find, s.keys)
+	s.menu = widget.NewContextMenu(widget.NewScrollBars(s.view), nil)
+	s.menu.Prepare = s.prepare
+	s.menu.OnPick = func(i int, u *gunim.UI) gunim.Intent {
+		if i < len(s.acts) {
+			return s.acts[i](u)
+		}
+		return nil
+	}
+	s.Pane = kit.NewPane(s.menu, s.find, s.keys)
 	s.List = kit.NewPane(s.tree, nil, s.listKeys)
 	row := widget.Row(s.progress, widget.NewSized(s.bar, 90, 0))
 	row.Gap = theme.Fixed[float32](12)

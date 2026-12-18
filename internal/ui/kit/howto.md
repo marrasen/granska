@@ -1,6 +1,12 @@
+# The main window
+
+On the left are the projects you follow, in folders for their GitLab groups. The + at the top follows another project. Double-click a project to open its merge requests, recent activity and issues in tabs. Right-click it to open just one of them, or to stop following it. *To review* shows the merge requests of all projects.
+
+The tabs are tables. Click a column heading to sort by it. Right-click a row to open it in GitLab or copy its link. Tabs from several projects can be open at once: drag a tab to the edge of another to see them side by side, or out of the window to open it in a window of its own.
+
 # Reviewing a merge request
 
-Open one from the list with a click or `Enter`. The first time you open a merge request from a project, granska clones the project, which may take a while. After that, opening is quick.
+Double-click one in a table, or select it and press `Enter`. It opens in a window of its own, so you can have several open at once. The first time you open a merge request from a project, granska clones the project, which may take a while. After that, opening is quick.
 
 Read the diff. `n` goes to the next change. The file you're in has a coloured edge on its heading, and so does its row in *Changed files*. Click in a file to move into it. When you're done with a file, press `v`: the file collapses and you move on to the next one. *Open* on a file heading, or `o`, opens the whole file in a tab. If someone changes a file later, only that file is marked as unviewed again.
 
@@ -26,7 +32,9 @@ Every file you open gets a tab. Drag a tab to the edge of a pane to split it, or
 
 The next time you open the merge request, the tabs are as you left them.
 
-In a file, `b` shows who last changed each line, when and why. Press `b` again to hide it. `h` lists the commits that changed the file. Click one to see it in GitLab.
+In a file, `b` shows who last changed each line, when and why. Press `b` again to hide it. `h` lists the commits that changed the file. Double-click one to see everything that commit changed, in a window of its own. Select several to see what they changed together, from before the oldest to the newest.
+
+Right-click in a file or the diff for what you can do there: look up a name, copy, comment, ask Claude, show blame or history. Right-click a line number while blame shows to see the commit that last changed the line.
 
 In a Markdown file, `m` shows a rendered preview in a *Preview* tab beside it. The preview follows you to the next Markdown file you open. Drag its tab wherever you want it.
 
@@ -50,14 +58,14 @@ Create a *Fine-grained token* in GitLab. For the projects you review, it needs *
 
 To mark merge requests as reviewed, it also needs *Work item: Create, Update and Delete*. To comment and reply, it needs *Merge request: Create*, and *Merge request: Update* to resolve threads. To approve, it needs *Merge request: Approve*. For issue boards, it needs *Label: Read* and *Member: Read*, and *Work item: Update* to move issues. It can't push or merge.
 
-When you paste a token, granska shows which permissions are missing. When the token expires within two weeks, granska warns you, and *Create new token* opens GitLab's page with the same permissions already selected. Paste the new token in the settings (the gear above the list).
+When you paste a token, granska shows which permissions are missing. When the token expires within two weeks, granska warns you, and *Create new token* opens GitLab's page with the same permissions already selected. Paste the new token in the settings (the gear at the top right).
 
-You can change the token in the settings (the gear above the list). It's stored on this computer, encrypted on Windows.
+You can change the token in the settings (the gear at the top right). It's stored on this computer, encrypted on Windows.
 
 # Issues and boards
 
-Select a project in the list, then click the issues button at the top. The issues are shown as a list, in the order of GitLab's
-boards, or press *b* to show them as a board. `Enter` or a click opens an issue in GitLab.
+Double-click a project, or right-click it and choose *Open issues*. The issues are shown as a table, in the order of GitLab's
+boards, or press *b* to show them as a board. Double-click an issue, or press `Enter`, to read it and its comments in a tab of its own.
 
 A board can be one of the project's boards in GitLab, with a list for each of its labels, or a board by assignee or by
 milestone. Drag a card to another list to give it that label, assignee or milestone, to *Closed* to close it, or up and

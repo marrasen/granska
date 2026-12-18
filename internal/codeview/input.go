@@ -26,6 +26,31 @@ func (v *View) hitRow(p geom.Point) (int, bool) {
 	return i, i >= 0 && p.Y+v.y.Value() < v.drawnY(len(v.rows))
 }
 
+// Menu is what a right click at p, in the view's space, is on: a row, and whether it is in the gutter, where the line
+// numbers and blame show. Off the selection, the cursor goes there first, as the menu acts on what is selected.
+func (v *View) Menu(p geom.Point, u *gunim.UI) (row int, gutter, ok bool) {
+	i, ok := v.hitRow(p)
+	if !ok {
+		return 0, false, false
+	}
+	if v.rows[i].Op > Del {
+		return i, false, true
+	}
+	left := v.leftAt(p.X)
+	start, _ := v.room(i, left)
+	gutter = p.X < start+v.gutter
+	if a, b := v.ordered(); a == b || i < a.Row || i > b.Row {
+		v.left = left
+		at := v.posAt(p, left)
+		v.anchor, v.caret, v.byLine = at, at, gutter
+		if gutter {
+			v.anchor, v.caret = Pos{i, 0}, Pos{i, len(v.Line(i))}
+		}
+		u.Invalidate()
+	}
+	return i, gutter, true
+}
+
 // ordered is the ends of the selection, the first one first.
 func (v *View) ordered() (a, b Pos) {
 	if v.caret.before(v.anchor) {

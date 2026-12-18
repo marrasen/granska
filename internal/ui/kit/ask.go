@@ -40,6 +40,8 @@ type (
 	}
 	// History asks for the commits that changed the file at a spot.
 	History struct{ At model.Spot }
+	// Compare opens what changed from one commit to another, of the change's repository, in a window of its own.
+	Compare struct{ From, To, Title string }
 	// Rest asks what the name at a spot is, for a pane. The answer names the pane too.
 	Rest struct {
 		In string

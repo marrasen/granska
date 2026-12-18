@@ -84,6 +84,9 @@ type Pane struct {
 	find  *codeview.Finder
 	words *widget.Label // why there is no file to show
 	doing *kit.Doing    // while it is on its way
+	blame model.Blame   // what shows beside the lines, if anything
+	menu  *widget.ContextMenu
+	acts  []func(u *gunim.UI) gunim.Intent
 }
 
 // slow is how long a file takes before the pane says that it is on its way.
@@ -104,7 +107,15 @@ func NewPane(id string, at model.Spot) *Pane {
 		}
 		return kit.Rest{In: p.id, At: m}
 	}
-	body := widget.NewOverlay(widget.NewScrollBars(p.view))
+	p.menu = widget.NewContextMenu(widget.NewScrollBars(p.view), nil)
+	p.menu.Prepare = p.prepare
+	p.menu.OnPick = func(i int, u *gunim.UI) gunim.Intent {
+		if i < len(p.acts) {
+			return p.acts[i](u)
+		}
+		return nil
+	}
+	body := widget.NewOverlay(p.menu)
 	body.Add(p.words, widget.AtCenter, geom.Point{})
 	body.Add(p.doing, widget.AtCenter, geom.Point{})
 	p.Pane = kit.NewPane(body, p.find, p.keys)
@@ -257,6 +268,7 @@ func (p *Pane) keys(e input.KeyPress, u *gunim.UI) bool {
 	case input.KeyB:
 		if p.view.Margin() {
 			p.view.SetMargin(nil, u)
+			p.blame = model.Blame{}
 		} else {
 			u.Send(p, Blame{p.id, p.file.At})
 		}
@@ -334,5 +346,6 @@ func (p *Pane) SetBlame(b Blamed, u *gunim.UI) {
 			words[i] = by.At.Format(time.DateOnly) + "  " + by.Author + "  " + by.Title
 		}
 	}
+	p.blame = b.Blame
 	p.view.SetMargin(words, u)
 }

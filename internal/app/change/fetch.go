@@ -153,7 +153,11 @@ func (w *Window) local(ctx context.Context, args []string) (work, error) {
 	if err != nil {
 		return work{}, err
 	}
-	got := work{repo: repo.Repo{Dir: dir}, mr: model.MR{Project: dir, Title: fmt.Sprintf("%s: %s to %s", filepath.Base(dir), args[1], args[2])}}
+	title := w.o.Title
+	if title == "" {
+		title = fmt.Sprintf("%s: %.12s to %.12s", filepath.Base(dir), args[1], args[2])
+	}
+	got := work{repo: repo.Repo{Dir: dir}, mr: model.MR{Project: dir, Title: title}}
 	if got.mr.Base, err = got.repo.Resolve(ctx, args[1]); err != nil {
 		return work{}, err
 	}

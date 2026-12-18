@@ -119,6 +119,10 @@ func (w *Window) hearCode(ctx context.Context, in gunim.Intent) bool {
 		w.again()
 	}
 	switch in := in.(type) {
+	case kit.Compare:
+		if w.repo.Dir != "" && w.host.Compare != nil {
+			w.host.Compare(w.repo.Dir, in)
+		}
 	case kit.Follow:
 		ask("Looking up "+in.Name, func(ctx context.Context) (browse.Answer, error) { return b.Follow(ctx, in.At, in.Name) })
 	case kit.Usages:

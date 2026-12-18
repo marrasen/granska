@@ -4,6 +4,7 @@
 package change
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -60,6 +61,8 @@ type Host struct {
 	List func()
 	// Refused says GitLab refused the token, for the start screen to ask for another.
 	Refused func()
+	// Compare opens what changed between two commits of a repository in a window of its own.
+	Compare func(dir string, c kit.Compare)
 }
 
 // Request is what a window is to open.
@@ -231,7 +234,7 @@ func (w *Window) serve(ctx context.Context) {
 // begin opens what was asked for.
 func (w *Window) begin(ctx context.Context) {
 	if w.o.Local != nil {
-		w.open(ctx, w.o.Title, func(ctx context.Context, _ func(kit.Progress)) (work, error) { return w.local(ctx, w.o.Local) })
+		w.open(ctx, cmp.Or(w.o.Title, "Comparing the commits"), func(ctx context.Context, _ func(kit.Progress)) (work, error) { return w.local(ctx, w.o.Local) })
 		return
 	}
 	w.openMR(ctx, w.o.Address, w.o.Token)

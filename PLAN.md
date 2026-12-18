@@ -351,7 +351,16 @@ label's lane is a list on the GitLab board; the others are kept on this computer
 tiers. It asks again every 30 seconds, and waits as long as GitLab says when asked too often.
 *Done when:* a card moved in granska is in the same place on GitLab's board, and on a colleague's granska.
 
-Cut for good unless you miss it: tabs in windows of their own, completion and rename, merging, automatic AI review.
+**10. The second wishes** (written). An icon. Lists open on a double click. The main window is a dock: the projects
+grouped as in GitLab at the left, and per project, tabs of tables of its merge requests, what happened, and its issues;
+an issue opens in a tab with its comments. Tabs of the main window can be dragged out into windows of their own. Each
+merge request opens in a window of its own. Right-click menus in the code, the diff, its gutter and the tables. A file's
+history is a table: a commit, or several, open what they changed, every file, in a window of their own.
+*Done when:* two merge requests and the issues of another project are open at once, each in its own window.
+
+Not yet: tabs of a merge request's window dragged out into windows of their own.
+
+Cut for good unless you miss it: completion and rename, merging, automatic AI review.
 
 ## 11. Risks
 

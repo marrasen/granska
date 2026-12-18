@@ -63,7 +63,7 @@ func tokenNotice(server string, t gitlab.Token, all bool, now time.Time) (kit.To
 	var told kit.Told
 	if end, err := time.Parse(time.DateOnly, t.Expires); err == nil && end.Sub(now) < 14*24*time.Hour {
 		told = kit.Told{Title: "The token expires on " + end.Format("2 January"), Kind: widget.ToastWarning,
-			Body: "Create a new token in GitLab, then paste it in the settings (the gear above the list).", Button: "Create new token"}
+			Body: "Create a new token in GitLab, then paste it in the settings (the gear at the top right).", Button: "Create new token"}
 	}
 	if lacks := t.Lacks(); all && len(lacks) > 0 {
 		var can, need []string

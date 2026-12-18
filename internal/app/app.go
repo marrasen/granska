@@ -104,7 +104,12 @@ func Run(ctx context.Context, o Options) error {
 		a.g, a.ctx = g, ctx
 		a.host = &change.Host{Store: a.store, Theme: look(g), Icons: logo.Window(), Notes: change.NewNotes(), Clones: &sync.Mutex{},
 			Home: a.shared, Keep: a.keep, Adopt: func(l *lab.Lab, p model.Project) { a.do(func() { a.adopt(l, p) }) },
-			Marked: func() { a.do(func() { _ = a.refresh(a.ctx) }) }, List: func() { a.do(a.front) }, Refused: func() { a.do(a.refused) }}
+			Marked: func() { a.do(func() { _ = a.refresh(a.ctx) }) }, List: func() { a.do(a.front) }, Refused: func() { a.do(a.refused) },
+			Compare: func(dir string, c kit.Compare) {
+				a.do(func() {
+					a.openWindow("compare "+dir+" "+c.From+" "+c.To, change.Request{Local: []string{dir, c.From, c.To}, Title: c.Title})
+				})
+			}}
 		return a.serve(ctx)
 	})
 }
@@ -196,7 +201,7 @@ func (a *app) serve(ctx context.Context) error {
 	}
 	switch {
 	case a.o.Local != nil:
-		a.openWindow("local", change.Request{Local: a.o.Local, Title: "Comparing the commits", Measure: a.o.Measure, Shot: a.o.Shot})
+		a.openWindow("local", change.Request{Local: a.o.Local, Measure: a.o.Measure, Shot: a.o.Shot})
 	case a.o.Address != "":
 		a.openMR(a.o.Address, "")
 	}
