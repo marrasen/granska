@@ -15,7 +15,12 @@ import (
 
 	"github.com/marrasen/granska/internal/app"
 	"github.com/marrasen/granska/internal/probe"
+	"github.com/marrasen/gunim/install"
 )
+
+// version is set as a release is built, with -ldflags "-X main.version=v1.2.0". A build from a working tree runs as it
+// is, with no installer and no updates.
+var version = "dev"
 
 const usage = `granska                                         lists the merge requests to review
 granska <a merge request's address>             opens it
@@ -32,10 +37,29 @@ and no code. It does hold the project's merge request numbers, commit names and 
 `
 
 func main() {
+	if len(os.Args) < 2 || strings.Contains(os.Args[1], "://") || strings.HasSuffix(os.Args[1], "install") { // the window, or -install and -uninstall
+		hideConsole()
+		install.Run(setup())
+	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "granska:", err)
 		os.Exit(1)
 	}
+}
+
+// setup is how granska installs itself and keeps up to date. Its helpers, as granska goserver, and the commands for a
+// console go past it.
+func setup() install.App {
+	a := install.App{Name: "granska", Version: version, Description: "Review GitLab merge requests, and mark them as reviewed",
+		URL: "https://github.com/marrasen/granska", Categories: "Development;",
+		Updates: install.GitHub{Repo: "marrasen/granska"}, UpdateKey: "5JrWdSpGsjSFXrIKDEqi++ilco7AoUfnzJ7NRP6Tq5U="}
+	if dir, err := os.UserConfigDir(); err == nil {
+		a.Data = append(a.Data, filepath.Join(dir, "granska"))
+	}
+	if dir, err := os.UserCacheDir(); err == nil {
+		a.Data = append(a.Data, filepath.Join(dir, "granska"))
+	}
+	return a
 }
 
 // open shows the window.

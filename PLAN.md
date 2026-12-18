@@ -337,8 +337,12 @@ the help and the buttons' tips both read, so the help can't fall behind.
 *Done when:* you find out how to ask Claude about some lines from the app alone.
 
 **7. Beyond reading** (written). Comments on lines, answers and resolving; approving open MRs; a definition between the lines;
-callers and implementations. `make e2e` and the CI workflow. The workflow has not run yet, as there is no GitHub repo.
+callers and implementations. `make e2e` and the CI workflow.
 *Done when:* you have answered a thread and approved an MR from granska on the real server.
+
+**8. The first wishes** (written, from issue #1). Blame beside a file and its history; the current file shown and chosen
+with a click; *Open* on a heading; a menu on tabs; a comment button by the line under the pointer; a Markdown preview;
+Fable and the effort Claude puts in; gunim's installer, with signed updates from GitHub's releases.
 
 Cut for good unless you miss it: tabs in windows of their own, completion and rename, merging, automatic AI review.
 

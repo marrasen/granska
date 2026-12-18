@@ -12,7 +12,7 @@ mark a merge request as reviewed by hand, also after it has merged. Built in Go 
 - **Go into the code from the diff.** Go to definition, usages, callers, implementations and hover, for Go, TypeScript,
   JavaScript and PHP. `Alt+Left` takes you back.
 - **Files in tabs.** Every file opens at the merge request's own commit, in gunim's dock: drag tabs, split panes. Inline or
-  side by side diff.
+  side by side diff. Who changed each line, a file's history, and Markdown shown as it reads.
 - **Comments, answers, resolving and approving,** without leaving the diff.
 - **Ask Claude** about selected lines, or put the question as a draft in the T3 Code thread that made the change.
 - **Light.** It is made for a laptop where a full IDE is too heavy.
@@ -23,8 +23,10 @@ Press `F1` or `?` in the app for the keys and how to use it.
 
 ## Getting it
 
-Download `granska.exe` (Windows) or `granska` (Linux, X11) from [Releases](https://github.com/marrasen/granska/releases),
-and run it. It asks for your GitLab's address and a token the first time.
+Download the program for your system from [Releases](https://github.com/marrasen/granska/releases), as
+`granska_0.2.0_windows_amd64.exe` or `granska_0.2.0_linux_amd64` (X11), and run it. It installs itself for you alone, with
+no administrator, and offers to keep itself up to date. Updates are signed, and granska runs only those signed with its
+own key. Then it asks for your GitLab's address and a token.
 
 It needs `git`. Looking things up in Go needs Go, and asking needs the `claude` program, logged in. granska downloads
 the TypeScript and PHP language servers itself the first time you need them, at fixed versions with checked sums.
@@ -60,6 +62,9 @@ a made-up GitLab. macOS is untested.
 ## Working on it
 
 `make check` runs the tests, the linter and the cross builds. [CLAUDE.md](CLAUDE.md) has the rules the code keeps.
+
+A tag as `v1.2.0` makes a release: the workflow builds the programs, signs their checksums with the repository's
+`GUNIM_SIGN_KEY` secret, and publishes them.
 
 ## License
 

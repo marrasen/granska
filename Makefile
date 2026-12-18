@@ -23,8 +23,10 @@ e2e: ; @go test -tags e2e -count 1 -timeout 5m ./internal/app
 # windows builds the program for the laptop.
 windows: ; @mkdir -p bin && GOOS=windows GOARCH=amd64 go build -ldflags "-s -w" -o bin/granska.exe . && ls -lh bin/granska.exe
 
-# release builds the programs for a GitHub release into dist.
-release: ; @rm -rf dist && mkdir dist && \
-	GOOS=windows GOARCH=amd64 go build -ldflags "-s -w" -o dist/granska.exe . && \
-	GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o dist/granska . && \
-	cd dist && sha256sum granska.exe granska > SHA256SUMS && ls -lh
+# release builds the programs for a GitHub release into dist, named as gunim's updates look for them, as
+# make release VERSION=v1.2.0. The release workflow signs SHA256SUMS.
+VERSION ?= dev
+release: ; @rm -rf dist && mkdir dist && v=$(VERSION) && n=dist/granska_$${v#v} && \
+	GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -X main.version=$(VERSION)" -o $${n}_windows_amd64.exe . && \
+	GOOS=linux GOARCH=amd64 go build -ldflags "-s -w -X main.version=$(VERSION)" -o $${n}_linux_amd64 . && \
+	cd dist && sha256sum granska_* > SHA256SUMS && ls -lh
