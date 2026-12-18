@@ -39,6 +39,17 @@ type (
 		Last     int
 		Colours  *codeview.Colours
 	}
+	// Blame asks who last changed each line of the file in the pane In. It is answered with [Blamed].
+	Blame struct {
+		In string
+		At model.Spot
+	}
+	// Blamed answers [Blame].
+	Blamed struct {
+		In     string
+		Blame  model.Blame
+		Failed string
+	}
 	// About answers [kit.Rest] about a spot in the pane In.
 	About struct {
 		In        string
@@ -241,6 +252,14 @@ func (p *Pane) keys(e input.KeyPress, u *gunim.UI) bool {
 		}
 	case input.KeyJ, input.KeyK:
 		p.Step(e.Key == input.KeyJ, u)
+	case input.KeyB:
+		if p.view.Margin() {
+			p.view.SetMargin(nil, u)
+		} else {
+			u.Send(p, Blame{p.id, p.file.At})
+		}
+	case input.KeyH:
+		u.Send(p, kit.History{At: p.file.At})
 	case input.KeyN:
 		p.view.NextChange(!e.Mods.Has(input.ModShift), u)
 	case input.KeyO:
@@ -296,4 +315,20 @@ func label(words string, quiet bool) *widget.Label {
 		l.Color = widget.Placeholder
 	}
 	return l
+}
+
+// SetBlame shows who last changed each line, beside it.
+func (p *Pane) SetBlame(b Blamed, u *gunim.UI) {
+	if b.Failed != "" {
+		p.Tell(kit.Told{Title: "Can't say who changed what", Body: b.Failed, Kind: widget.ToastWarning}, u)
+		return
+	}
+	words := make([]string, len(b.Blame.Of))
+	for i, c := range b.Blame.Of {
+		if c >= 0 && (i == 0 || c != b.Blame.Of[i-1]) {
+			by := b.Blame.Commits[c]
+			words[i] = by.At.Format(time.DateOnly) + "  " + by.Author + "  " + by.Title
+		}
+	}
+	p.view.SetMargin(words, u)
 }

@@ -78,6 +78,8 @@ type View struct {
 	top           int         // the file last told of to OnFile, which is the current one
 	lit           *anim.Float // how far the current file's heading has come to show that it is
 	hint          *anim.Float // how far the comment button by the line under the pointer has come in
+	margin        []string    // words before the numbers of a file shown by itself, by line
+	marginIn      *anim.Float // how far they have come in
 
 	card    card
 	link    span // the name under the pointer while Ctrl is held
@@ -96,8 +98,8 @@ type View struct {
 func New() *View {
 	v := &View{y: anim.NewFloat(0), x: anim.NewFloat(0), slide: anim.NewFloat(0), fade: anim.NewFloat(1), tint: anim.NewFloat(1), apart: anim.NewFloat(1),
 		tinting: map[int32]bool{}, laid: map[key]*line{}, nums: map[int32]text.Run{}, over: Pos{-1, 0}, top: -1, hit: -1, want: -1}
-	v.card.in, v.lit, v.hint = anim.NewFloat(0), anim.NewFloat(1), anim.NewFloat(0)
-	v.Add(v.y, v.x, v.slide, v.fade, v.apart, v.tint, v.card.in, v.lit, v.hint)
+	v.card.in, v.lit, v.hint, v.marginIn = anim.NewFloat(0), anim.NewFloat(1), anim.NewFloat(0), anim.NewFloat(0)
+	v.Add(v.y, v.x, v.slide, v.fade, v.apart, v.tint, v.card.in, v.lit, v.hint, v.marginIn)
 	return v
 }
 
@@ -351,9 +353,7 @@ func (v *View) Layout(c gunim.Constraints, f gunim.Frame, _ gunim.Children) geom
 		v.line = float32(math.Ceil(float64(v.glyph * widget.CodeLineHeight.Get(th))))
 		v.extra = HeadRoom.Get(th)
 	}
-	if v.gutter = 2*v.digits*v.col + 4*v.col; v.plain() || v.split {
-		v.gutter = v.digits*v.col + 4*v.col
-	}
+	v.setGutter()
 	v.view = c.Max
 	if v.want >= 0 {
 		v.y.Jump(v.clampY(v.rowY(v.want) - v.view.H/3))
@@ -368,6 +368,37 @@ func (v *View) Layout(c gunim.Constraints, f gunim.Frame, _ gunim.Children) geom
 	v.glide = true
 	return c.Max
 }
+
+// marginCols is how many letters wide the words before the numbers are.
+const marginCols = 36
+
+// setGutter works out where the code starts.
+func (v *View) setGutter() {
+	if v.gutter = 2*v.digits*v.col + 4*v.col; v.plain() || v.split {
+		v.gutter = v.digits*v.col + 4*v.col
+	}
+	if v.plain() {
+		v.gutter += marginCols * v.col * v.marginIn.Value()
+	}
+}
+
+// SetMargin shows words before the line numbers of a file shown by itself, one for each line from 0, "" for none, as
+// who last changed it. Nil takes them away. They slide in and out.
+func (v *View) SetMargin(words []string, u *gunim.UI) {
+	to := float32(0)
+	if words != nil {
+		v.margin, to = words, 1
+	}
+	if u == nil || !v.glide {
+		v.marginIn.Jump(to)
+	} else {
+		v.marginIn.Animate(to, widget.Reflow.Get(u.Theme()))
+	}
+	u.Invalidate()
+}
+
+// Margin reports whether words stand before the numbers, or are on their way.
+func (v *View) Margin() bool { return v.marginIn.Target() > 0 }
 
 // ScrollSpan implements [widget.BarView].
 func (v *View) ScrollSpan() widget.ScrollSpan {

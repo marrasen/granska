@@ -92,6 +92,13 @@ func TestHostileMergeRequest(t *testing.T) {
 	if err != nil || len(texts) != 3 || string(texts[0]) != "package a\n\nvar A = 1\n" || texts[1] != nil || string(texts[2]) != "*.go filter=evil\n" {
 		t.Errorf("texts: %q, %v", texts, err)
 	}
+	bl, err := r.Blame(ctx, head, "a.go")
+	if err != nil || len(bl.Of) != 3 || bl.Commits[bl.Of[0]].Title != "base" || bl.Commits[bl.Of[2]].Title != "change" || bl.Commits[bl.Of[2]].Author != "a" {
+		t.Errorf("blame: %+v, %v", bl, err)
+	}
+	if h, err := r.History(ctx, head, "a.go"); err != nil || len(h) != 2 || h[0].SHA != head {
+		t.Errorf("history: %+v, %v", h, err)
+	}
 	if err := (Repo{Dir: src}).Fetch(ctx, base); err != nil || git("for-each-ref", "refs/granska") != "" {
 		t.Errorf("wrote to the user's own repository, %v", err)
 	}

@@ -177,6 +177,8 @@ func (s *Shell) add(pane string) {
 	switch {
 	case pane == aboutPane:
 		l.Add(pane, dock.Target{At: diffPane, Index: 0})
+	case pane == historyPane && l.Node(usesPane) != nil:
+		l.Add(pane, dock.Target{At: usesPane, Index: -1})
 	case pane == askPane:
 		l.Add(pane, dock.Target{At: s.last, Side: dock.Right})
 		l.SetShare(split(l, pane), 1-aside)

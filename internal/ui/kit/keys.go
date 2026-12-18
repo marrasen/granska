@@ -51,6 +51,8 @@ var keys = []struct {
 		{"k", "The file or the usage before"},
 		{"x", "Show the whole file in the diff"},
 		{"o", "Open the file in a tab, or from there show the line in the diff"},
+		{"h", "The commits that changed this file"},
+		{"b", "In a file, who last changed each line, beside it. b again takes it away"},
 		KeySides,
 		{"Ctrl+F", "Find in this file or diff"},
 		{"y", "Copy a reference to the lines selected, for another chat"},

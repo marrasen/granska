@@ -71,10 +71,16 @@ type Line struct {
 	Came, Went bool
 }
 
-// Commit is one commit of a change.
+// Commit is one commit of a change, or of a file's history.
 type Commit struct {
 	SHA, Title, Author string
 	At                 time.Time
+}
+
+// Blame is where the lines of a file come from: for each line, from 0, the index in Commits of the one that last changed it.
+type Blame struct {
+	Commits []Commit
+	Of      []int
 }
 
 // Event is something that happened in a project.

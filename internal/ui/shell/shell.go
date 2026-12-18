@@ -80,6 +80,7 @@ const (
 	searchPane  = "search"
 	aboutPane   = "about"
 	askPane     = "ask"
+	historyPane = "history"
 )
 
 // paneOf names the pane of a spot's file: each file has one as it is now, and one as it was before the change.
@@ -121,6 +122,7 @@ type Shell struct {
 	uses  *code.Uses
 	found *code.Uses
 	steps *code.Uses // the list that j and k go through: the one filled last
+	story *code.Commits
 	files map[string]*code.Pane
 	homes map[string]home // where panes put away stood
 
@@ -180,6 +182,8 @@ func New(st State) *Shell {
 	s.uses, s.found, s.names = code.NewUses(), code.NewSearch(), code.NewFinder()
 	s.steps = s.uses
 	s.uses.OnPick, s.found.OnPick, s.names.OnPick = there, there, there
+	s.story = code.NewCommits()
+	s.story.Tell = s.tell
 
 	s.dock.Content, s.dock.Face, s.dock.OnChange = s.pane, s.face, s.changed
 	s.dock.Keys, s.dock.Maximize = true, true
@@ -259,6 +263,8 @@ func (s *Shell) pane(id string) gunim.Node {
 		return s.tree
 	case usesPane:
 		return s.uses
+	case historyPane:
+		return s.story
 	case searchPane:
 		return s.found
 	case aboutPane:
@@ -312,6 +318,8 @@ func (s *Shell) face(n *dock.Node) dock.Face {
 		return dock.Face{Title: "Overview", Icon: icon.ScrollText, Closable: true}
 	case askPane:
 		return dock.Face{Title: "Ask", Icon: icon.MessageSquare, Closable: true}
+	case historyPane:
+		return dock.Face{Title: "History", Icon: icon.History, Closable: true}
 	}
 	at, _ := fileOf(n.ID)
 	name := code.Name(at)
@@ -490,6 +498,15 @@ func Register(w *gunim.Window) {
 		}
 		s.uses.Set(l.Uses, u)
 		s.show(usesPane, nil, u)
+	})
+	gunim.RegisterPatch(w, name, func(s *Shell, h code.Historied, u *gunim.UI) {
+		s.story.Set(h, u)
+		s.show(historyPane, nil, u)
+	})
+	gunim.RegisterPatch(w, name, func(s *Shell, b code.Blamed, u *gunim.UI) {
+		if p := s.files[b.In]; p != nil {
+			p.SetBlame(b, u)
+		}
 	})
 	gunim.RegisterPatch(w, name, func(s *Shell, l code.Loaded, u *gunim.UI) {
 		if p := s.files[l.In]; p != nil {

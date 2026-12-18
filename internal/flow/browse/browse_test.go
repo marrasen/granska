@@ -30,12 +30,16 @@ func (w world) Start(_ context.Context, _ string, e Engine, _ string) (Server, e
 	}
 	return w, nil
 }
-func (w world) Checkout(context.Context, string, bool) (string, error)    { return w.dir, nil }
-func (w world) Install(context.Context, string, func(string)) error       { return nil }
-func (w world) Fetch(context.Context, string, string, func(string)) error { return nil }
-func (w world) Lend(context.Context, string) error                        { return nil }
-func (w world) Lent() bool                                                { return false }
-func (w world) Read(string) ([]byte, error)                               { return nil, nil }
+func (w world) Checkout(context.Context, string, bool) (string, error)     { return w.dir, nil }
+func (w world) Install(context.Context, string, func(string)) error        { return nil }
+func (w world) Fetch(context.Context, string, string, func(string)) error  { return nil }
+func (w world) Lend(context.Context, string) error                         { return nil }
+func (w world) Lent() bool                                                 { return false }
+func (w world) Read(string) ([]byte, error)                                { return nil, nil }
+func (w world) Blame(context.Context, string, string) (model.Blame, error) { return model.Blame{}, nil }
+func (w world) History(context.Context, string, string) ([]model.Commit, error) {
+	return nil, nil
+}
 func (w world) Files(context.Context, string) ([]string, error) {
 	return slices.Sorted(maps.Keys(files)), nil
 }

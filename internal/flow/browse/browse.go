@@ -52,6 +52,9 @@ type World interface {
 	// Search finds a text, in up to most places.
 	Search(ctx context.Context, commit, text string, most int) (found []model.Match, more bool, err error)
 	Read(file string) ([]byte, error)
+	// Blame and History are what git knows of a file at a commit.
+	Blame(ctx context.Context, commit, file string) (model.Blame, error)
+	History(ctx context.Context, commit, file string) ([]model.Commit, error)
 }
 
 // ErrLanguage is the answer for a file in a language that can't be looked things up in.

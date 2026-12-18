@@ -191,6 +191,7 @@ func faint(c color.NRGBA, by float32) color.NRGBA {
 func (v *View) Paint(p *paint.Painter, f gunim.Frame, box geom.Size, _ gunim.Children) {
 	th := f.Theme
 	v.frame++
+	v.setGutter() // the margin may be on its way
 	face, size := widget.MonoFont.Get(th), widget.CodeSize.Get(th)
 	all := geom.Rect{Max: box.Point()}
 	p.RRect(all, 0, paint.Solid(widget.CodeEditorFill.Get(th)))
@@ -301,6 +302,14 @@ func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, siz
 		}
 		if i == v.caret.Row && v.anchor == v.caret && (v.whole(i) || at.left == v.onLeft()) {
 			p.RRect(geom.Rc(x, y, w, v.line), 0, paint.Solid(widget.CodeLineFill.Get(th)))
+		}
+		if in := v.marginIn.Value(); in > 0 && v.plain() {
+			if n := int(max(r.Old, r.New)); n >= 0 && n < len(v.margin) && v.margin[n] != "" {
+				if n > 0 {
+					p.RRect(geom.Rc(x, y, marginCols*v.col*in, 1), 0, paint.Solid(faint(HeadEdge.Get(th), full*in)))
+				}
+				face.Fit(v.margin[n], size, (marginCols-2)*v.col*in).Paint(p, geom.Pt(x+v.col, y+lift), faint(quiet, full*in))
+			}
 		}
 		end := x + v.gutter - 2*v.col
 		switch {

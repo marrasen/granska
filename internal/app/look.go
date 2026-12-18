@@ -152,6 +152,30 @@ func (a *app) hearCode(ctx context.Context, in gunim.Intent) bool {
 		go a.named(ctx, b)
 	case code.Load:
 		go a.read(ctx, b, in)
+	case code.Blame:
+		go func() {
+			bl, err := b.Blame(ctx, in.At)
+			if err != nil {
+				a.tell(code.Blamed{In: in.In, Failed: kit.Shorten(err.Error(), 300)})
+				return
+			}
+			a.tell(code.Blamed{In: in.In, Blame: bl})
+		}()
+	case kit.History:
+		web, _, _ := strings.Cut(a.mr.URL, "/-/merge_requests/")
+		if web != "" && web != a.mr.URL {
+			web += "/-/commit/"
+		} else {
+			web = ""
+		}
+		go func() {
+			h := code.Historied{At: in.At, Web: web}
+			var err error
+			if h.Commits, err = b.History(ctx, in.At); err != nil {
+				h.Failed = kit.Shorten(err.Error(), 300)
+			}
+			a.tell(h)
+		}()
 	case kit.Rest:
 		a.restStop()
 		ctx, a.restStop = context.WithCancel(ctx)

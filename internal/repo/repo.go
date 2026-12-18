@@ -316,7 +316,13 @@ func (r Repo) Commits(ctx context.Context, base, head string) ([]model.Commit, e
 	if !sha.MatchString(base) || !sha.MatchString(head) {
 		return nil, fmt.Errorf("%q and %q are not two commits' full names", base, head)
 	}
-	b, err := local(ctx, r.Dir, "log", "-z", "-n", "500", "--no-color", "--format=%H%n%aI%n%an%n%s", base+".."+head)
+	b, err := local(ctx, r.Dir, "log", "-z", "-n", "500", "--no-color", "--format="+logFormat, base+".."+head)
+	return commits(b), err
+}
+
+const logFormat = "%H%n%aI%n%an%n%s"
+
+func commits(b []byte) []model.Commit {
 	var out []model.Commit
 	for _, c := range split(b) {
 		if p := strings.SplitN(c, "\n", 4); len(p) == 4 {
@@ -324,7 +330,68 @@ func (r Repo) Commits(ctx context.Context, base, head string) ([]model.Commit, e
 			out = append(out, model.Commit{SHA: p[0], At: at, Author: p[2], Title: p[3]})
 		}
 	}
-	return out, err
+	return out
+}
+
+// History is the commits up to commit that changed a file, the newest first, following it where it was renamed.
+func (r Repo) History(ctx context.Context, commit, file string) ([]model.Commit, error) {
+	if !sha.MatchString(commit) || strings.ContainsAny(file, "\n\r") {
+		return nil, fmt.Errorf("can't ask git about %q at %q", file, commit)
+	}
+	b, err := local(ctx, r.Dir, "log", "-z", "-n", "300", "--follow", "--no-color", "--format="+logFormat, commit, "--", file)
+	return commits(b), err
+}
+
+// Blame says which commit last changed each line of a file at commit. No filter of the repository's own runs.
+func (r Repo) Blame(ctx context.Context, commit, file string) (model.Blame, error) {
+	var bl model.Blame
+	if !sha.MatchString(commit) || strings.ContainsAny(file, "\n\r") {
+		return bl, fmt.Errorf("can't ask git about %q at %q", file, commit)
+	}
+	b, err := local(ctx, r.Dir, "blame", "--porcelain", "--no-textconv", commit, "--", file)
+	if err != nil {
+		return bl, err
+	}
+	index, at := map[string]int{}, -1
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "\t") { // a line of the file itself
+			continue
+		}
+		head := strings.Fields(line)
+		if len(head) >= 3 && sha.MatchString(head[0]) {
+			n, err := strconv.Atoi(head[2])
+			if err != nil || n < 1 || n > 1<<24 {
+				return bl, fmt.Errorf("git blame said %q", line)
+			}
+			i, seen := index[head[0]]
+			if !seen {
+				i = len(bl.Commits)
+				index[head[0]] = i
+				bl.Commits = append(bl.Commits, model.Commit{SHA: head[0]})
+			}
+			for len(bl.Of) < n {
+				bl.Of = append(bl.Of, -1)
+			}
+			bl.Of[n-1], at = i, i
+			continue
+		}
+		if at < 0 {
+			continue
+		}
+		c := &bl.Commits[at]
+		key, value, _ := strings.Cut(line, " ")
+		switch key {
+		case "author":
+			c.Author = value
+		case "author-time":
+			if s, err := strconv.ParseInt(value, 10, 64); err == nil {
+				c.At = time.Unix(s, 0)
+			}
+		case "summary":
+			c.Title = value
+		}
+	}
+	return bl, nil
 }
 
 // tooLarge is the size from which a file is left out of Texts.

@@ -322,6 +322,16 @@ func (w *world) Texts(ctx context.Context, commit string, files []string) ([][]b
 	return w.repo.Texts(ctx, commit, files)
 }
 
+// Blame implements [browse.World].
+func (w *world) Blame(ctx context.Context, commit, file string) (model.Blame, error) {
+	return w.repo.Blame(ctx, commit, file)
+}
+
+// History implements [browse.World].
+func (w *world) History(ctx context.Context, commit, file string) ([]model.Commit, error) {
+	return w.repo.History(ctx, commit, file)
+}
+
 // Files implements [browse.World].
 func (w *world) Files(ctx context.Context, commit string) ([]string, error) {
 	w.listed.Lock()

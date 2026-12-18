@@ -38,6 +38,8 @@ type (
 		At   model.Spot
 		Name string
 	}
+	// History asks for the commits that changed the file at a spot.
+	History struct{ At model.Spot }
 	// Rest asks what the name at a spot is, for a pane. The answer names the pane too.
 	Rest struct {
 		In string

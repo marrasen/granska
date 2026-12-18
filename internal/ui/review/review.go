@@ -259,6 +259,8 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 	case input.KeyO:
 		s.Open(s.Where(), u)
 		return true
+	case input.KeyH:
+		u.Send(nil, kit.History{At: s.Where()})
 	case input.KeyY:
 		s.copy(u)
 	case input.KeyA:
