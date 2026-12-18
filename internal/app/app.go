@@ -178,6 +178,7 @@ func (a *app) serve(ctx context.Context) error {
 	if err := a.connect(server); err != nil {
 		a.state.Error = err.Error()
 	}
+	a.checkToken(ctx, false)
 	switch {
 	case a.o.Local != nil:
 		a.open(ctx, "Comparing the commits", func(ctx context.Context, _ func(kit.Progress)) (work, error) { return a.local(ctx, a.o.Local) })
@@ -330,7 +331,7 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 			a.state.Error = "Type the address first, so granska knows which GitLab it is"
 			break
 		}
-		return a.client.OpenLink(server + "/-/user_settings/personal_access_tokens")
+		a.makeToken(ctx, server)
 	case homeui.Open:
 		a.openMR(ctx, in.Address, "")
 	case homeui.Sync:

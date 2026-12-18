@@ -37,8 +37,8 @@ CGO_ENABLED=0 go build .
 
 ## The token
 
-Use a fine-grained personal access token. It needs *Read* for Project, Merge Request, Commit, Event, User and Work Item, and
-*Code: Download*. That is enough to read.
+Use a fine-grained personal access token. For the projects you review it needs *Read* for Project, Merge request, Commit,
+Event and Work item, and *Code: Download*. For yourself it needs *User: Read* and *Event: Read*. That is enough to read.
 
 | To | It also needs |
 | --- | --- |
@@ -47,7 +47,8 @@ Use a fine-grained personal access token. It needs *Read* for Project, Merge Req
 | resolve threads | Merge Request: Update |
 | approve | Merge Request: Approve |
 
-It can't push and can't merge. On Windows the token is sealed so only you, on that computer, can read it. On Linux it is a
+granska tells you what a token you paste is missing, and two weeks before it runs out it offers *Make a copy*, which opens
+GitLab's page with everything ticked already. It can't push and can't merge. On Windows the token is sealed so only you, on that computer, can read it. On Linux it is a
 file only you may read. It is only sent to your GitLab.
 
 ## Status

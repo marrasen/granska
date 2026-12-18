@@ -115,6 +115,7 @@ func (a *app) begin(ctx context.Context, in start.Open) {
 			}
 			a.state.NeedToken, a.state.Change = false, false
 			_ = a.front(context.WithoutCancel(ctx))
+			a.checkToken(context.WithoutCancel(ctx), in.Token != "")
 		}
 	})
 }

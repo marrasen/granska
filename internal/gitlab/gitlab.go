@@ -177,9 +177,77 @@ type User struct {
 
 // Token is what the server says about our token.
 type Token struct {
-	Name    string   `json:"name"`
-	Scopes  []string `json:"scopes"`
-	Expires string   `json:"expires_at"`
+	ID       int      `json:"id"`
+	Name     string   `json:"name"`
+	Scopes   []string `json:"scopes"`
+	Expires  string   `json:"expires_at"`
+	Granular []struct {
+		Permissions []string `json:"permissions"`
+	} `json:"granular_scopes"` // GitLab says since 19.5
+}
+
+// Lack is something granska does that a token may not, with what it needs for that, in the words of GitLab's page.
+type Lack struct {
+	For  string
+	Need []string
+}
+
+// needs are the fine-grained permissions granska uses, by what for.
+var needs = []struct{ For, Name, Words string }{
+	{"read", "read_project", "Project: Read"},
+	{"read", "read_merge_request", "Merge request: Read"},
+	{"read", "read_commit", "Commit: Read"},
+	{"read", "read_event", "Event: Read"},
+	{"read", "read_user", "User: Read"},
+	{"read", "read_work_item", "Work item: Read"},
+	{"read", "download_code", "Code: Download"},
+	{"mark as reviewed", "create_work_item", "Work item: Create"},
+	{"mark as reviewed", "update_work_item", "Work item: Update"},
+	{"mark as reviewed", "delete_work_item", "Work item: Delete"},
+	{"comment", "create_merge_request", "Merge request: Create"},
+	{"resolve threads", "update_merge_request", "Merge request: Update"},
+	{"approve", "approve_merge_request", "Merge request: Approve"},
+}
+
+// Lacks says what the token may not do of what granska does. It says nothing when GitLab doesn't tell.
+func (t Token) Lacks() []Lack {
+	has := map[string]bool{}
+	for _, s := range t.Scopes {
+		has[s] = true
+	}
+	if !has["granular"] && len(t.Granular) == 0 {
+		switch {
+		case len(t.Scopes) == 0 || has["api"]:
+			return nil
+		case !has["read_api"] || !has["read_repository"]:
+			return []Lack{{"read", []string{"read_api", "read_repository"}}}
+		}
+		return []Lack{{"mark as reviewed, comment and approve", []string{"api"}}}
+	}
+	if len(t.Granular) == 0 {
+		return nil // a GitLab from before 19.5
+	}
+	has = map[string]bool{}
+	for _, g := range t.Granular {
+		for _, p := range g.Permissions {
+			has[p] = true
+		}
+	}
+	if has["write_work_item"] { // what came before create, update and delete
+		has["create_work_item"], has["update_work_item"], has["delete_work_item"] = true, true, true
+	}
+	var lacks []Lack
+	for _, n := range needs {
+		if has[n.Name] {
+			continue
+		}
+		if len(lacks) == 0 || lacks[len(lacks)-1].For != n.For {
+			lacks = append(lacks, Lack{For: n.For})
+		}
+		l := &lacks[len(lacks)-1]
+		l.Need = append(l.Need, n.Words)
+	}
+	return lacks
 }
 
 // Project is a project.

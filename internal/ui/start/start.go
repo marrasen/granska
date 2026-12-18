@@ -67,12 +67,16 @@ func New(s State) *Screen {
 	folder := widget.Row(c.folder, browse)
 	folder.Grow(c.folder, 1)
 	tokens := widget.NewLink("Make one in GitLab")
+	if s.Change {
+		tokens.Text = "Make a copy of this one in GitLab"
+	}
 	tokens.Icon, tokens.IconAfter = icon.ExternalLink, true
 	tokens.OnClick = func(*gunim.UI) gunim.Intent { return Tokens{c.address.Text()} }
 	c.ask = widget.NewFold(part("Token", c.token,
-		"On a fine-grained token tick Read for Project, Merge Request, Commit, Event, User and Work Item, and Code: Download. To mark "+
-			"merge requests as reviewed it also needs Work Item: Create, Update and Delete, to comment Merge Request: Create and Update, and to approve Merge Request: Approve. An older kind needs read_api and read_repository, "+
-			"or api for the rest. It is kept sealed on this computer.", tokens), s.NeedToken || s.Change)
+		"Choose Fine-grained token in GitLab. For the projects you review, tick Read for Project, Merge request, Commit, Event "+
+			"and Work item, and Code: Download. For yourself, tick User: Read and Event: Read. To mark merge requests as reviewed, also "+
+			"tick Work item: Create, Update and Delete. To comment, tick Merge request: Create and Update, and to approve, Merge request: Approve. "+
+			"granska tells you what is missing once you paste it. It is kept sealed on this computer.", tokens), s.NeedToken || s.Change)
 
 	c.wrong.Color, c.wrong.Selectable = widget.FieldError, true
 

@@ -40,8 +40,10 @@ For any other chat, select some lines and press `y`. That copies the lines, wher
 
 # What the token may do
 
-A fine-grained token needs *Read* for Project, Merge Request, Commit, Event, User and Work Item, and *Code: Download*. That is enough to read.
+Choose *Fine-grained token* in GitLab. For the projects you review it needs *Read* for Project, Merge request, Commit, Event and Work item, and *Code: Download*. For yourself it needs *User: Read* and *Event: Read*. That is enough to read.
 
-To mark merge requests as reviewed it also needs *Work Item: Create, Update and Delete*. To comment and answer it needs *Merge Request: Create*, and *Merge Request: Update* to resolve. To approve it needs *Merge Request: Approve*. What it lacks granska says when you try. It can't push, and can't merge.
+To mark merge requests as reviewed it also needs *Work item: Create, Update and Delete*. To comment and answer it needs *Merge request: Create*, and *Merge request: Update* to resolve. To approve it needs *Merge request: Approve*. It can't push, and can't merge.
+
+When you paste a token, granska tells you what it is missing. When it runs out within two weeks, granska says so, and *Make a copy* opens GitLab's page with all of it ticked already. Paste the new token with the gear above the list.
 
 Change the token with the gear above the list. It is kept sealed on this computer.
