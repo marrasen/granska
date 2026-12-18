@@ -102,6 +102,16 @@ func TestHostileMergeRequest(t *testing.T) {
 	if err := (Repo{Dir: src}).Fetch(ctx, base); err != nil || git("for-each-ref", "refs/granska") != "" {
 		t.Errorf("wrote to the user's own repository, %v", err)
 	}
+	if b, err := r.Before(ctx, head); err != nil || b != base {
+		t.Errorf("before the change: %q, %v", b, err)
+	}
+	first, err := r.Before(ctx, base) // the empty commit
+	if c, _ := r.Changed(ctx, first, base); err != nil || len(c) != 1 || c[0] != "a.go" {
+		t.Errorf("before the first commit: %q, %v", c, err)
+	}
+	if again, _ := r.Before(ctx, base); again != first {
+		t.Errorf("the empty commit changed from %q to %q", first, again)
+	}
 	if err := r.Fetch(ctx, "--upload-pack=evil"); err == nil {
 		t.Error("took an option for a commit")
 	}

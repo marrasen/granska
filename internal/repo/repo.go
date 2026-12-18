@@ -26,7 +26,7 @@ import (
 // user's own git does.
 type Remote struct{ Address, Token string }
 
-// Repo is a bare clone of our own, or a repository of the user's that is only read.
+// Repo is a bare clone of our own, or a repository of the user's that is only read, apart from [Repo.Before].
 type Repo struct {
 	Dir      string
 	Remote   Remote
@@ -219,6 +219,27 @@ func (r Repo) Resolve(ctx context.Context, name string) (string, error) {
 		return "", fmt.Errorf("commit %q not found in %s", name, r.Dir)
 	}
 	return strings.TrimSpace(string(b)), nil
+}
+
+// Before is the commit before one: its first parent. A first commit has none, so it gets an empty commit to be compared
+// with. That one is made here, the same each time, and git throws it away in time, as nothing refers to it.
+func (r Repo) Before(ctx context.Context, commit string) (string, error) {
+	if parent, err := r.Resolve(ctx, commit+"^"); err == nil {
+		return parent, nil
+	}
+	if _, err := r.Resolve(ctx, commit); err != nil {
+		return "", err
+	}
+	tree, err := local(ctx, r.Dir, "mktree") // with nothing in, it is the empty tree
+	if err != nil {
+		return "", err
+	}
+	when := "1970-01-01T00:00:00Z"
+	b, err := proc.Run(ctx, proc.Spec{Kind: proc.GitLocal, Dir: r.Dir, Path: "git",
+		Env: []string{"GIT_AUTHOR_DATE=" + when, "GIT_COMMITTER_DATE=" + when},
+		Args: append(append([]string{}, safe...), "-c", "user.name=granska", "-c", "user.email=granska", "commit-tree", "--no-gpg-sign",
+			"-m", "Nothing yet", strings.TrimSpace(string(tree)))})
+	return strings.TrimSpace(string(b)), err
 }
 
 // Has reports whether a commit is here already.

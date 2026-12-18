@@ -158,7 +158,12 @@ func (w *Window) local(ctx context.Context, args []string) (work, error) {
 		title = fmt.Sprintf("%s: %.12s to %.12s", filepath.Base(dir), args[1], args[2])
 	}
 	got := work{repo: repo.Repo{Dir: dir}, mr: model.MR{Project: dir, Title: title}}
-	if got.mr.Base, err = got.repo.Resolve(ctx, args[1]); err != nil {
+	if from, parent := strings.CutSuffix(args[1], "^"); parent {
+		got.mr.Base, err = got.repo.Before(ctx, from)
+	} else {
+		got.mr.Base, err = got.repo.Resolve(ctx, args[1])
+	}
+	if err != nil {
 		return work{}, err
 	}
 	if got.mr.Head, err = got.repo.Resolve(ctx, args[2]); err != nil {
