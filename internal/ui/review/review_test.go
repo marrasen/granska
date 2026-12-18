@@ -30,7 +30,7 @@ func TestViewingQuickly(t *testing.T) {
 	u.Focus(s.view)
 	press := func(k input.Key, m input.Mods) { w.Input(input.KeyPress{Key: k, Mods: m}) }
 	for i := range 5 {
-		if at := s.view.TopFile(); at != i {
+		if at := s.view.Current(); at != i {
 			t.Fatalf("file %d is at the top after %d presses", at, i)
 		}
 		press(input.KeyV, 0)
@@ -46,7 +46,7 @@ func TestViewingQuickly(t *testing.T) {
 	press(input.KeyHome, 0)
 	press(input.KeyK, 0)
 	press(input.KeyX, 0)
-	s.view.ShowFile(s.view.TopFile(), u)
+	s.view.ShowFile(s.view.Current(), u)
 	press(input.KeyDown, input.ModShift)
 	press(input.KeyDown, input.ModShift)
 	press(input.KeyY, 0)

@@ -103,10 +103,14 @@ func (v *View) EdgeScroll(p geom.Point, dt time.Duration, u *gunim.UI) geom.Poin
 	return geom.Pt(0, from-to)
 }
 
-// noteTop tells when another file has come to the top.
+// noteTop tells when the reader has come to another file, as it scrolled to the top or the keys went there.
 func (v *View) noteTop(u *gunim.UI) {
-	if now := v.TopFile(); now != v.top && now >= 0 {
+	if now := v.Current(); now != v.top && now >= 0 {
 		v.top = now
+		if v.lit.Jump(1); u != nil && v.glide {
+			v.lit.Jump(0)
+			v.lit.Animate(1, widget.Settle.Get(u.Theme()))
+		}
 		run(v, v.OnFile, now, u)
 	}
 }
@@ -133,6 +137,7 @@ func (v *View) Handle(e input.Event, u *gunim.UI) bool {
 		v.drop(u)
 	case input.PointerDown:
 		v.drop(u)
+		defer v.noteTop(u)
 		return v.press(e, u)
 	case input.PointerMove:
 		at, ok := u.Convert(e.Pos, v, u.Root()) // in the window, as the view may slide under a pointer that stands still
@@ -169,6 +174,7 @@ func (v *View) Handle(e input.Event, u *gunim.UI) bool {
 			return false
 		}
 		v.drop(u)
+		defer v.noteTop(u)
 		return v.key(e, u)
 	case input.KeyRelease:
 		v.link = span{}
@@ -193,6 +199,8 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 		}
 		if e.Pos.X >= v.view.W-v.tickW() {
 			run(v, v.OnTick, int(r.File), u)
+		} else if e.Pos.X >= v.view.W-v.tickW()-v.openW() {
+			run(v, v.OnOpen, int(r.File), u)
 		} else {
 			run(v, v.OnFold, int(r.File), u)
 		}

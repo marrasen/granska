@@ -2,7 +2,7 @@
 
 Pick one in the list with a click or `Enter`. The first time you open one of a project, granska downloads the project, which may take a while. After that it is quick.
 
-Read the diff. `n` goes to the next change. When you are done with a file, press `v`: the file folds, and you come to the next one. If somebody changes a file later, only that file is unviewed again.
+Read the diff. `n` goes to the next change. The file you are in has a coloured edge on its heading, and so does its line in *Changed files*. Click in a file to go into it. When you are done with it, press `v`: the file folds, and you come to the next one. *Open* on a heading, or `o`, opens the whole file in a tab. If somebody changes a file later, only that file is unviewed again.
 
 Press *Mark as reviewed* when you have read it all. Tick *Tested* first if you also tried it. That writes a comment and a reaction in GitLab, and works on merged ones too. If new commits come after your mark, the merge request comes back in the list, and *Since your review* shows only what is new.
 

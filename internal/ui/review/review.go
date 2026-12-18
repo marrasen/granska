@@ -88,6 +88,18 @@ func New(id string, c Change) *Diff {
 	}
 	s.view.OnFold = func(file int, u *gunim.UI) gunim.Intent { s.fold(file, !s.shown[file].folded, u); return nil }
 	s.view.OnTick = func(file int, u *gunim.UI) gunim.Intent { return s.tick(file, !s.files[file].Ticked, u) }
+	s.view.OnOpen = func(file int, u *gunim.UI) gunim.Intent {
+		at := s.Where()
+		if s.file(at) != file {
+			f := s.change.Files[file]
+			at = model.Spot{Path: f.New}
+			if f.New == "" || f.Status == 'D' {
+				at = model.Spot{Path: f.Old, Old: true}
+			}
+		}
+		s.Open(at, u)
+		return nil
+	}
 	s.view.OnGap = func(row int, all bool, u *gunim.UI) gunim.Intent { s.open(row, all, u); return nil }
 	if c.MR.Server != "" {
 		s.view.OnTalk = func(row int, u *gunim.UI) gunim.Intent { s.answer(row, u); return nil }
@@ -223,7 +235,7 @@ func (s *Diff) keys(e input.KeyPress, u *gunim.UI) bool {
 	if e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModAlt) || u.FocusTakesText() {
 		return false
 	}
-	file := s.view.TopFile()
+	file := s.view.Current()
 	if file < 0 {
 		return false
 	}

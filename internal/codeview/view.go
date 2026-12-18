@@ -25,8 +25,9 @@ func (p Pos) before(q Pos) bool { return p.Row < q.Row || p.Row == q.Row && p.Co
 // [widget.ScrollBars] for its bars.
 type View struct {
 	anim.Group
-	// OnFold runs when a file's heading is clicked, and OnTick when its tick is.
-	OnFold, OnTick func(file int, u *gunim.UI) gunim.Intent
+	// OnFold runs when a file's heading is clicked, OnTick when its tick is, and OnOpen when its Open is. Without OnOpen
+	// the heading has none.
+	OnFold, OnTick, OnOpen func(file int, u *gunim.UI) gunim.Intent
 	// OnGap runs when the lines left out at a row are asked for. All is set with Shift or Ctrl held.
 	OnGap func(row int, all bool, u *gunim.UI) gunim.Intent
 	// OnTalk runs when a row of a conversation is clicked.
@@ -35,7 +36,7 @@ type View struct {
 	OnName func(at Pos, u *gunim.UI) gunim.Intent
 	// OnRest runs when the pointer has rested on a name for a moment. ShowCard shows the answer.
 	OnRest func(at Pos, u *gunim.UI) gunim.Intent
-	// OnFile runs when another file comes to the top.
+	// OnFile runs when the reader comes to another file: as it comes to the top, or as the keys or a click go into it.
 	OnFile func(file int, u *gunim.UI) gunim.Intent
 
 	files  []File
@@ -71,7 +72,8 @@ type View struct {
 	pointer       geom.Point
 	inWindow      geom.Point // where the pointer stood as it was last seen to move
 	inside        bool
-	top           int // the file last told of to OnFile
+	top           int         // the file last told of to OnFile, which is the current one
+	lit           *anim.Float // how far the current file's heading has come to show that it is
 
 	card    card
 	link    span // the name under the pointer while Ctrl is held
@@ -90,8 +92,8 @@ type View struct {
 func New() *View {
 	v := &View{y: anim.NewFloat(0), x: anim.NewFloat(0), slide: anim.NewFloat(0), fade: anim.NewFloat(1), tint: anim.NewFloat(1), apart: anim.NewFloat(1),
 		tinting: map[int32]bool{}, laid: map[key]*line{}, nums: map[int32]text.Run{}, over: Pos{-1, 0}, top: -1, hit: -1, want: -1}
-	v.card.in = anim.NewFloat(0)
-	v.Add(v.y, v.x, v.slide, v.fade, v.apart, v.tint, v.card.in)
+	v.card.in, v.lit = anim.NewFloat(0), anim.NewFloat(1)
+	v.Add(v.y, v.x, v.slide, v.fade, v.apart, v.tint, v.card.in, v.lit)
 	return v
 }
 
@@ -185,6 +187,7 @@ func (v *View) set(files []File, rows []Row, split bool, keep int, u *gunim.UI) 
 	v.drop(u)
 	if len(was) == 0 || v.line == 0 {
 		v.y.Jump(0)
+		v.top = v.Current() // the first file is current from the start, as the one that has the screen does
 		v.search(false, u)
 		u.Invalidate()
 		return
@@ -422,12 +425,12 @@ func (v *View) ShowFile(file int, u *gunim.UI) {
 	v.scrollTo(v.rowY(from), u)
 }
 
-// TopFile is the file at the top once the view has come to rest, or -1.
-func (v *View) TopFile() int {
+// Current is the file the reader is in: the caret's where it is in sight, and else that of the first line in sight, or -1.
+func (v *View) Current() int {
 	if len(v.rows) == 0 {
 		return -1
 	}
-	return int(v.rows[v.restAt(v.y.Target()+v.headH()/2)].File)
+	return int(v.rows[v.Reading().Row].File)
 }
 
 // Caret is where the keys are.

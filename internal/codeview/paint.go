@@ -438,14 +438,27 @@ func (v *View) paintCode(p *paint.Painter, th *theme.Live, face *text.Face, size
 	}
 }
 
-// tickW is the width of the part of a heading that ticks the file.
+// tickW is the width of the part of a heading that ticks the file, and openW of the part before it that opens it.
 func (v *View) tickW() float32 { return 12 * v.col }
+func (v *View) openW() float32 {
+	if v.OnOpen == nil {
+		return 0
+	}
+	return 9 * v.col
+}
 
 // paintHead draws a file's heading at y: a chevron, the name, what it was called, and how many lines changed. The tick is at
 // its end. A heading held at the top casts a line, as code passes under it.
 func (v *View) paintHead(p *paint.Painter, th *theme.Live, file int32, y, w float32, held bool) {
 	fl, h := &v.files[file], v.headH()
 	p.RRect(geom.Rc(0, y, w, h), 0, paint.Solid(HeadFill.Get(th)))
+	if int(file) == v.top && len(v.files) > 1 { // the file the keys act on
+		lit := widget.Accent.Get(th)
+		tint := lit
+		tint.A, lit.A = uint8(0x1c*v.lit.Value()), uint8(float32(lit.A)*v.lit.Value())
+		p.RRect(geom.Rc(0, y, w, h), 0, paint.Solid(tint))
+		p.RRect(geom.Rc(0, y, 3, h), 0, paint.Solid(lit))
+	}
 	edge := paint.Solid(HeadEdge.Get(th))
 	if !held {
 		p.RRect(geom.Rc(0, y, w, 1), 0, edge)
@@ -463,7 +476,7 @@ func (v *View) paintHead(p *paint.Painter, th *theme.Live, file int32, y, w floa
 		ic = icon.File
 	}
 	widget.PaintIcon(p, th, ic, geom.Rc(8, mid-s/2, s, s), quiet)
-	x, room := 14+s, w-v.tickW()-16
+	x, room := 14+s, w-v.tickW()-v.openW()-16
 	put := func(f *text.Face, words string, c color.NRGBA) {
 		if words == "" || x >= room {
 			return
@@ -492,6 +505,12 @@ func (v *View) paintHead(p *paint.Painter, th *theme.Live, file int32, y, w floa
 	}
 	if fl.Plain {
 		return
+	}
+	if v.OnOpen != nil {
+		x, room = w-v.tickW()-v.openW(), w-v.tickW()
+		widget.PaintIcon(p, th, icon.FileText, geom.Rc(x, mid-s/2, s, s), quiet)
+		x += s + 6
+		put(face, "Open", quiet)
 	}
 	ic, c := icon.Square, quiet
 	if fl.Ticked {
