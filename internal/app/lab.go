@@ -42,7 +42,7 @@ func (l *lab) me(ctx context.Context) (int, error) {
 	if l.id == 0 {
 		u, err := l.Me(ctx)
 		if err != nil {
-			return 0, fmt.Errorf("asking who you are: %w", err)
+			return 0, fmt.Errorf("getting your GitLab user: %w", err)
 		}
 		l.id = u.ID
 	}
@@ -163,13 +163,13 @@ func (l *lab) Events(ctx context.Context, p model.Project) ([]model.Event, error
 		case e.Push != nil:
 			switch {
 			case strings.HasPrefix(e.Action, "deleted"):
-				m.What = "deleted the branch " + e.Push.Ref
+				m.What = "deleted branch " + e.Push.Ref
 			case e.Push.Commits == 1:
 				m.What = "pushed a commit to " + e.Push.Ref
 			case e.Push.Commits > 0:
 				m.What = fmt.Sprintf("pushed %d commits to %s", e.Push.Commits, e.Push.Ref)
 			default:
-				m.What = "made the branch " + e.Push.Ref
+				m.What = "created branch " + e.Push.Ref
 			}
 			m.Title = e.Push.Title
 		case e.Note != nil:
@@ -254,7 +254,7 @@ func (l *lab) say(ctx context.Context, project int, mr model.MR, r model.Remark)
 	// The one on screen, which need not be the newest. One with the same head may have been compared with another base.
 	i := slices.IndexFunc(all, func(v gitlab.Version) bool { return v.Head == mr.Head && v.Base == mr.Base })
 	if i < 0 {
-		return false, errors.New("GitLab no longer knows the version that you are reading. Show the new version to comment on it")
+		return false, errors.New("GitLab no longer has the version you're viewing. Show the new version to comment on it")
 	}
 	end := func(n model.Line) gitlab.End {
 		path := r.On.New
@@ -288,13 +288,13 @@ func (l *lab) say(ctx context.Context, project int, mr model.MR, r model.Remark)
 func (l *lab) about(ctx context.Context, project, iid int, a *review.About) {
 	m, err := l.MR(ctx, project, iid)
 	if err != nil {
-		a.Failed = "The description can't be read. " + err.Error()
+		a.Failed = "Couldn't read the description. " + err.Error()
 	} else if a.Description = m.About; m.State != "opened" {
 		a.Approval = nil
 	}
 	if m.State == "opened" {
 		if got, err := l.Approvals(ctx, project, iid); err != nil {
-			a.Failed = strings.TrimSpace(a.Failed + "\nWho approved it can't be read. " + err.Error())
+			a.Failed = strings.TrimSpace(a.Failed + "\nCouldn't read the approvals. " + err.Error())
 		} else {
 			a.Approval = &model.Approval{Mine: got.Mine, May: got.May}
 			for _, by := range got.By {
@@ -304,7 +304,7 @@ func (l *lab) about(ctx context.Context, project, iid int, a *review.About) {
 	}
 	all, err := l.Discussions(ctx, project, iid)
 	if err != nil {
-		a.Failed = strings.TrimSpace(a.Failed + "\nThe comments can't be read. " + err.Error())
+		a.Failed = strings.TrimSpace(a.Failed + "\nCouldn't read the comments. " + err.Error())
 		return
 	}
 	a.Threads = nil

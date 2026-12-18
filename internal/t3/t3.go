@@ -15,11 +15,11 @@ func Thread(link string) (name string, err error) {
 	link = strings.TrimSpace(link)
 	u, err := url.Parse(link)
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" && u.Scheme != "t3code" {
-		return "", errors.New("that isn't a link to a thread. Choose Copy thread in T3 Code and paste what you get")
+		return "", errors.New("that isn't a thread link. In T3 Code, choose Copy thread and paste the link here")
 	}
 	m := thread.FindStringSubmatch("/" + u.Host + u.Path)
 	if m == nil {
-		return "", errors.New("that link doesn't name a thread. Choose Copy thread in T3 Code and paste what you get")
+		return "", errors.New("that link doesn't point to a thread. In T3 Code, choose Copy thread and paste the link here")
 	}
 	return m[1] + "/" + m[2], nil
 }

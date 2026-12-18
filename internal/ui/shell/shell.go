@@ -143,7 +143,7 @@ type Shell struct {
 func New(st State) *Shell {
 	s := &Shell{change: st.Change, dock: dock.NewDock(0), files: map[string]*code.Pane{}, homes: map[string]home{}, last: diffPane, at: -1,
 		busy: kit.NewDoing(false), toasts: widget.NewToasts(), palette: widget.NewPalette()}
-	s.palette.Placeholder = "Go to a file"
+	s.palette.Placeholder = "Go to file"
 
 	s.diff = review.New(diffPane, st.Change)
 	s.diff.SetSplit(st.Split, nil)
@@ -153,7 +153,7 @@ func New(st State) *Shell {
 	s.diff.Open = func(at model.Spot, u *gunim.UI) { s.jump(paneOf(at), &at, u) }
 	s.diff.Moved, s.still = s.moved, func() {}
 	s.diff.Over = func(u *gunim.UI) {
-		t := kit.Told{Title: "You have viewed every file", Kind: widget.ToastSuccess}
+		t := kit.Told{Title: "All files viewed", Kind: widget.ToastSuccess}
 		if st.Change.MR.Server != "" && !s.stand.now.Reviewed {
 			t.Button, t.Do = "Mark as reviewed", Mark{s.stand.tested.Checked()}
 		}
@@ -239,7 +239,7 @@ func (s *Shell) header() gunim.Node {
 	}
 	tools = widget.Row(tools, kit.HelpButton(s.help))
 	tools.Gap = theme.Fixed[float32](2)
-	ways := widget.Row(button(icon.House, "Open another merge request", func(u *gunim.UI) gunim.Intent { s.still(); u.Send(s, s.place()); return Leave{} }), s.back, s.forward)
+	ways := widget.Row(button(icon.House, "Back to the merge request list", func(u *gunim.UI) gunim.Intent { s.still(); u.Send(s, s.place()); return Leave{} }), s.back, s.forward)
 	ways.Gap = theme.Fixed[float32](2)
 	row := widget.Row(ways, words, s.busy, s.diff.Viewed, tools)
 	if mr.Server != "" {
@@ -286,7 +286,7 @@ func (s *Shell) file(id string) *code.Pane {
 		p = code.NewPane(id, at)
 		p.Question, p.Comment = s.ask, func(at model.Spot, last int, u *gunim.UI) {
 			if !s.diff.Holds(at) {
-				s.tell(kit.Told{Title: "The change doesn't touch this file, so it can't be commented on", Kind: widget.ToastInfo}, u)
+				s.tell(kit.Told{Title: "This file isn't part of the change, so you can't comment on it", Kind: widget.ToastInfo}, u)
 				return
 			}
 			s.diff.CommentOn(at, last, u)
@@ -295,7 +295,7 @@ func (s *Shell) file(id string) *code.Pane {
 		p.Preview = func(u *gunim.UI) { s.preview(id, u) }
 		p.Other = func(at model.Spot, u *gunim.UI) {
 			if !s.diff.Holds(at) {
-				s.tell(kit.Told{Title: "The change doesn't touch this file", Kind: widget.ToastInfo}, u)
+				s.tell(kit.Told{Title: "This file isn't part of the change", Kind: widget.ToastInfo}, u)
 				return
 			}
 			s.jump(diffPane, &at, u)
@@ -545,7 +545,7 @@ func Register(w *gunim.Window) {
 	gunim.RegisterPatch(w, name, (*Shell).tell)
 	gunim.RegisterPatch(w, name, func(s *Shell, d kit.Said, u *gunim.UI) {
 		if !s.Said(d, u) && d.Failed != "" && !d.There {
-			s.tell(kit.Told{Title: "Your comment isn't in GitLab", Body: d.Failed + " What you wrote is still there when you comment on the same lines again.", Kind: widget.ToastError}, u)
+			s.tell(kit.Told{Title: "Couldn't post the comment", Body: d.Failed + ". Your text is kept as a draft for these lines.", Kind: widget.ToastError}, u)
 		}
 	})
 	gunim.RegisterPatch(w, name, func(s *Shell, b kit.Busy, u *gunim.UI) { s.busy.Set(b.Words, u) })

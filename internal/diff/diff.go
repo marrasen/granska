@@ -32,7 +32,7 @@ func (f File) Path() string {
 	return f.New
 }
 
-var errShort = errors.New("git's diff ends too early")
+var errShort = errors.New("git diff output ended unexpectedly")
 
 // Parse reads the output of git diff --raw --no-abbrev -z --patch -U0.
 func Parse(b []byte) ([]File, error) {
@@ -52,7 +52,7 @@ func Parse(b []byte) ([]File, error) {
 		}
 		m := strings.Fields(meta[1:])
 		if len(m) != 5 {
-			return nil, fmt.Errorf("git's diff has an odd line: %q", meta)
+			return nil, fmt.Errorf("unexpected line in git diff output: %q", meta)
 		}
 		f := File{Status: m[4][0], OldBlob: m[2], NewBlob: m[3]}
 		f.Link, f.Module = m[0] == "120000" || m[1] == "120000", m[0] == "160000" || m[1] == "160000"
@@ -88,10 +88,10 @@ func patches(files []File, b []byte) error {
 			}
 			at, again = at+1, false
 			if at >= len(files) {
-				return errors.New("git's diff has more patches than files")
+				return errors.New("git diff output has more patches than files")
 			}
 		case at < 0:
-			return fmt.Errorf("git's diff has an odd line: %q", l)
+			return fmt.Errorf("unexpected line in git diff output: %q", l)
 		case strings.HasPrefix(l, "Binary files ") || l == "GIT binary patch":
 			files[at].Binary = true
 		case strings.HasPrefix(l, "@@ "):
@@ -125,7 +125,7 @@ func patches(files []File, b []byte) error {
 func hunk(l string) (h Hunk, err error) {
 	f := strings.Fields(l)
 	if len(f) < 4 || f[1][0] != '-' || f[2][0] != '+' {
-		return h, fmt.Errorf("git's diff has an odd line: %q", l)
+		return h, fmt.Errorf("unexpected line in git diff output: %q", l)
 	}
 	side := func(s string) (from, to int, err error) {
 		first, count, some := strings.Cut(s[1:], ",")
@@ -137,7 +137,7 @@ func hunk(l string) (h Hunk, err error) {
 		}
 		at, err := strconv.Atoi(first)
 		if err != nil || at < 0 || n < 0 {
-			return 0, 0, fmt.Errorf("git's diff has an odd line: %q", l)
+			return 0, 0, fmt.Errorf("unexpected line in git diff output: %q", l)
 		}
 		if n > 0 { // with no lines, the number is of the line before
 			at--

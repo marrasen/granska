@@ -10,7 +10,7 @@ import (
 // ours is the commit whose files a spot is in, which must be the project's own.
 func (f *Flow) ours(at model.Spot) (string, error) {
 	if at.Outside {
-		return "", errors.New("git knows only the project's own files, and this is a library's")
+		return "", errors.New("history is only available for the project's own files, and this file is from a library")
 	}
 	return f.commit(at.Old), nil
 }

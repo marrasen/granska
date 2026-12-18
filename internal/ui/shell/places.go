@@ -105,7 +105,7 @@ func (s *Shell) changed(c dock.Change, u *gunim.UI) gunim.Intent {
 		return nil
 	case dock.Detach:
 		s.dock.SetLayout(s.layout, u) // the tab goes back
-		s.tell(kit.Told{Title: "A tab can't have a window of its own yet", Kind: widget.ToastInfo}, u)
+		s.tell(kit.Told{Title: "Tabs can't be moved to a separate window yet", Kind: widget.ToastInfo}, u)
 		return nil
 	case dock.Show:
 		if reads(c.ID) && c.ID != s.last {
@@ -162,7 +162,7 @@ func (s *Shell) show(pane string, at *model.Spot, u *gunim.UI) {
 func (s *Shell) preview(pane string, u *gunim.UI) {
 	name, text, ok := s.file(pane).Markdown()
 	if !ok {
-		s.tell(kit.Told{Title: "Only a Markdown file can be shown as it reads", Kind: widget.ToastInfo}, u)
+		s.tell(kit.Told{Title: "Preview is only available for Markdown files", Kind: widget.ToastInfo}, u)
 		return
 	}
 	s.md.Set(pane, name, text, u)
@@ -297,7 +297,7 @@ func (s *Shell) beside(pane string, u *gunim.UI) {
 		}
 	}
 	if to.Side != dock.Into && len(g.Kids) == 1 {
-		s.tell(kit.Told{Title: "Open another file first, to have two side by side", Kind: widget.ToastInfo}, u)
+		s.tell(kit.Told{Title: "Open another file first to split the view", Kind: widget.ToastInfo}, u)
 		return
 	}
 	l.Move(pane, to)
@@ -408,9 +408,9 @@ func (s *Shell) tabMenu() *widget.ContextMenu {
 		}
 		others := slices.Delete(slices.Clone(ids), i, i+1)
 		m.SetItems([]widget.MenuItem{{Label: "Close", Hint: "Ctrl+W", Disabled: on == diffPane},
-			{Label: "Close the others", Disabled: !shut(others)},
-			{Label: "Close those to the left", Disabled: !shut(ids[:i])},
-			{Label: "Close those to the right", Disabled: !shut(ids[i+1:])},
+			{Label: "Close others", Disabled: !shut(others)},
+			{Label: "Close to the left", Disabled: !shut(ids[:i])},
+			{Label: "Close to the right", Disabled: !shut(ids[i+1:])},
 			{Label: "Close all", Disabled: !shut(ids), Break: true}})
 		return true
 	}

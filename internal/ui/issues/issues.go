@@ -119,9 +119,9 @@ func New(st State) *Screen {
 		return sh
 	}
 	s.kinds.OnChange = func(i int, _ *gunim.UI) gunim.Intent { return s.choices[i] }
-	s.lanes.Placeholder = "Add a lane"
+	s.lanes.Placeholder = "Add a list"
 	s.lanes.OnPick = func(i int, _ *gunim.UI) gunim.Intent { return AddLane{s.offered[i]} }
-	add := button(icon.Plus, "Add a lane", s.addLane)
+	add := button(icon.Plus, "Add list…", s.addLane)
 	s.onBoard = widget.NewFold(gap(widget.Row(s.kinds, add), 4), false)
 
 	s.list.Item = s.item
@@ -140,7 +140,7 @@ func New(st State) *Screen {
 
 	s.title.Face = widget.MediumFont
 	tools := widget.Row(button(icon.RefreshCw, kit.KeySync.Tip(), widget.Sends(Sync{})), kit.HelpButton(s.help))
-	back := button(icon.ArrowLeft, "Back to the merge requests (Alt+Left)", widget.Sends(Back{}))
+	back := button(icon.ArrowLeft, "Back to merge requests (Alt+Left)", widget.Sends(Back{}))
 	bar := widget.Row(back, s.title, s.status, s.asking, gap(tools, 2))
 	bar.Grow(s.status, 1)
 	bar.Cross = widget.CrossCenter
@@ -214,13 +214,13 @@ func (s *Screen) Set(st State, u *gunim.UI) {
 	case st.Syncing && st.Synced.IsZero():
 		s.status.Text = ""
 	case st.Synced.IsZero():
-		s.status.Text = "Not asked GitLab yet"
+		s.status.Text = "Not updated yet"
 	default:
-		s.status.Text = "Asked GitLab " + kit.Ago(st.Now.Sub(st.Synced))
+		s.status.Text = "Updated " + kit.Ago(st.Now.Sub(st.Synced))
 	}
 	asking := ""
 	if st.Syncing {
-		asking = "Asking GitLab"
+		asking = "Updating"
 	}
 	s.asking.Set(asking, u)
 	if s.failing.SetOpen(st.Failed != "", u); st.Failed != "" {
@@ -293,11 +293,11 @@ func (s *Screen) fill(u *gunim.UI) {
 	}
 	switch {
 	case s.state.Synced.IsZero() && s.state.Syncing:
-		s.empty.Text = "Asking GitLab for the issues"
+		s.empty.Text = "Loading issues from GitLab"
 	case s.state.Synced.IsZero():
-		s.empty.Text = "Nothing is known yet"
+		s.empty.Text = "Not loaded yet"
 	default:
-		s.empty.Text = "No issues here"
+		s.empty.Text = "No issues"
 	}
 	s.list.SetKeys(keys, held(s.list, u))
 	s.blank.SetOpen(len(keys) == 0, u)
@@ -314,7 +314,7 @@ func (s *Screen) fill(u *gunim.UI) {
 
 func (s *Screen) item(k widget.Key) widget.TreeItem {
 	if k == "closed" {
-		return widget.TreeItem{Text: "Closed lately", Branch: true, Open: !s.shut, Face: widget.MediumFont, Icon: icon.CircleCheck}
+		return widget.TreeItem{Text: "Recently closed", Branch: true, Open: !s.shut, Face: widget.MediumFont, Icon: icon.CircleCheck}
 	}
 	is := s.rows[k]
 	it := widget.TreeItem{Text: "#" + strconv.Itoa(is.IID) + "  " + is.Title, Icon: icon.CircleDot}
@@ -399,7 +399,7 @@ func (s *Screen) addLane(u *gunim.UI) gunim.Intent {
 	switch s.state.Kind {
 	case issues.Labels:
 		for _, l := range s.state.Labels {
-			offer("l:"+l.Name, l.Name, "a list on the board in GitLab, for everybody", icon.Tags)
+			offer("l:"+l.Name, l.Name, "Adds a list to the board in GitLab, for everyone", icon.Tags)
 		}
 	case issues.Assignees:
 		for _, p := range s.state.People {
@@ -412,7 +412,7 @@ func (s *Screen) addLane(u *gunim.UI) gunim.Intent {
 	}
 	s.lanes.Status = ""
 	if len(items) == 0 {
-		s.lanes.Status = "Every lane there could be is on the board"
+		s.lanes.Status = "All available lists are already on the board"
 	}
 	at, _ := u.Bounds(s)
 	s.lanes.Open(s, geom.Rc(0, 90, at.Size().W, 0), u)

@@ -65,7 +65,7 @@ func Since(ctx context.Context, mr model.MR, reviewed, base string, from Source,
 		base = mr.Base
 	}
 	if err := from.Fetch(ctx, mr.Head, mr.Base, reviewed, base); err != nil {
-		return nil, fmt.Errorf("getting the version that you reviewed: %w", err)
+		return nil, fmt.Errorf("getting the reviewed version: %w", err)
 	}
 	own := map[string]bool{}
 	for _, v := range [][2]string{{mr.Base, mr.Head}, {base, reviewed}} { // a file may have been taken back since
@@ -97,7 +97,7 @@ func Load(ctx context.Context, mr model.MR, from Source, keep Keeper) (*Flow, er
 
 func load(ctx context.Context, mr model.MR, from Source, keep Keeper, fits func(diff.File) bool) (*Flow, error) {
 	if mr.Base == "" || mr.Head == "" {
-		return nil, errors.New("GitLab has no diff for this merge request, perhaps as it has no commits")
+		return nil, errors.New("GitLab has no diff for this merge request. It may have no commits")
 	}
 	if err := from.Fetch(ctx, mr.Head, mr.Base); err != nil {
 		return nil, err
@@ -114,7 +114,7 @@ func load(ctx context.Context, mr model.MR, from Source, keep Keeper, fits func(
 	slices.SortStableFunc(found, func(a, b diff.File) int { return compare(a.Path(), b.Path()) })
 	viewed, err := keep.Viewed(mr)
 	if err != nil {
-		return nil, fmt.Errorf("reading which files you have viewed: %w", err)
+		return nil, fmt.Errorf("reading viewed files: %w", err)
 	}
 	f := &Flow{Change: Change{MR: mr, Files: make([]File, len(found))}, keep: keep, viewed: viewed}
 	var texts [2][][]byte
@@ -140,17 +140,17 @@ func load(ctx context.Context, mr model.MR, from Source, keep Keeper, fits func(
 		was, now := texts[0][i], texts[1][i]
 		switch {
 		case d.Module:
-			n.Note = "Another repository's commit: from " + short(d.OldBlob) + " to " + short(d.NewBlob)
+			n.Note = "Submodule commit changed from " + short(d.OldBlob) + " to " + short(d.NewBlob)
 		case d.Binary:
-			n.Note = "Not text, so there is nothing to show"
+			n.Note = "Binary file not shown"
 		case d.Status != 'A' && was == nil || d.Status != 'D' && now == nil:
-			n.Note = "Too large to show"
+			n.Note = "File too large to show"
 		case len(d.Hunks) == 0 && d.Old != d.New:
-			n.Note = "Renamed, with nothing else changed"
+			n.Note = "Renamed without changes"
 		case len(d.Hunks) == 0 && len(was)+len(now) == 0:
-			n.Note = "An empty file"
+			n.Note = "Empty file"
 		case len(d.Hunks) == 0:
-			n.Note = "Only its permissions changed"
+			n.Note = "File mode changed"
 		default:
 			if d.Status != 'A' {
 				n.OldText = string(was)

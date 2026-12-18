@@ -120,7 +120,7 @@ func (p *Pane) Ask(from gunim.Node, u *gunim.UI) {
 	u.Send(from, Load{p.id, p.want})
 	u.After(slow, func(u *gunim.UI) {
 		if p.file == nil && p.words.Text == "" {
-			p.doing.Set("Reading the file", u)
+			p.doing.Set("Loading file", u)
 		}
 	})
 }
@@ -228,7 +228,7 @@ func (p *Pane) spot(at codeview.Pos) (m model.Spot, name string, ok bool) {
 func (p *Pane) named(at codeview.Pos, u *gunim.UI, ask func(model.Spot, string) gunim.Intent) gunim.Intent {
 	m, name, ok := p.spot(at)
 	if !ok {
-		p.Tell(kit.Told{Title: "Click a name first", Kind: widget.ToastInfo}, u)
+		p.Tell(kit.Told{Title: "Place the cursor on a name first", Kind: widget.ToastInfo}, u)
 		return nil
 	}
 	return ask(m, name)
@@ -303,7 +303,7 @@ func (p *Pane) copy(u *gunim.UI) {
 		to.Commit, to.Path, to.Library = "", Name(at), true
 	}
 	u.SetClipboard(reference.Text(p.file.MR, to))
-	p.Tell(kit.Told{Title: "Copied a reference", Body: kit.Lines(first, last) + " of " + path.Base(filepath.ToSlash(at.Path)), Kind: widget.ToastSuccess}, u)
+	p.Tell(kit.Told{Title: "Reference copied", Body: kit.Lines(first, last) + " of " + path.Base(filepath.ToSlash(at.Path)), Kind: widget.ToastSuccess}, u)
 }
 
 func count(n int, of string) string {
@@ -324,7 +324,7 @@ func label(words string, quiet bool) *widget.Label {
 // SetBlame shows who last changed each line, beside it.
 func (p *Pane) SetBlame(b Blamed, u *gunim.UI) {
 	if b.Failed != "" {
-		p.Tell(kit.Told{Title: "Can't say who changed what", Body: b.Failed, Kind: widget.ToastWarning}, u)
+		p.Tell(kit.Told{Title: "Couldn't load blame", Body: b.Failed, Kind: widget.ToastWarning}, u)
 		return
 	}
 	words := make([]string, len(b.Blame.Of))

@@ -46,12 +46,12 @@ type Screen struct {
 func New(s State) *Screen {
 	c := &Screen{address: widget.NewTextField(), token: widget.NewTextField(), folder: widget.NewTextField(),
 		open: widget.NewButton("Open"), back: widget.NewButton("Back"), wrong: widget.NewLabel("")}
-	title := widget.NewLabel("Which GitLab?")
+	title := widget.NewLabel("Connect to GitLab")
 	title.Size = widget.HeadingSize
-	c.address.Placeholder = "https://gitlab.example.com, or a merge request there"
+	c.address.Placeholder = "https://gitlab.example.com or a merge request URL"
 	c.address.SetText(s.Address, nil)
 	c.folder.SetText(s.Folder, nil)
-	c.token.Secret, c.token.EyeLabel, c.token.EyeHideLabel = true, "Show the token", "Hide the token"
+	c.token.Secret, c.token.EyeLabel, c.token.EyeHideLabel = true, "Show token", "Hide token"
 	send := func(string, *gunim.UI) gunim.Intent { return c.ready() }
 	c.address.OnCommit, c.token.OnCommit, c.folder.OnCommit = send, send, send
 	c.open.Kind, c.open.OnClick = widget.ButtonPrimary, func(*gunim.UI) gunim.Intent { return c.ready() }
@@ -59,29 +59,29 @@ func New(s State) *Screen {
 	buttons := widget.Row(c.open, kit.HelpButton(c.help))
 	if s.Change {
 		buttons = widget.Row(c.open, c.back, kit.HelpButton(c.help))
-		c.token.Placeholder = "Leave empty to keep the one there is"
+		c.token.Placeholder = "Leave empty to keep the current token"
 	}
 
-	browse := widget.NewIconButton(icon.FolderOpen, "Choose a folder")
+	browse := widget.NewIconButton(icon.FolderOpen, "Select folder…")
 	browse.OnClick = widget.Sends(Choose{})
 	folder := widget.Row(c.folder, browse)
 	folder.Grow(c.folder, 1)
-	tokens := widget.NewLink("Make one in GitLab")
+	tokens := widget.NewLink("Create one in GitLab")
 	if s.Change {
-		tokens.Text = "Make a copy of this one in GitLab"
+		tokens.Text = "Create a new one in GitLab based on this one"
 	}
 	tokens.Icon, tokens.IconAfter = icon.ExternalLink, true
 	tokens.OnClick = func(*gunim.UI) gunim.Intent { return Tokens{c.address.Text()} }
 	c.ask = widget.NewFold(part("Token", c.token,
-		"Choose Fine-grained token in GitLab. For the projects you review, tick Read for Project, Merge request, Commit, Event "+
-			"and Work item, and Code: Download. For yourself, tick User: Read and Event: Read. To mark merge requests as reviewed, also "+
-			"tick Work item: Create, Update and Delete. To comment, tick Merge request: Create and Update, and to approve, Merge request: Approve. For the issue boards, tick Label: Read and Member: Read. "+
-			"granska tells you what is missing once you paste it. It is kept sealed on this computer.", tokens), s.NeedToken || s.Change)
+		"Create a fine-grained token in GitLab. For the projects you review, select Read for Project, Merge request, Commit, Event "+
+			"and Work item, and Code: Download. For your user, select User: Read and Event: Read. To mark merge requests as reviewed, also "+
+			"select Work item: Create, Update and Delete. To comment, select Merge request: Create and Update, and to approve, Merge request: Approve. For issue boards, select Label: Read and Member: Read. "+
+			"granska shows what's missing after you paste the token. It's stored on this computer, encrypted on Windows.", tokens), s.NeedToken || s.Change)
 
 	c.wrong.Color, c.wrong.Selectable = widget.FieldError, true
 
 	all := gap(widget.Column(title, part("Address", c.address, "", nil), c.ask,
-		part("Folder for granska's copies", folder, "granska clones projects here, and never touches your own checkouts.", nil),
+		part("Folder for project copies", folder, "granska clones projects here. Your own checkouts are never changed.", nil),
 		buttons, c.wrong), 18)
 	all.Cross, all.PartGaps = widget.CrossStretch, true
 	middle := widget.NewBox(widget.NewSized(all, 620, 0))

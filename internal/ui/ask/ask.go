@@ -96,7 +96,7 @@ func names() []widget.MenuItem {
 }
 
 func efforts() []widget.MenuItem {
-	said := map[string]string{"": "Usual", "xhigh": "Extra high"}
+	said := map[string]string{"": "Default", "xhigh": "Extra high"}
 	items := make([]widget.MenuItem, len(ask.Efforts))
 	for i, e := range ask.Efforts {
 		if items[i].Label = said[e]; items[i].Label == "" {
@@ -121,9 +121,9 @@ func New(st State) *Pane {
 	p.send.Kind, p.send.KeepFocus, p.send.OnClick = widget.ButtonPrimary, true, p.ask
 	p.llm.SetSelected(max(0, slices.Index(ask.Models, st.Mind.Model)), nil)
 	p.effort.SetSelected(max(0, slices.Index(ask.Efforts, st.Mind.Effort)), nil)
-	p.llm.Tooltip, p.effort.Tooltip = "Who answers", "How hard it thinks. More takes longer, and uses more of your plan"
+	p.llm.Tooltip, p.effort.Tooltip = "Model", "Effort. Higher effort takes longer and uses more of your plan"
 
-	not := widget.NewIconButton(icon.X, "Don't ask about these lines (Esc)")
+	not := widget.NewIconButton(icon.X, "Don't include these lines (Esc)")
 	not.KeepFocus, not.OnClick = true, func(u *gunim.UI) gunim.Intent { p.Quote(nil, u); return nil }
 	code := widget.NewIcon(icon.TextQuote, "")
 	lines := widget.Row(code, p.quote, not)
@@ -142,7 +142,7 @@ func New(st State) *Pane {
 	work.Gap = theme.Fixed[float32](12)
 	p.work = widget.NewFold(work, false)
 
-	anew := widget.NewIconButton(icon.MessageSquarePlus, "Begin a new conversation")
+	anew := widget.NewIconButton(icon.MessageSquarePlus, "New conversation")
 	anew.KeepFocus, anew.OnClick = true, widget.Sends(Clear{})
 	room := widget.NewLabel("")
 	tools := widget.Row(anew, room, p.llm, p.effort, p.send)
@@ -152,7 +152,7 @@ func New(st State) *Pane {
 	tools.Grow(room, 1)
 	tools.Gap = theme.Fixed[float32](8)
 	p.link = widget.NewTextField()
-	p.link.Placeholder = "The T3 Code thread's link: Copy thread, and paste it here"
+	p.link.Placeholder = "Paste a T3 Code thread link (Copy thread in T3 Code)"
 	p.link.OnCommit = func(link string, u *gunim.UI) gunim.Intent {
 		p.link.SetText("", u)
 		p.linked.SetOpen(false, u)
@@ -174,15 +174,15 @@ func New(st State) *Pane {
 
 // elsewhere is the button with the ways to the chat that made the change.
 func (p *Pane) elsewhere(url string) gunim.Node {
-	b := widget.NewMenuButton("", []widget.MenuItem{{Label: "Write it in the T3 Code thread that made this", Icon: icon.MessageSquareShare},
-		{Label: "Choose another T3 Code thread", Icon: icon.Link}, {Label: "Copy claude --from-pr", Icon: icon.SquareTerminal}})
+	b := widget.NewMenuButton("", []widget.MenuItem{{Label: "Ask in the T3 Code thread that created this", Icon: icon.MessageSquareShare},
+		{Label: "Choose a different T3 Code thread…", Icon: icon.Link}, {Label: "Copy claude --from-pr", Icon: icon.SquareTerminal}})
 	b.Icon, b.Ghost, b.KeepFocus = icon.MessageSquareShare, true, true
 	b.OnPick = func(i int, u *gunim.UI) gunim.Intent {
 		if i < 2 {
 			return p.over("", i == 1)
 		}
 		u.SetClipboard("claude --from-pr " + url)
-		p.Tell(kit.Told{Title: "Copied the command", Body: "Run it in a checkout of the project. It goes on with the session that made the merge request, if that was Claude Code.", Kind: widget.ToastSuccess}, u)
+		p.Tell(kit.Told{Title: "Command copied", Body: "Run it in a checkout of the project. It continues the session that created the merge request, if that was Claude Code.", Kind: widget.ToastSuccess}, u)
 		return nil
 	}
 	return b
@@ -281,8 +281,8 @@ func (p *Pane) row(k widget.Key) gunim.Node {
 	_, n, _ := strings.Cut(string(k), "/")
 	i, _ := strconv.Atoi(n)
 	if i == 0 || i > len(p.state.Messages) {
-		hello := widget.NewLabel("Claude can read this change and the code round it, and do nothing else. Select some lines in the code and press a to ask about them. " +
-			"What you ask, and the code it reads to answer, goes to Anthropic with your own login.")
+		hello := widget.NewLabel("Claude can read this change and the surrounding code, and can't do anything else. Select lines in the code and press a to ask about them. " +
+			"Your questions, and the code Claude reads to answer them, are sent to Anthropic using your own login.")
 		hello.Color = widget.Placeholder
 		return in(hello, 14, 10)
 	}
@@ -327,10 +327,10 @@ func (p *Pane) answer(m ask.Message, busy bool) *answer {
 	a.words = kit.Markdown("", kit.Prose{Colour: tsx.ForName, File: p.file, Open: func(at model.Spot, u *gunim.UI) { p.Open(at, u) }})
 	a.looked.Color, a.looked.MaxLines = widget.Placeholder, 1
 	a.failed.Color, a.failed.Selectable = widget.FieldError, true
-	copied := widget.NewIconButton(icon.Copy, "Copy the answer")
+	copied := widget.NewIconButton(icon.Copy, "Copy answer")
 	copied.KeepFocus, copied.OnClick = true, func(u *gunim.UI) gunim.Intent {
 		u.SetClipboard(a.said)
-		p.Tell(kit.Told{Title: "Copied the answer", Kind: widget.ToastSuccess}, u)
+		p.Tell(kit.Told{Title: "Answer copied", Kind: widget.ToastSuccess}, u)
 		return nil
 	}
 	row := widget.Row(a.looked, copied)

@@ -38,7 +38,7 @@ func (a *app) connect(server string) error {
 	}
 	token, err := keyseal.Read(a.tokenFile(server))
 	if err != nil {
-		return fmt.Errorf("the kept token can't be read: %w", err)
+		return fmt.Errorf("couldn't read the saved token: %w", err)
 	}
 	if token == "" {
 		return nil
@@ -64,7 +64,7 @@ func (a *app) begin(ctx context.Context, in start.Open) {
 	in.Address, in.Token, in.Folder = strings.TrimSpace(in.Address), strings.TrimSpace(in.Token), strings.TrimSpace(in.Folder)
 	a.state.Address, a.state.Folder = in.Address, in.Folder
 	if !filepath.IsAbs(in.Folder) {
-		a.state.Error = "The folder needs its whole path, such as " + a.settings.Folder
+		a.state.Error = "Enter the folder's full path, such as " + a.settings.Folder
 		return
 	}
 	a.settings.Folder = in.Folder
@@ -78,7 +78,7 @@ func (a *app) begin(ctx context.Context, in start.Open) {
 	}
 	server, err := gitlab.ParseServer(in.Address)
 	if err != nil {
-		a.state.Error = "That isn't an address. It looks like https://gitlab.example.com, or is that of a merge request there"
+		a.state.Error = "That isn't a valid address. Enter a GitLab address, such as https://gitlab.example.com, or the address of a merge request"
 		return
 	}
 	token := in.Token
@@ -92,7 +92,7 @@ func (a *app) begin(ctx context.Context, in start.Open) {
 	a.turn++
 	turn := a.turn
 	ctx, a.stop = context.WithCancel(ctx)
-	a.state.Working = kit.Progress{Title: "Signing in", Doing: "Asking GitLab who you are", Share: -1}
+	a.state.Working = kit.Progress{Title: "Signing in", Doing: "Connecting to GitLab", Share: -1}
 	a.apart(ctx, func() func() {
 		l, err := newLab(server, token)
 		if err == nil {
@@ -134,13 +134,13 @@ func (a *app) openMR(ctx context.Context, address, given string) {
 	a.state.Address = address
 	base, project, iid, err := gitlab.ParseMR(address)
 	if err != nil {
-		a.state.Error = "That isn't a merge request's address. It looks like https://gitlab.example.com/group/project/-/merge_requests/123"
+		a.state.Error = "That isn't a merge request address. It should look like https://gitlab.example.com/group/project/-/merge_requests/123"
 		return
 	}
 	token := given
 	if token == "" {
 		if token, err = keyseal.Read(a.tokenFile(base)); err != nil {
-			a.state.Error, a.state.NeedToken = "The kept token can't be read: "+err.Error(), true
+			a.state.Error, a.state.NeedToken = "Couldn't read the saved token: "+err.Error(), true
 			return
 		}
 	}
@@ -199,7 +199,7 @@ func gitSays(words string, say func(kit.Progress)) func(string) {
 		case what == "Receiving objects":
 			say(kit.Progress{Doing: words, Count: count, Share: share})
 		case what == "Resolving deltas":
-			say(kit.Progress{Doing: "Unpacking it", Count: count, Share: share})
+			say(kit.Progress{Doing: "Unpacking", Count: count, Share: share})
 		}
 	}
 }
@@ -207,13 +207,13 @@ func gitSays(words string, say func(kit.Progress)) func(string) {
 // fetchMR asks GitLab about a merge request and sees to it that the project is cloned in folder. It calls accepted once
 // the token has got in, so that only one that works is kept.
 func fetchMR(ctx context.Context, l *lab, project string, iid int, token, folder string, say func(kit.Progress), accepted func() error) (w work, err error) {
-	say(kit.Progress{Doing: "Asking GitLab about it", Share: -1})
+	say(kit.Progress{Doing: "Getting merge request details", Share: -1})
 	p, err := l.Project(ctx, project)
 	if err != nil {
 		return w, err
 	}
 	if err := accepted(); err != nil {
-		return w, fmt.Errorf("keeping the token: %w", err)
+		return w, fmt.Errorf("saving the token: %w", err)
 	}
 	m, err := l.MR(ctx, p.ID, iid)
 	if err != nil {
@@ -224,14 +224,14 @@ func fetchMR(ctx context.Context, l *lab, project string, iid int, token, folder
 	// as the token goes nowhere but to the server that it was given for.
 	host, err := url.Parse(l.server)
 	if err != nil || !filepath.IsLocal(filepath.FromSlash(p.Path)) {
-		return w, fmt.Errorf("%q can't be the name of a folder", p.Path)
+		return w, fmt.Errorf("%q isn't a valid folder name", p.Path)
 	}
 	dir := filepath.Join(folder, strings.ReplaceAll(host.Host, ":", "_"), filepath.FromSlash(p.Path)+".git")
-	say(kit.Progress{Doing: "Getting its commits", Share: -1})
-	w.repo = repo.Repo{Dir: dir, Remote: repo.Remote{Address: l.server + "/" + p.Path + ".git", Token: token}, Progress: gitSays("Downloading its commits", say)}
+	say(kit.Progress{Doing: "Fetching commits", Share: -1})
+	w.repo = repo.Repo{Dir: dir, Remote: repo.Remote{Address: l.server + "/" + p.Path + ".git", Token: token}, Progress: gitSays("Downloading commits", say)}
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
-		words := "Downloading " + p.Path + ", only this first time"
-		say(kit.Progress{Doing: words, Count: "Waiting for GitLab to pack it", Share: -1})
+		words := "Cloning " + p.Path + " (first time only)"
+		say(kit.Progress{Doing: words, Count: "Waiting for GitLab to prepare the repository", Share: -1})
 		w.repo, err = repo.Clone(ctx, w.repo.Remote, dir, "", gitSays(words, say))
 		return w, err
 	}
@@ -262,7 +262,7 @@ func (a *app) since(ctx context.Context, on bool) {
 	if on && i.Mark == nil {
 		return
 	}
-	a.open(ctx, "Comparing the versions", func(ctx context.Context, _ func(kit.Progress)) (work, error) {
+	a.open(ctx, "Comparing versions", func(ctx context.Context, _ func(kit.Progress)) (work, error) {
 		var err error
 		if on {
 			w.review, err = flow.Since(ctx, w.mr, i.Mark.Head, i.Mark.Base, w.repo, a.store)

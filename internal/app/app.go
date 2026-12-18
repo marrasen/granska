@@ -186,7 +186,7 @@ func (a *app) serve(ctx context.Context) error {
 	a.checkToken(ctx, false)
 	switch {
 	case a.o.Local != nil:
-		a.open(ctx, "Comparing the commits", func(ctx context.Context, _ func(kit.Progress)) (work, error) { return a.local(ctx, a.o.Local) })
+		a.open(ctx, "Comparing commits", func(ctx context.Context, _ func(kit.Progress)) (work, error) { return a.local(ctx, a.o.Local) })
 	case a.o.Address != "":
 		a.openMR(ctx, a.o.Address, "")
 	}
@@ -297,21 +297,21 @@ func (a *app) refresh(ctx context.Context) error {
 			return a.front(ctx)
 		}
 		if a.state.Error != "" {
-			a.say(kit.Told{Title: "That didn't work", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
+			a.say(kit.Told{Title: "Something went wrong", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
 			a.state.Error = ""
 		}
 		return a.client.Update(a.id, a.list())
 	}
 	if a.screen == "issues" {
 		if a.state.Error != "" {
-			a.say(kit.Told{Title: "That didn't work", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
+			a.say(kit.Told{Title: "Something went wrong", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
 			a.state.Error = ""
 		}
 		return nil
 	}
 	a.tell(a.state.Working)
 	if a.state.Error != "" {
-		a.tell(kit.Told{Title: "That can't be shown", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
+		a.tell(kit.Told{Title: "Couldn't load the changes", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
 		a.state.Error = ""
 	}
 	return nil
@@ -338,7 +338,7 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		a.giveUp()
 	case start.Choose:
 		// The dialog waits for the user, and the window's other wishes must not wait with it.
-		found, err := a.client.ChooseFiles(ctx, driver.ChooseOptions{Title: "Folder for granska's copies", Folders: true, Folder: a.state.Folder})
+		found, err := a.client.ChooseFiles(ctx, driver.ChooseOptions{Title: "Select folder for granska's project copies", Folders: true, Folder: a.state.Folder})
 		if err != nil {
 			a.state.Error = err.Error()
 		} else if len(found) > 0 {
@@ -347,7 +347,7 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 	case start.Tokens:
 		server, err := gitlab.ParseServer(in.Address)
 		if err != nil {
-			a.state.Error = "Type the address first, so granska knows which GitLab it is"
+			a.state.Error = "Enter the GitLab address first"
 			break
 		}
 		a.makeToken(ctx, server)
@@ -372,16 +372,16 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 			if err != nil {
 				c.Failed = kit.Shorten(err.Error(), 300)
 			} else if len(list) == 0 {
-				c.Failed = "There is no other project that you are a member of and this token may see"
+				c.Failed = "No other projects found. Only projects you're a member of and the token can access are listed"
 			}
 			return func() { a.say(c) }
 		})
 		return nil
 	case homeui.Add:
-		a.unkept("the list of projects", a.home.Add(in.Project))
+		a.unkept("the project list", a.home.Add(in.Project))
 		a.sync(ctx)
 	case homeui.Drop:
-		a.unkept("the list of projects", a.home.Drop(in.Path))
+		a.unkept("the project list", a.home.Drop(in.Path))
 	case homeui.Clear:
 		_, err := a.home.Clear(in.Project, in.Until)
 		a.unkept("the list", err)
@@ -390,18 +390,18 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		return nil
 	case review.Viewed:
 		if a.review != nil {
-			a.unkept("what you have viewed", a.review.SetViewed(in.File, in.On))
+			a.unkept("viewed files", a.review.SetViewed(in.File, in.On))
 		}
 		return nil
 	case review.Split:
 		a.settings.Split = in.On
-		a.unkept("how the diff is shown", a.store.SetSettings(a.settings))
+		a.unkept("the diff view setting", a.store.SetSettings(a.settings))
 		return nil
 	case shell.Arranged:
 		if a.review == nil || a.o.Measure != nil || a.o.Shot != "" {
 			return nil
 		}
-		a.unkept("how the tabs stand", a.store.SetLayout(a.mr, in.Layout))
+		a.unkept("the tab layout", a.store.SetLayout(a.mr, in.Layout))
 		return nil
 	case shell.Browse:
 		return a.client.OpenLink(a.mr.URL)
@@ -440,7 +440,7 @@ func (a *app) issues(ctx context.Context, path string) error {
 // unkept tells that something can't be written down on this computer. The user can go on all the same.
 func (a *app) unkept(what string, err error) {
 	if err != nil {
-		a.say(kit.Told{Title: "Can't keep " + what, Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
+		a.say(kit.Told{Title: "Couldn't save " + what, Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
 	}
 }
 
@@ -452,11 +452,11 @@ func (a *app) link(in kit.Link) {
 		return
 	}
 	if home, _ := url.Parse(a.settings.Server); !in.Sure && (home == nil || home.Host != u.Host) {
-		a.say(kit.Told{Title: "Open " + u.Host + "?", Body: kit.Shorten(in.URL, 400), Kind: widget.ToastInfo, Button: "Open it", Do: kit.Link{URL: in.URL, Sure: true}})
+		a.say(kit.Told{Title: "Open " + u.Host + "?", Body: kit.Shorten(in.URL, 400), Kind: widget.ToastInfo, Button: "Open", Do: kit.Link{URL: in.URL, Sure: true}})
 		return
 	}
 	if err := a.client.OpenLink(in.URL); err != nil {
-		a.say(kit.Told{Title: "Can't open the browser", Body: err.Error(), Kind: widget.ToastWarning})
+		a.say(kit.Told{Title: "Couldn't open the browser", Body: err.Error(), Kind: widget.ToastWarning})
 	}
 }
 
@@ -465,7 +465,7 @@ func (a *app) reading(in shell.Reading) {
 	if a.review == nil || a.from == nil || a.home == nil || a.review.Change.Since {
 		return
 	}
-	a.unkept("where you are", a.home.Leave(home.Left{MR: a.mr, At: in.At, Viewed: in.Viewed, Files: in.Files}))
+	a.unkept("your reading position", a.home.Leave(home.Left{MR: a.mr, At: in.At, Viewed: in.Viewed, Files: in.Files}))
 }
 
 // giveUp stops what is being opened.
@@ -535,7 +535,7 @@ func (a *app) show(ctx context.Context, d opened) error {
 	if err := a.turnTo("shell", st); err != nil {
 		return err
 	}
-	a.unkept("the list of merge requests", unkept)
+	a.unkept("the merge request list", unkept)
 	ctx, a.end = context.WithCancel(ctx)
 	if b, last := d.browse, a.last; slices.ContainsFunc(d.review.Change.Files, func(f flow.File) bool { return b.Knows(f.Path()) }) {
 		go func() {
@@ -587,7 +587,7 @@ func (a *app) discuss(ctx context.Context) {
 		if all, err := w.repo.Commits(ctx, w.mr.Base, w.mr.Head); err == nil {
 			about.Commits = all
 		} else {
-			about.Failed = strings.TrimSpace(about.Failed + "\nThe commits can't be read. " + err.Error())
+			about.Failed = strings.TrimSpace(about.Failed + "\nCouldn't read the commits. " + err.Error())
 		}
 		return func() {
 			if a.review == w.review && turn == a.discussed { // else one that began later knows more
@@ -604,7 +604,7 @@ func (a *app) open(ctx context.Context, title string, do func(ctx context.Contex
 	turn, last, free := a.turn, a.free, make(chan struct{})
 	ctx, a.stop = context.WithCancel(ctx)
 	a.free = free
-	a.state.Working, a.state.Error = kit.Progress{Title: title, Doing: "Getting ready", Share: -1}, ""
+	a.state.Working, a.state.Error = kit.Progress{Title: title, Doing: "Preparing", Share: -1}, ""
 	tell := func(d opened) {
 		d.turn = turn
 		select {

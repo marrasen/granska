@@ -36,7 +36,7 @@ type Commits struct {
 
 // NewCommits makes an empty list.
 func NewCommits() *Commits {
-	c := &Commits{tree: widget.NewTree(), count: label("Press h in a file or the diff for the commits that changed the file", true)}
+	c := &Commits{tree: widget.NewTree(), count: label("Press h in a file or the diff to see the commits that changed the file", true)}
 	c.count.MaxLines = 2
 	c.tree.Item, c.tree.OnActivate = c.item, c.pick
 	top := widget.NewBox(c.count)
@@ -51,9 +51,9 @@ func (c *Commits) Set(h Historied, u *gunim.UI) {
 	name := Name(h.At)
 	switch {
 	case h.Failed != "":
-		c.count.Text = "Can't list the commits of " + name + ": " + h.Failed
+		c.count.Text = "Couldn't list the commits of " + name + ": " + h.Failed
 	case len(h.Commits) == 0:
-		c.count.Text = "No commit changed " + name
+		c.count.Text = "No commits changed " + name
 	default:
 		c.count.Text = count(len(h.Commits), "commit") + " changed " + name
 	}
@@ -93,6 +93,6 @@ func (c *Commits) pick(k widget.Key, u *gunim.UI) gunim.Intent {
 		return kit.Link{URL: c.shown.Web + m.SHA, Sure: true}
 	}
 	u.SetClipboard(m.SHA)
-	c.Tell(kit.Told{Title: "Copied the commit's name", Body: m.SHA, Kind: widget.ToastSuccess}, u)
+	c.Tell(kit.Told{Title: "Commit hash copied", Body: m.SHA, Kind: widget.ToastSuccess}, u)
 	return nil
 }

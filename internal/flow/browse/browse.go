@@ -58,10 +58,10 @@ type World interface {
 }
 
 // ErrLanguage is the answer for a file in a language that can't be looked things up in.
-var ErrLanguage = errors.New("granska can look things up in Go, TypeScript, JavaScript and PHP, and this is none of them")
+var ErrLanguage = errors.New("code lookup only supports Go, TypeScript, JavaScript and PHP")
 
 // ErrNothing is the answer where there is no name, or none that leads anywhere.
-var ErrNothing = errors.New("nothing to go to here")
+var ErrNothing = errors.New("no declaration found")
 
 // Missing is the answer where packages aren't on this computer. A download may bring Packages, but not Lost. Unread are
 // files of the project that hold the name asked about, and that the server didn't read.
@@ -69,23 +69,23 @@ type Missing struct{ Packages, Lost, Unread []string }
 
 func (m *Missing) Error() string {
 	if len(m.Packages) > 0 {
-		return "The code needs packages that aren't on this computer: " + some(m.Packages)
+		return "These packages aren't on this computer: " + some(m.Packages)
 	}
-	return "Go can't find " + some(m.Lost) + ". A download won't help. It may be generated code that isn't checked in, or missing from go.mod or go.sum"
+	return "Go can't find " + some(m.Lost) + ". Downloading won't help: it may be generated code that isn't committed, or missing from go.mod or go.sum"
 }
 
 // Absent is the answer where the language's server has not been downloaded yet.
 type Absent struct{ Language, Name, Size string }
 
 func (a *Absent) Error() string {
-	return "With " + a.Name + " granska finds the right one. It is " + a.Size + ", and downloaded once"
+	return "Download " + a.Name + " (" + a.Size + ") for exact results. It's a one-time download"
 }
 
 // Unpacked is the answer where a name may come from a package, and no packages are in granska's copy of the project.
 type Unpacked struct{ Name string }
 
 func (u *Unpacked) Error() string {
-	return u.Name + " may be in one. If you have them installed in a checkout of your own, granska can use those"
+	return "It may come from a dependency, and granska's copy of the project has none installed. If you have a checkout of this project with its dependencies installed, granska can use it"
 }
 
 // some are the first of a list.
@@ -331,7 +331,7 @@ func (f *Flow) text(ctx context.Context, at model.Spot) (string, error) {
 			return "", err
 		}
 		if b = got[0]; b == nil {
-			return "", fmt.Errorf("%s can't be shown", at.Path)
+			return "", fmt.Errorf("couldn't read %s", at.Path)
 		}
 	}
 	if len(f.texts) > 100 {
@@ -517,7 +517,7 @@ func (f *Flow) list(ctx context.Context, from model.Spot, name string, kind Kind
 			return nil, &missing
 		}
 		if kind == Fitting {
-			return nil, fmt.Errorf("%s has no implementations in the project, and fits no interface of its own", name)
+			return nil, fmt.Errorf("%s has no implementations and implements no interface in the project", name)
 		}
 		return nil, &unused{name, missing.Unread}
 	}
@@ -575,7 +575,7 @@ func (f *Flow) Open(ctx context.Context, at model.Spot) (File, error) {
 		return File{}, err
 	}
 	if strings.ContainsRune(text[:min(len(text), 8000)], 0) {
-		return File{}, errors.New("not text, so there is nothing to show")
+		return File{}, errors.New("this is a binary file")
 	}
 	return File{MR: f.mr, At: at, Text: text, Changed: f.changed(at)}, nil
 }

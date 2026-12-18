@@ -73,7 +73,7 @@ type Download struct {
 // TypeScript is TypeScript's own server, for JavaScript too.
 func (d Dir) TypeScript() Download {
 	to := filepath.Join(string(d), "typescript-"+TypeScript)
-	s := Download{Name: "TypeScript's own language server", Size: "about 10 MB", from: typescript, to: to, bin: filepath.Join(to, "package", "lib", exe("tsc"))}
+	s := Download{Name: "the TypeScript language server", Size: "about 10 MB", from: typescript, to: to, bin: filepath.Join(to, "package", "lib", exe("tsc"))}
 	s.Spec = proc.Spec{Kind: proc.Server, Path: s.bin, Args: []string{"--lsp", "--stdio"}}
 	return s
 }
@@ -156,7 +156,7 @@ func fetch(ctx context.Context, from map[string]archive, to, bin string, say fun
 	}
 	a, ok := from[runtime.GOOS+"/"+runtime.GOARCH]
 	if !ok {
-		return fmt.Errorf("no server for %s/%s", runtime.GOOS, runtime.GOARCH)
+		return fmt.Errorf("no language server for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()

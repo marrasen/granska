@@ -72,7 +72,7 @@ func TestLacks(t *testing.T) {
 		`{"scopes":["granular"]}`:                   "", // a GitLab from before 19.5 doesn't say
 		`{"scopes":["granular"],"granular_scopes":[{"access":"user","permissions":["read_user","read_event"]},
 			{"access":"all_memberships","permissions":["read_project","read_merge_request","read_commit","read_event","read_work_item",
-			"download_code","write_work_item","approve_merge_request"]}]}`: "comment|resolve threads|show the issue boards",
+			"download_code","write_work_item","approve_merge_request"]}]}`: "comment|resolve threads|show issue boards",
 	} {
 		var tok Token
 		if err := json.Unmarshal([]byte(body), &tok); err != nil {

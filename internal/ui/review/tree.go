@@ -155,7 +155,7 @@ func (s *Diff) listKeys(e input.KeyPress, u *gunim.UI) bool {
 			s.view.ShowFile(i, u)
 			return s.onFile(e, i, u)
 		}
-		s.Tell(kit.Told{Title: "Go to a file first", Kind: widget.ToastInfo}, u)
+		s.Tell(kit.Told{Title: "Select a file first", Kind: widget.ToastInfo}, u)
 		return true
 	}
 	return s.keys(e, u)

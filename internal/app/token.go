@@ -57,8 +57,8 @@ func (a *app) checkToken(ctx context.Context, all bool) {
 func tokenNotice(server string, t gitlab.Token, all bool, now time.Time) (kit.Told, bool) {
 	var told kit.Told
 	if end, err := time.Parse(time.DateOnly, t.Expires); err == nil && end.Sub(now) < 14*24*time.Hour {
-		told = kit.Told{Title: "The token runs out on " + end.Format("2 January"), Kind: widget.ToastWarning,
-			Body: "Make a copy of it in GitLab, and paste the new one with the gear above the list.", Button: "Make a copy"}
+		told = kit.Told{Title: "The token expires on " + end.Format("2 January"), Kind: widget.ToastWarning,
+			Body: "Create a new token in GitLab, then paste it in the settings (the gear above the list).", Button: "Create new token"}
 	}
 	if lacks := t.Lacks(); all && len(lacks) > 0 {
 		var can, need []string
@@ -80,7 +80,7 @@ func tokenNotice(server string, t gitlab.Token, all bool, now time.Time) (kit.To
 			told.Kind = widget.ToastError
 		}
 		told.Title = "The token can't " + strings.Join(can, ", ")
-		told.Body, told.Button = "Add "+strings.Join(need, "; ")+" to a copy of it.", "Make a copy"
+		told.Body, told.Button = "Create a new token with "+strings.Join(need, "; ")+".", "Create new token"
 	}
 	told.Do = kit.Link{URL: tokens(server, t.ID), Sure: true}
 	return told, told.Title != ""

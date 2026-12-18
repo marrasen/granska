@@ -117,7 +117,7 @@ func heading(words string) gunim.Node {
 func (o *Overview) part(k widget.Key) gunim.Node {
 	if k == "d" {
 		d := kit.NewDoing(true)
-		d.Set("Asking GitLab", nil)
+		d.Set("Loading from GitLab", nil)
 		return padded(d, 24, 8)
 	}
 	a := o.about
@@ -127,7 +127,7 @@ func (o *Overview) part(k widget.Key) gunim.Node {
 	switch {
 	case k == "D":
 		if strings.TrimSpace(a.Description) == "" {
-			return padded(quiet("It has no description"), 16, 8)
+			return padded(quiet("No description"), 16, 8)
 		}
 		return padded(kit.Markdown(a.Description, o.prose(false)), 16, 8)
 	case k == "f":
@@ -162,12 +162,12 @@ func (o *Overview) prose(quiet bool) kit.Prose {
 
 // said is the heading of the threads, with a way to begin one.
 func (o *Overview) said() gunim.Node {
-	words := widget.NewLabel("What was said")
+	words := widget.NewLabel("Discussion")
 	words.Face = widget.MediumFont
 	if o.mr.Server == "" {
 		return padded(words, 16, 2)
 	}
-	write := widget.NewLink("Write a comment")
+	write := widget.NewLink("Add a comment")
 	write.OnClick = func(u *gunim.UI) gunim.Intent {
 		o.Comment(kit.Topic{Title: "Comment on the merge request", About: o.mr.Title}, u)
 		return nil
@@ -194,7 +194,7 @@ func (o *Overview) thread(t model.Thread) gunim.Node {
 		case t.Resolved:
 			words = "resolved"
 		case t.Head != o.mr.Head:
-			words = "about an earlier version"
+			words = "on an earlier version"
 		}
 		row := widget.Row(l, quiet(words))
 		row.Gap = theme.Fixed[float32](10)
@@ -208,7 +208,7 @@ func (o *Overview) thread(t model.Thread) gunim.Node {
 		parts = append(parts, row, kit.Markdown(n.Body, o.prose(t.Resolved)))
 	}
 	if t.ID != "" {
-		l := widget.NewLink("Answer")
+		l := widget.NewLink("Reply")
 		l.OnClick = func(u *gunim.UI) gunim.Intent { o.Comment(reply(&t), u); return nil }
 		row := widget.Row(l)
 		parts = append(parts, row)
@@ -247,9 +247,9 @@ func (s *Diff) SetThreads(all []model.Thread, u *gunim.UI) {
 		}
 		f := &s.files[at]
 		from := int32(len(f.Talk))
-		l, where := line{!t.Old, t.Line}, fmt.Sprintf("On line %d", t.Line+1)
+		l, where := line{!t.Old, t.Line}, fmt.Sprintf("Line %d", t.Line+1)
 		if t.Whole {
-			l, where = line{false, -1}, "On the whole file"
+			l, where = line{false, -1}, "Whole file"
 		}
 		f.Talk = append(f.Talk, codeview.Said{Text: where, Quiet: true})
 		for _, n := range t.Notes {
@@ -275,7 +275,7 @@ func (s *Diff) SetThreads(all []model.Thread, u *gunim.UI) {
 // reply is what there is to say in a thread.
 func reply(t *model.Thread) kit.Topic {
 	last := t.Notes[len(t.Notes)-1]
-	return kit.Topic{Title: "Answer " + last.Author + ", " + day(last.At), About: kit.Plain(last.Body), Closes: t.Closes, Closed: t.Resolved, Remark: model.Remark{Thread: t.ID}}
+	return kit.Topic{Title: "Reply to " + last.Author + ", " + day(last.At), About: kit.Plain(last.Body), Closes: t.Closes, Closed: t.Resolved, Remark: model.Remark{Thread: t.ID}}
 }
 
 // wrap breaks a text into lines of up to n letters, between words where it can.

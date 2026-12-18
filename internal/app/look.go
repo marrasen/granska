@@ -79,30 +79,30 @@ func (a *app) arrive(l looked) {
 	case l.err == nil:
 		a.tell(shell.Goto{At: l.To})
 	case errors.Is(l.err, browse.ErrNothing):
-		a.tell(kit.Told{Title: "Nothing to go to here", Kind: widget.ToastInfo})
+		a.tell(kit.Told{Title: "No declaration found", Kind: widget.ToastInfo})
 	case errors.Is(l.err, browse.ErrHere):
-		a.tell(kit.Told{Title: "This is where it is declared", Kind: widget.ToastInfo})
+		a.tell(kit.Told{Title: "This is the declaration", Kind: widget.ToastInfo})
 	case !offer && unpacked == nil:
 		words, _, _ := strings.Cut(l.err.Error(), "\n")
-		a.tell(kit.Told{Title: "Can't look that up", Body: words, Kind: widget.ToastWarning})
+		a.tell(kit.Told{Title: "Couldn't look this up", Body: words, Kind: widget.ToastWarning})
 	}
 	switch {
 	case offer && absent != nil:
-		title := "This needs a download"
+		title := "Download needed"
 		if l.err == nil {
-			title = "This is the best match by name"
+			title = "Showing the best match by name"
 		}
-		a.tell(kit.Told{Title: title, Body: absent.Error() + ".", Kind: widget.ToastWarning, Button: "Download it", Do: kit.Fetch{}})
+		a.tell(kit.Told{Title: title, Body: absent.Error() + ".", Kind: widget.ToastWarning, Button: "Download", Do: kit.Fetch{}})
 	case offer:
-		title := "Some packages are missing"
+		title := "Missing packages"
 		if l.err == nil {
-			title = "Some usages may be missing"
+			title = "Some results may be missing"
 		}
-		a.tell(kit.Told{Title: title, Body: missing.Error(), Kind: widget.ToastWarning, Button: "Download them", Do: kit.Fetch{}})
+		a.tell(kit.Told{Title: title, Body: missing.Error(), Kind: widget.ToastWarning, Button: "Download", Do: kit.Fetch{}})
 	case errors.As(l.err, &unpacked) || errors.As(l.Why, &unpacked):
-		a.tell(kit.Told{Title: "The packages aren't here", Body: unpacked.Error() + ".", Kind: widget.ToastInfo, Button: "Choose the checkout", Do: kit.Lend{}})
+		a.tell(kit.Told{Title: "Couldn't find " + unpacked.Name, Body: unpacked.Error() + ".", Kind: widget.ToastInfo, Button: "Select checkout…", Do: kit.Lend{}})
 	case l.err == nil && l.ByName && l.Uses == nil:
-		t := kit.Told{Title: "This is the best match by name", Kind: widget.ToastInfo}
+		t := kit.Told{Title: "Showing the best match by name", Kind: widget.ToastInfo}
 		if l.Why != nil {
 			t.Body = kit.Shorten(l.Why.Error(), 300)
 		}
@@ -121,7 +121,7 @@ func (a *app) hearCode(ctx context.Context, in gunim.Intent) bool {
 	case kit.Follow:
 		ask("Looking up "+in.Name, func(ctx context.Context) (browse.Answer, error) { return b.Follow(ctx, in.At, in.Name) })
 	case kit.Usages:
-		ask("Finding where "+in.Name+" is used", func(ctx context.Context) (browse.Answer, error) {
+		ask("Finding usages of "+in.Name, func(ctx context.Context) (browse.Answer, error) {
 			uses, err := b.Usages(ctx, in.At, in.Name)
 			return browse.Answer{Uses: uses}, err
 		})
@@ -134,12 +134,12 @@ func (a *app) hearCode(ctx context.Context, in gunim.Intent) bool {
 			return a, err
 		})
 	case kit.Callers:
-		ask("Finding what calls "+in.Name, func(ctx context.Context) (browse.Answer, error) {
+		ask("Finding callers of "+in.Name, func(ctx context.Context) (browse.Answer, error) {
 			uses, err := b.Callers(ctx, in.At, in.Name)
 			return browse.Answer{Uses: uses}, err
 		})
 	case kit.Implementations:
-		ask("Finding what fits "+in.Name, func(ctx context.Context) (browse.Answer, error) {
+		ask("Finding implementations of "+in.Name, func(ctx context.Context) (browse.Answer, error) {
 			uses, err := b.Implementations(ctx, in.At, in.Name)
 			return browse.Answer{Uses: uses}, err
 		})
@@ -201,7 +201,7 @@ func (a *app) read(ctx context.Context, b *browse.Flow, in code.Load) {
 	f, err := b.Open(ctx, in.At)
 	l := code.Loaded{In: in.In, File: f}
 	if err != nil {
-		l.Failed = "This file can't be shown: " + kit.Shorten(err.Error(), 300)
+		l.Failed = "Couldn't open this file: " + kit.Shorten(err.Error(), 300)
 	} else {
 		l.Colours = codeview.Colour(f.Text, tsx.ForName(in.At.Path))
 	}
@@ -221,7 +221,7 @@ func (a *app) listed(ctx context.Context, b *browse.Flow) {
 	list, err := b.Files(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			a.tell(kit.Told{Title: "Can't list the project's files", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
+			a.tell(kit.Told{Title: "Couldn't list the project's files", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
 			a.tell(project.Files{})
 		}
 		return
@@ -233,7 +233,7 @@ func (a *app) listed(ctx context.Context, b *browse.Flow) {
 func (a *app) named(ctx context.Context, b *browse.Flow) {
 	list, err := b.Index(ctx, false)
 	if err != nil && ctx.Err() == nil {
-		a.tell(kit.Told{Title: "Can't list the project's names", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
+		a.tell(kit.Told{Title: "Couldn't list the project's symbols", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
 	}
 	a.tell(code.Names{List: list})
 }
@@ -246,15 +246,15 @@ type fetched struct {
 
 // lend has the user choose a checkout whose packages the code can use, and keeps the choice.
 func (a *app) lend(ctx context.Context, b *browse.Flow) {
-	found, err := a.client.ChooseFiles(ctx, driver.ChooseOptions{Title: "A checkout of this project with its packages installed", Folders: true})
+	found, err := a.client.ChooseFiles(ctx, driver.ChooseOptions{Title: "Select a checkout of this project with its dependencies installed", Folders: true})
 	if err != nil {
-		a.tell(kit.Told{Title: "Can't choose a folder", Body: err.Error(), Kind: widget.ToastWarning})
+		a.tell(kit.Told{Title: "Couldn't open the folder picker", Body: err.Error(), Kind: widget.ToastWarning})
 	}
 	if len(found) == 0 {
 		return
 	}
 	mr := a.review.Change.MR
-	a.fetch(ctx, "Linking the packages", b, func(ctx context.Context) error {
+	a.fetch(ctx, "Linking dependencies", b, func(ctx context.Context) error {
 		if err := b.Lend(ctx, found[0]); err != nil {
 			return err
 		}
@@ -295,7 +295,7 @@ func (a *app) arrived(f fetched) {
 	a.tell(kit.Busy{})
 	switch {
 	case f.err != nil:
-		a.tell(kit.Told{Title: "That didn't work", Body: kit.Shorten(f.err.Error(), 2000), Kind: widget.ToastError})
+		a.tell(kit.Told{Title: "Something went wrong", Body: kit.Shorten(f.err.Error(), 2000), Kind: widget.ToastError})
 	case again != nil:
 		a.again = again
 		again()

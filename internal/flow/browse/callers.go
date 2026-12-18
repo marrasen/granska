@@ -57,7 +57,7 @@ func (f *Flow) Callers(ctx context.Context, from model.Spot, name string) (*Uses
 	}
 	u.Kind, u.List, u.More, u.Total = Called, calls, u.More || u.Total > listed, len(calls)
 	if len(calls) == 0 {
-		return nil, fmt.Errorf("%s is never called by its name, but used in %d other ways. Press u to see them", name, u.Beside)
+		return nil, fmt.Errorf("%s is never called directly, but it's used in %d other places. Press u to see them", name, u.Beside)
 	}
 	return u, nil
 }

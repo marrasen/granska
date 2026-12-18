@@ -139,9 +139,9 @@ func (f *Flow) show() {
 }
 
 // ErrBusy is the answer to a question before the last is answered.
-var ErrBusy = errors.New("the last question isn't answered yet")
+var ErrBusy = errors.New("the previous question hasn't been answered yet")
 
-var errEarly = errors.New("the conversation from before is still being read. Try again in a moment")
+var errEarly = errors.New("the previous conversation is still loading. Try again in a moment")
 
 // Ask asks a question, perhaps about some lines. The answer comes through the view.
 func (f *Flow) Ask(ctx context.Context, question string, about *model.Quote, description string, mind Mind) error {
@@ -173,7 +173,7 @@ func (f *Flow) Ask(ctx context.Context, question string, about *model.Quote, des
 			last.Failed = "Stopped"
 		}
 		if err := f.keep.SetChat(f.mr, f.kept); err != nil && last.Failed == "" {
-			last.Failed = "This can't be kept: " + err.Error()
+			last.Failed = "Couldn't save the conversation: " + err.Error()
 		}
 		f.show()
 		f.idle = time.AfterFunc(calm, f.rest)
@@ -260,7 +260,7 @@ func (f *Flow) answer(ctx context.Context, question string, about *model.Quote, 
 		}
 		return err
 	}
-	return errors.New("the conversation could not be gone on with")
+	return errors.New("couldn't continue the conversation")
 }
 
 func (f *Flow) forget() {
@@ -302,7 +302,7 @@ func (f *Flow) listen(ctx context.Context, t Talker) (lost bool, err error) {
 		}
 	}
 	f.gone(t)
-	return false, errors.New("the assistant has ended")
+	return false, errors.New("the assistant has stopped")
 }
 
 // Stop ends the answer at hand.

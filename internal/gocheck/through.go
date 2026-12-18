@@ -84,7 +84,7 @@ func (e *Engine) Implementations(ctx context.Context, at Place) (found []Place, 
 		}
 	}
 	if !n.what.Pos().IsValid() {
-		return nil, missing, errors.New(n.what.Name() + " is a part of Go itself")
+		return nil, missing, errors.New(n.what.Name() + " is built into Go")
 	}
 	declared := e.place(n.what.Pos(), len(n.what.Name()))
 	some, missing := e.project(n.v, filepath.Dir(declared.File))

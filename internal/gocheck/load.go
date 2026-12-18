@@ -107,7 +107,7 @@ func (e *Engine) afar() error {
 		}
 		if strings.EqualFold(d.Name(), "go.mod") || strings.EqualFold(d.Name(), "go.work") {
 			if b, err := os.ReadFile(at); err == nil && leaves(string(b)) {
-				bad = fmt.Errorf("%s names a folder on another computer, so Go isn't started", d.Name())
+				bad = fmt.Errorf("%s refers to a network folder, so Go isn't started", d.Name())
 				return filepath.SkipAll
 			}
 		}
@@ -135,7 +135,7 @@ func (e *Engine) list(ctx context.Context, v *view, dir string, tests bool, what
 		if err := d.Decode(p); errors.Is(err, io.EOF) {
 			return nil
 		} else if err != nil {
-			return fmt.Errorf("reading what go list says: %w", err)
+			return fmt.Errorf("reading go list output: %w", err)
 		}
 		if old := v.packages[p.ImportPath]; old != nil {
 			old.ours = old.ours || !p.DepOnly
@@ -178,7 +178,7 @@ func (e *Engine) find(ctx context.Context, file string) (*view, *pkg, error) {
 			return v, plain(in), nil
 		}
 	}
-	return nil, nil, fmt.Errorf("%s is in no Go package that can be read here", filepath.Base(file))
+	return nil, nil, fmt.Errorf("%s isn't in a Go package that can be loaded", filepath.Base(file))
 }
 
 // plain is the one of some packages with the same file that isn't a copy made for a test, if there is one.
@@ -319,7 +319,7 @@ func (v *view) importer(p *pkg) importer {
 		if q := v.packages[path]; q != nil && q.api != nil {
 			return q.api, nil
 		}
-		return nil, fmt.Errorf("%s isn't here", path)
+		return nil, fmt.Errorf("%s isn't loaded", path)
 	}
 }
 

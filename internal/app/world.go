@@ -211,7 +211,7 @@ func (w *world) Lend(ctx context.Context, from string) error {
 	}
 	n, err := nodelinks.Borrow(dir, from, files)
 	if err == nil && n == 0 {
-		err = errors.New("no packages are installed in " + from)
+		err = errors.New("no dependencies are installed in " + from)
 	}
 	if err == nil {
 		w.mu.Lock()

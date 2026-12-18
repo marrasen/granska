@@ -160,7 +160,7 @@ func (s *Diff) set(keep int, u *gunim.UI) {
 	s.view.Set(s.files, all, keep, u)
 	s.progress.Text = fmt.Sprintf("%d of %d viewed", viewed, len(s.files))
 	if len(s.files) == 0 {
-		s.progress.Text = "Nothing changed"
+		s.progress.Text = "No changes"
 	}
 	s.bar.SetValue(float32(viewed)/float32(max(1, len(s.files))), u)
 	s.find.Show(u)
@@ -336,7 +336,7 @@ func (s *Diff) spot(at codeview.Pos) (m model.Spot, name string, ok bool) {
 func (s *Diff) named(at codeview.Pos, u *gunim.UI, ask func(model.Spot, string) gunim.Intent) gunim.Intent {
 	m, name, ok := s.spot(at)
 	if !ok {
-		s.Tell(kit.Told{Title: "Click a name first", Kind: widget.ToastInfo}, u)
+		s.Tell(kit.Told{Title: "Place the cursor on a name first", Kind: widget.ToastInfo}, u)
 		return nil
 	}
 	return ask(m, name)
@@ -362,7 +362,7 @@ func (s *Diff) Peek(at model.Spot, p codeview.Peek, u *gunim.UI) {
 func (s *Diff) copy(u *gunim.UI) {
 	file, old, first, last, ok := s.view.Selected()
 	if !ok {
-		s.Tell(kit.Told{Title: "Select some lines first", Kind: widget.ToastInfo}, u)
+		s.Tell(kit.Told{Title: "Select lines first", Kind: widget.ToastInfo}, u)
 		return
 	}
 	src := s.files[file].New
@@ -371,7 +371,7 @@ func (s *Diff) copy(u *gunim.UI) {
 	}
 	u.SetClipboard(s.change.Reference(file, old, first, last, src.Text(first, last)))
 	name := s.files[file].Name
-	s.Tell(kit.Told{Title: "Copied a reference", Body: kit.Lines(first, last) + " of " + name[strings.LastIndexByte(name, '/')+1:], Kind: widget.ToastSuccess}, u)
+	s.Tell(kit.Told{Title: "Reference copied", Body: kit.Lines(first, last) + " of " + name[strings.LastIndexByte(name, '/')+1:], Kind: widget.ToastSuccess}, u)
 }
 
 // question has the user ask about the lines selected.
@@ -393,11 +393,11 @@ func (s *Diff) comment(file int, old bool, first, last int, u *gunim.UI) {
 	no := ""
 	switch {
 	case s.change.MR.Server == "":
-		no = "This isn't a merge request, so there is nowhere to comment"
+		no = "Comments are only available on merge requests"
 	case s.change.Since:
-		no = "Show the whole change to comment on it"
+		no = "Show all changes to add comments"
 	case file < 0:
-		no = "Click the line to comment on first"
+		no = "Select a line to comment on first"
 	}
 	if no != "" {
 		s.Tell(kit.Told{Title: no, Kind: widget.ToastInfo}, u)
@@ -429,7 +429,7 @@ func (s *Diff) answer(row int, u *gunim.UI) {
 		}
 	}
 	if row >= len(all) || all[row].Op != codeview.Talk {
-		s.Tell(kit.Told{Title: "Nobody has commented on this line", Body: "Go to a line with comments under it, or press c to write the first.", Kind: widget.ToastInfo}, u)
+		s.Tell(kit.Told{Title: "No comments on this line", Body: "Go to a line with comments, or press c to add one.", Kind: widget.ToastInfo}, u)
 		return
 	}
 	s.Comment(reply(s.whose[all[row].File][all[row].N]), u)

@@ -32,7 +32,7 @@ func (a *app) sync(ctx context.Context) {
 		return func() {
 			a.syncing = false
 			if err != nil {
-				a.say(kit.Told{Title: "Can't keep the list of merge requests", Body: err.Error(), Kind: widget.ToastWarning})
+				a.say(kit.Told{Title: "Couldn't update the merge request list", Body: err.Error(), Kind: widget.ToastWarning})
 			}
 			if a.resync || h != a.home {
 				a.resync = false
@@ -116,7 +116,7 @@ func (a *app) write(ctx context.Context, in kit.Say) {
 					a.tell(kit.Said{Key: in.Key, There: true})
 					a.discuss(ctx)
 				}
-				a.notice(w.mr, kit.Told{Title: "Your comment is in GitLab now", Kind: widget.ToastSuccess})
+				a.notice(w.mr, kit.Told{Title: "Comment posted", Kind: widget.ToastSuccess})
 				return
 			}
 			words := kit.Shorten(err.Error(), 400)
@@ -124,12 +124,12 @@ func (a *app) write(ctx context.Context, in kit.Say) {
 				if in.Thread == "" && in.On == nil {
 					needs = "Work Item: Create"
 				}
-				words += ". The token needs " + needs + ", which you can give it in GitLab"
+				words += ". The token needs the " + needs + " permission, which you can add in GitLab"
 			}
 			if there {
-				a.notice(w.mr, kit.Told{Title: "Your answer is there, but the thread isn't changed", Body: words, Kind: widget.ToastWarning})
+				a.notice(w.mr, kit.Told{Title: "Reply posted, but the thread wasn't updated", Body: words, Kind: widget.ToastWarning})
 			} else if !here {
-				a.notice(w.mr, kit.Told{Title: "Your comment isn't in GitLab", Body: words + " What you wrote is still there when you open it again.", Kind: widget.ToastError})
+				a.notice(w.mr, kit.Told{Title: "Couldn't post the comment", Body: words + ". Your text is kept as a draft.", Kind: widget.ToastError})
 			}
 			if here {
 				a.tell(kit.Said{Key: in.Key, Failed: words, There: there})
@@ -143,9 +143,9 @@ func (a *app) write(ctx context.Context, in kit.Say) {
 func (a *app) approve(ctx context.Context, on bool) {
 	w := a.work
 	a.apart(ctx, func() func() {
-		failed, err := "Your approval is still there", error(nil)
+		failed, err := "Couldn't remove the approval", error(nil)
 		if on {
-			failed, err = "It isn't approved", w.from.Approve(ctx, w.project.ID, w.mr.IID, w.mr.Head)
+			failed, err = "Couldn't approve", w.from.Approve(ctx, w.project.ID, w.mr.IID, w.mr.Head)
 		} else {
 			err = w.from.Unapprove(ctx, w.project.ID, w.mr.IID)
 		}
@@ -155,15 +155,15 @@ func (a *app) approve(ctx context.Context, on bool) {
 			case err == nil && on:
 				a.notice(w.mr, kit.Told{Title: "Approved", Kind: widget.ToastSuccess})
 			case err == nil:
-				a.notice(w.mr, kit.Told{Title: "Your approval is taken back", Kind: widget.ToastSuccess})
+				a.notice(w.mr, kit.Told{Title: "Approval removed", Kind: widget.ToastSuccess})
 			case e != nil && e.Status == http.StatusConflict && a.review == w.review:
-				a.tell(kit.Told{Title: failed, Body: "Somebody has pushed a newer version than the one you are reading.", Kind: widget.ToastWarning, Button: "Show new version", Do: shell.Renew{}})
+				a.tell(kit.Told{Title: failed, Body: "Someone pushed a newer version than the one you're viewing.", Kind: widget.ToastWarning, Button: "Show new version", Do: shell.Renew{}})
 			case e != nil && e.Status == http.StatusUnauthorized: // what GitLab says to one who may not approve
-				a.notice(w.mr, kit.Told{Title: failed, Body: "GitLab says that you may not approve this one. It may be your own.", Kind: widget.ToastError})
+				a.notice(w.mr, kit.Told{Title: failed, Body: "GitLab doesn't allow you to approve this merge request. It may be your own.", Kind: widget.ToastError})
 			default:
 				words := kit.Shorten(err.Error(), 400)
 				if refused(err) {
-					words += ". The token needs Merge Request: Approve, which you can give it in GitLab"
+					words += ". The token needs the Merge Request: Approve permission, which you can add in GitLab"
 				}
 				a.notice(w.mr, kit.Told{Title: failed, Body: words, Kind: widget.ToastError})
 			}
@@ -183,7 +183,7 @@ func (a *app) hearMark(ctx context.Context, in gunim.Intent) bool {
 	switch in.(type) {
 	case shell.Mark, shell.Unmark, shell.Since:
 		if h == nil {
-			a.tell(kit.Told{Title: "That can't be done now", Body: "The list of merge requests on this computer can't be read, and it says which version you have reviewed.", Kind: widget.ToastWarning})
+			a.tell(kit.Told{Title: "Can't change the reviewed mark", Body: "Couldn't read the local merge request list, which records the version you reviewed.", Kind: widget.ToastWarning})
 			return true
 		}
 	}
@@ -205,15 +205,15 @@ func (a *app) hearMark(ctx context.Context, in gunim.Intent) bool {
 					_ = a.refresh(ctx)
 				}
 				if errors.Is(err, home.ErrKeep) {
-					a.notice(w.mr, kit.Told{Title: "GitLab knows, but this computer can't keep it", Body: kit.Shorten(err.Error(), 400), Kind: widget.ToastWarning})
+					a.notice(w.mr, kit.Told{Title: "Saved in GitLab, but couldn't save locally", Body: kit.Shorten(err.Error(), 400), Kind: widget.ToastWarning})
 				} else if err != nil {
 					words := kit.Shorten(err.Error(), 400)
 					if refused(err) {
-						words += ". The token needs Work Item: Create, Update and Delete, which you can give it in GitLab"
+						words += ". The token needs the Work Item: Create, Update and Delete permissions, which you can add in GitLab"
 					}
 					a.notice(w.mr, kit.Told{Title: failed, Body: words, Kind: widget.ToastError})
 				} else if a.review == w.review && a.standing().Reviewed {
-					a.tell(kit.Told{Title: "Marked as reviewed", Body: "A comment and a reaction in GitLab say so.", Kind: widget.ToastSuccess})
+					a.tell(kit.Told{Title: "Marked as reviewed", Body: "A comment and a reaction were added in GitLab.", Kind: widget.ToastSuccess})
 				}
 			}
 		})
@@ -224,9 +224,9 @@ func (a *app) hearMark(ctx context.Context, in gunim.Intent) bool {
 	case shell.Approve:
 		a.approve(ctx, in.On)
 	case shell.Mark:
-		do("It isn't marked", func() error { return h.Mark(ctx, w.project, w.mr, in.Tested) })
+		do("Couldn't mark as reviewed", func() error { return h.Mark(ctx, w.project, w.mr, in.Tested) })
 	case shell.Unmark:
-		do("The mark is still there", func() error { return h.Unmark(ctx, w.project, w.mr) })
+		do("Couldn't remove the reviewed mark", func() error { return h.Unmark(ctx, w.project, w.mr) })
 	case shell.Since:
 		a.since(ctx, in.On)
 		_ = a.refresh(ctx)

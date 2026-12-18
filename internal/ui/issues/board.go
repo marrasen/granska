@@ -201,9 +201,9 @@ func newLane(sc *Screen, key string) *lane {
 	l.dot = widget.NewStatusDot(widget.Placeholder)
 	parts := []gunim.Node{l.dot, l.title, l.count}
 	if key != issues.Open && key != issues.Closed {
-		hide := widget.NewIconButton(icon.EyeOff, "Take this lane away")
+		hide := widget.NewIconButton(icon.EyeOff, "Hide this list")
 		if strings.HasPrefix(key, "l:") {
-			hide.Tooltip = "Take this list off the board, in GitLab too. The label stays"
+			hide.Tooltip = "Remove this list from the board, also in GitLab. The label is kept"
 		}
 		hide.KeepFocus = true
 		hide.OnClick = func(*gunim.UI) gunim.Intent { return HideLane{key} }
@@ -260,25 +260,25 @@ func cardKey(is model.Issue) widget.Key {
 func (l *lane) hint(e input.DragOver) any {
 	c, _ := e.Data.(carried)
 	kind, _, _ := strings.Cut(c.From, ":")
-	words := "Move it here"
+	words := "Move here"
 	switch to, _, _ := strings.Cut(l.key, ":"); {
 	case c.From == l.key:
 	case l.key == issues.Closed:
-		words = "Close it"
+		words = "Close issue"
 	case c.From == issues.Closed:
-		words = "Open it again"
+		words = "Reopen issue"
 	case to == "l":
-		words = "Label it " + l.title.Text
+		words = "Add label " + l.title.Text
 	case to == "a":
-		words = "Give it to " + l.title.Text
+		words = "Assign to " + l.title.Text
 	case to == "m":
-		words = "Put it in " + l.title.Text
+		words = "Set milestone " + l.title.Text
 	case kind == "l":
-		words = "Take its label off"
+		words = "Remove label"
 	case kind == "a":
-		words = "Take it from " + l.sc.laneTitle(c.From)
+		words = "Unassign " + l.sc.laneTitle(c.From)
 	case kind == "m":
-		words = "Take it out of " + l.sc.laneTitle(c.From)
+		words = "Remove from " + l.sc.laneTitle(c.From)
 	}
 	return widget.DropHint{Text: words, Effect: widget.DropMove}
 }

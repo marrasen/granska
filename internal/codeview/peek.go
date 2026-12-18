@@ -110,7 +110,7 @@ func (v *View) paintPeek(p *paint.Painter, th *theme.Live, face *text.Face, size
 	if n == 0 || n == k.rows()-1 {
 		words := fmt.Sprintf("%s:%d", k.Name, k.First+1)
 		if n > 0 {
-			words = "Click to go there, or press Esc"
+			words = "Click to go to the declaration, or press Esc to close"
 			if more := k.Last - k.First + 1 - (k.rows() - 2); more > 0 {
 				words = fmt.Sprintf("%d more lines. %s", more, words)
 			}

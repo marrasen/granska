@@ -153,7 +153,7 @@ type place struct {
 func New(server string, from Server, keep Keeper, now func() time.Time) (*Flow, error) {
 	f := &Flow{server: server, from: from, keep: keep, now: now, marked: map[place]bool{}, aside: map[place]Item{}}
 	if err := keep.Home(server, &f.kept); err != nil {
-		return nil, fmt.Errorf("reading the list of merge requests: %w", err)
+		return nil, fmt.Errorf("reading the merge request list: %w", err)
 	}
 	return f, nil
 }
@@ -168,7 +168,7 @@ func (f *Flow) View() View {
 }
 
 // ErrKeep is in the answer of everything that was done and can't be written down on this computer.
-var ErrKeep = errors.New("the list of merge requests can't be written down")
+var ErrKeep = errors.New("couldn't save the merge request list")
 
 func (f *Flow) save() error {
 	if err := f.keep.SetHome(f.server, f.kept); err != nil {
@@ -519,7 +519,7 @@ func (f *Flow) read(ctx context.Context, p Project) ([]Item, time.Time, error) {
 	}
 	reacted, err := f.from.Reacted(ctx, p.Project, since)
 	if err != nil {
-		return nil, newest, fmt.Errorf("finding what you have marked: %w", err)
+		return nil, newest, fmt.Errorf("finding your reviewed marks: %w", err)
 	}
 	for _, g := range found {
 		if g.MR.Updated.After(newest) {

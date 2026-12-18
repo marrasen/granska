@@ -106,7 +106,7 @@ func ssh(ctx context.Context) []string {
 }
 
 // ErrToken is the answer to a token that may not read code.
-var ErrToken = errors.New("GitLab won't let git in with this token. It needs read_repository, or Code: Download on a fine-grained token")
+var ErrToken = errors.New("GitLab rejected git's access with this token. It needs the read_repository scope, or Code: Download on a fine-grained token")
 
 // fetch runs git with the user's own settings, to reach the server. It is stopped once it says nothing for quiet.
 func (r Remote) fetch(ctx context.Context, quiet time.Duration, progress func(string), args ...string) error {
@@ -198,7 +198,7 @@ func (r Repo) Fetch(ctx context.Context, commits ...string) error {
 	n := len(args)
 	for _, c := range commits {
 		if !sha.MatchString(c) {
-			return fmt.Errorf("%q is not a commit's full name", c)
+			return fmt.Errorf("%q isn't a full commit hash", c)
 		}
 		if !r.Has(ctx, c) {
 			args = append(args, c+":refs/granska/"+c)
@@ -216,7 +216,7 @@ func (r Repo) Fetch(ctx context.Context, commits ...string) error {
 func (r Repo) Resolve(ctx context.Context, name string) (string, error) {
 	b, err := local(ctx, r.Dir, "rev-parse", "--verify", "--quiet", "--end-of-options", name+"^{commit}")
 	if err != nil {
-		return "", fmt.Errorf("there is no commit %q in %s", name, r.Dir)
+		return "", fmt.Errorf("commit %q not found in %s", name, r.Dir)
 	}
 	return strings.TrimSpace(string(b)), nil
 }
@@ -242,7 +242,7 @@ func (r Repo) At(ctx context.Context, dir string) string {
 // Checkout puts a commit's files in dir, or moves dir to that commit.
 func (r Repo) Checkout(ctx context.Context, dir, commit string) error {
 	if !sha.MatchString(commit) {
-		return fmt.Errorf("%q is not a commit's full name", commit)
+		return fmt.Errorf("%q isn't a full commit hash", commit)
 	}
 	_, err := os.Stat(filepath.Join(dir, ".git"))
 	if err == nil {
@@ -289,7 +289,7 @@ func (r Repo) Files(ctx context.Context, commit string) ([]string, error) {
 // are found as GitLab finds them, so line numbers agree.
 func (r Repo) Diff(ctx context.Context, base, head string) ([]byte, error) {
 	if !sha.MatchString(base) || !sha.MatchString(head) {
-		return nil, fmt.Errorf("%q and %q are not two commits' full names", base, head)
+		return nil, fmt.Errorf("%q and %q aren't full commit hashes", base, head)
 	}
 	return local(ctx, r.Dir, "diff", "-U0", "--raw", "--no-abbrev", "-z", "--patch", "--find-renames=30%", "--no-ext-diff", "--no-textconv", "--no-color", base, head)
 }
@@ -297,7 +297,7 @@ func (r Repo) Diff(ctx context.Context, base, head string) ([]byte, error) {
 // Patch is the difference between two commits as people read it.
 func (r Repo) Patch(ctx context.Context, base, head string) ([]byte, error) {
 	if !sha.MatchString(base) || !sha.MatchString(head) {
-		return nil, fmt.Errorf("%q and %q are not two commits' full names", base, head)
+		return nil, fmt.Errorf("%q and %q aren't full commit hashes", base, head)
 	}
 	return local(ctx, r.Dir, "diff", "--find-renames=30%", "--no-ext-diff", "--no-textconv", "--no-color", base, head)
 }
@@ -305,7 +305,7 @@ func (r Repo) Patch(ctx context.Context, base, head string) ([]byte, error) {
 // Changed are the paths of the files that differ between two commits and exist in head.
 func (r Repo) Changed(ctx context.Context, base, head string) ([]string, error) {
 	if !sha.MatchString(base) || !sha.MatchString(head) {
-		return nil, fmt.Errorf("%q and %q are not two commits' full names", base, head)
+		return nil, fmt.Errorf("%q and %q aren't full commit hashes", base, head)
 	}
 	b, err := local(ctx, r.Dir, "diff", "--name-only", "-z", "--diff-filter=d", "--no-ext-diff", base, head)
 	return split(b), err
@@ -314,7 +314,7 @@ func (r Repo) Changed(ctx context.Context, base, head string) ([]string, error) 
 // Commits are those that head has and base doesn't, the newest first, up to 500.
 func (r Repo) Commits(ctx context.Context, base, head string) ([]model.Commit, error) {
 	if !sha.MatchString(base) || !sha.MatchString(head) {
-		return nil, fmt.Errorf("%q and %q are not two commits' full names", base, head)
+		return nil, fmt.Errorf("%q and %q aren't full commit hashes", base, head)
 	}
 	b, err := local(ctx, r.Dir, "log", "-z", "-n", "500", "--no-color", "--format="+logFormat, base+".."+head)
 	return commits(b), err
@@ -336,7 +336,7 @@ func commits(b []byte) []model.Commit {
 // History is the commits up to commit that changed a file, the newest first, following it where it was renamed.
 func (r Repo) History(ctx context.Context, commit, file string) ([]model.Commit, error) {
 	if !sha.MatchString(commit) || strings.ContainsAny(file, "\n\r") {
-		return nil, fmt.Errorf("can't ask git about %q at %q", file, commit)
+		return nil, fmt.Errorf("invalid file %q or commit %q", file, commit)
 	}
 	b, err := local(ctx, r.Dir, "log", "-z", "-n", "300", "--follow", "--no-color", "--format="+logFormat, commit, "--", file)
 	return commits(b), err
@@ -346,7 +346,7 @@ func (r Repo) History(ctx context.Context, commit, file string) ([]model.Commit,
 func (r Repo) Blame(ctx context.Context, commit, file string) (model.Blame, error) {
 	var bl model.Blame
 	if !sha.MatchString(commit) || strings.ContainsAny(file, "\n\r") {
-		return bl, fmt.Errorf("can't ask git about %q at %q", file, commit)
+		return bl, fmt.Errorf("invalid file %q or commit %q", file, commit)
 	}
 	b, err := local(ctx, r.Dir, "blame", "--porcelain", "--no-textconv", commit, "--", file)
 	if err != nil {
@@ -361,7 +361,7 @@ func (r Repo) Blame(ctx context.Context, commit, file string) (model.Blame, erro
 		if len(head) >= 3 && sha.MatchString(head[0]) {
 			n, err := strconv.Atoi(head[2])
 			if err != nil || n < 1 || n > 1<<24 {
-				return bl, fmt.Errorf("git blame said %q", line)
+				return bl, fmt.Errorf("unexpected git blame output: %q", line)
 			}
 			i, seen := index[head[0]]
 			if !seen {
@@ -401,7 +401,7 @@ const tooLarge = 4 << 20
 // file, is larger than 4 MB or has a line break in its name, which git can't be asked for, is nil.
 func (r Repo) Texts(ctx context.Context, commit string, files []string) ([][]byte, error) {
 	if !sha.MatchString(commit) {
-		return nil, fmt.Errorf("%q is not a commit's full name", commit)
+		return nil, fmt.Errorf("%q isn't a full commit hash", commit)
 	}
 	var ask bytes.Buffer
 	for _, f := range files {
@@ -436,7 +436,7 @@ func (r Repo) Texts(ctx context.Context, commit string, files []string) ([][]byt
 		var name, kind string
 		var size int64
 		if _, err := fmt.Sscanf(head, "%s %s %d\n", &name, &kind, &size); err != nil {
-			return nil, fmt.Errorf("%s: git answered %q", f, head)
+			return nil, fmt.Errorf("%s: unexpected git output %q", f, head)
 		}
 		if size > tooLarge || kind != "blob" {
 			if _, err := in.Discard(int(size + 1)); err != nil {
@@ -458,7 +458,7 @@ func (r Repo) Texts(ctx context.Context, commit string, files []string) ([][]byt
 // some. Files that aren't text are left out.
 func (r Repo) Grep(ctx context.Context, commit, text string, most int) (found []model.Match, more bool, err error) {
 	if !sha.MatchString(commit) {
-		return nil, false, fmt.Errorf("%q is not a commit's full name", commit)
+		return nil, false, fmt.Errorf("%q isn't a full commit hash", commit)
 	}
 	args := append(append([]string{}, safe...), "grep", "-n", "--column", "-I", "-F", "-z", "--no-color", "--full-name")
 	if strings.ToLower(text) == text {

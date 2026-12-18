@@ -121,10 +121,10 @@ func New(st State) *Screen {
 		return nil
 	}
 	s.projects.OnActivate = func(_ int, u *gunim.UI) gunim.Intent { return s.choose(u) }
-	s.choices.Placeholder = "Follow a project"
+	s.choices.Placeholder = "Search projects to follow"
 	s.choices.OnPick = func(i int, _ *gunim.UI) gunim.Intent { return Add{s.offered[i]} }
 
-	s.filter.Placeholder, s.filter.Icon, s.filter.Clearable, s.filter.KeyHint = "Filter, or paste a merge request's address", icon.Search, true, "/"
+	s.filter.Placeholder, s.filter.Icon, s.filter.Clearable, s.filter.KeyHint = "Filter, or paste a merge request URL", icon.Search, true, "/"
 	s.filter.OnChange = func(_ string, u *gunim.UI) gunim.Intent { s.fill(u); return nil }
 	s.filter.OnCommit = func(words string, u *gunim.UI) gunim.Intent {
 		if strings.Contains(words, "://") {
@@ -184,15 +184,15 @@ func New(st State) *Screen {
 
 	title := label("To review", false)
 	title.Face = widget.MediumFont
-	issues := button(icon.Kanban, "The project's issues, as a list or a board", func(u *gunim.UI) gunim.Intent {
+	issues := button(icon.Kanban, "Show the project's issues", func(u *gunim.UI) gunim.Intent {
 		if s.only == "" {
-			kit.Tell(s.toasts, kit.Told{Title: "Choose a project first", Body: "Its issues show as a list, or as a board.", Kind: widget.ToastInfo}, u)
+			kit.Tell(s.toasts, kit.Told{Title: "Select a project first", Body: "Select a project in the list to see its issues.", Kind: widget.ToastInfo}, u)
 			return nil
 		}
 		return Issues{s.only}
 	})
-	tools := widget.Row(issues, button(icon.CheckCheck, "Leave out the merged one chosen and all merged before it", s.clear), s.drop,
-		button(icon.RefreshCw, kit.KeySync.Tip(), widget.Sends(Sync{})), button(icon.Settings, "Server, token and folder", widget.Sends(Settings{})), kit.HelpButton(s.help))
+	tools := widget.Row(issues, button(icon.CheckCheck, "Hide the selected merged merge request and all merged before it", s.clear), s.drop,
+		button(icon.RefreshCw, kit.KeySync.Tip(), widget.Sends(Sync{})), button(icon.Settings, "Settings (server, token and folder)", widget.Sends(Settings{})), kit.HelpButton(s.help))
 	bar := widget.Row(title, s.status, s.asking, gap(tools, 2))
 	bar.Grow(s.status, 1)
 	head := widget.NewBox(gap(bar, 12))
@@ -228,10 +228,10 @@ func (s *Screen) Set(st State, u *gunim.UI) {
 		}
 		if p.Failed != "" {
 			r.Badge, r.BadgeInk = "!", widget.FieldError
-			failed = append(failed, p.Path+" could not be read, so there may be more to review than you see here. "+kit.Shorten(p.Failed, 250))
+			failed = append(failed, p.Path+" couldn't be loaded, so the list may be incomplete. "+kit.Shorten(p.Failed, 250))
 		}
 		if p.Silent != "" {
-			failed = append(failed, "What happened in "+p.Path+" could not be read. "+kit.Shorten(p.Silent, 250))
+			failed = append(failed, "Couldn't load recent activity in "+p.Path+". "+kit.Shorten(p.Silent, 250))
 		}
 		if p.Path == s.only {
 			at = n + 1
@@ -241,19 +241,19 @@ func (s *Screen) Set(st State, u *gunim.UI) {
 	if at == 0 {
 		s.only = ""
 	}
-	rows = append(rows, widget.NavItem{Key: "+", Label: "Follow a project", Icon: icon.Plus, Acts: true})
+	rows = append(rows, widget.NavItem{Key: "+", Label: "Follow a project…", Icon: icon.Plus, Acts: true})
 	s.projects.SetItems(rows, u)
 	s.projects.SetSelected(at, u)
 	switch {
 	case !st.Synced.IsZero():
-		s.status.Text = "Asked GitLab " + ago(st.Now.Sub(st.Synced))
+		s.status.Text = "Updated " + ago(st.Now.Sub(st.Synced))
 	case len(st.Projects) > 0:
-		s.status.Text = "Not asked GitLab yet"
+		s.status.Text = "Not updated yet"
 	}
 	asking, first := "", ""
 	if st.Syncing {
-		if asking = "Asking GitLab"; st.Synced.IsZero() && len(st.Items) == 0 {
-			first = "Asking GitLab for the merge requests"
+		if asking = "Updating"; st.Synced.IsZero() && len(st.Items) == 0 {
+			first = "Loading merge requests from GitLab"
 		}
 	}
 	s.asking.Set(asking, u)
@@ -338,9 +338,9 @@ func (s *Screen) fill(u *gunim.UI) {
 	case s.state.Synced.IsZero() && s.state.Syncing:
 		s.empty.Text = ""
 	case s.state.Synced.IsZero():
-		s.empty.Text = "Nothing is known yet"
+		s.empty.Text = "Not loaded yet"
 	default:
-		s.empty.Text = "Nothing here"
+		s.empty.Text = "No merge requests"
 	}
 	s.list.SetKeys(keys, u)
 	s.blank.SetOpen(len(keys) == 0, u)
@@ -457,7 +457,7 @@ func (s *Screen) clear(u *gunim.UI) gunim.Intent {
 	k, _ := s.list.Cursor()
 	until := s.items[k].MR
 	if until.State != "merged" || k[0] != 'm' {
-		kit.Tell(s.toasts, kit.Told{Title: "Choose a merged one first", Body: "It and all merged before it are then left out of the list.", Kind: widget.ToastInfo}, u)
+		kit.Tell(s.toasts, kit.Told{Title: "Select a merged merge request first", Body: "It and all merge requests merged before it are then hidden from the list.", Kind: widget.ToastInfo}, u)
 		return nil
 	}
 	n := 0
@@ -466,13 +466,13 @@ func (s *Screen) clear(u *gunim.UI) gunim.Intent {
 			n++
 		}
 	}
-	kit.Tell(s.toasts, kit.Told{Title: "Leave out " + count(n, "merge request") + "?", Kind: widget.ToastWarning,
-		Body: "Those merged " + ago(s.state.Now.Sub(until.Merged)) + " or before. Nothing changes in GitLab.", Button: "Leave them out", Do: Clear{s.only, until.Merged}}, u)
+	kit.Tell(s.toasts, kit.Told{Title: "Hide " + count(n, "merge request") + "?", Kind: widget.ToastWarning,
+		Body: "Hides those merged " + ago(s.state.Now.Sub(until.Merged)) + " or earlier. Nothing changes in GitLab.", Button: "Hide", Do: Clear{s.only, until.Merged}}, u)
 	return nil
 }
 
 func (s *Screen) choose(u *gunim.UI) gunim.Intent {
-	s.choices.Items, s.offered, s.choices.Status = nil, nil, "Asking GitLab"
+	s.choices.Items, s.offered, s.choices.Status = nil, nil, "Loading projects"
 	at, _ := u.Bounds(s)
 	s.choices.Open(s, geom.Rc(0, 90, at.Size().W, 0), u)
 	return Choose{}

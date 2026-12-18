@@ -9,7 +9,7 @@ import (
 )
 
 // ErrHere is the answer to a peek from the declaration itself.
-var ErrHere = errors.New("this is where it is declared")
+var ErrHere = errors.New("this is the declaration")
 
 // Peek is a declaration to show without going there: the text of its file, and its last line.
 type Peek struct {

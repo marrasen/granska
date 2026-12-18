@@ -36,7 +36,7 @@ func (g *Page) Help(on gunim.Node, screen Screen, u *gunim.UI) {
 	h := &help{on: screen, box: widget.NewDialog("Help"), which: widget.NewSegmented("Shortcuts", "How to"), filter: widget.NewTextField(), rows: map[widget.Key]func() gunim.Node{}}
 	h.list = widget.NewVirtualList(func(k widget.Key) gunim.Node { return h.rows[k]() })
 	h.list.Spacing = theme.Fixed[float32](0)
-	h.filter.Placeholder, h.filter.Icon, h.filter.Clearable = "Type what you want to do", icon.Search, true
+	h.filter.Placeholder, h.filter.Icon, h.filter.Clearable = "Search help", icon.Search, true
 	h.filter.OnChange = func(_ string, u *gunim.UI) gunim.Intent { h.fill(u); return nil }
 	h.which.OnChange = func(_ int, u *gunim.UI) gunim.Intent { h.fill(u); return nil }
 	h.fill(nil)
@@ -105,7 +105,7 @@ func (h *help) fill(u *gunim.UI) {
 	}
 	if len(order) == 0 {
 		add("none", func() gunim.Node {
-			l := widget.NewLabel("Nothing here has those words")
+			l := widget.NewLabel("No matches")
 			l.Color = widget.Placeholder
 			return l
 		})

@@ -45,7 +45,7 @@ func (w *chatWorld) Start(ctx context.Context, mind ask.Mind, session string, re
 		return nil, err
 	}
 	if w.store.Checked() != version {
-		say("Checking that claude " + version + " can be kept to reading")
+		say("Checking that claude " + version + " can be limited to read-only access")
 		if err := claude.Check(ctx); err != nil {
 			return nil, err
 		}
@@ -53,7 +53,7 @@ func (w *chatWorld) Start(ctx context.Context, mind ask.Mind, session string, re
 			return nil, err
 		}
 	}
-	say("Getting the files ready")
+	say("Preparing files")
 	head, err := w.Checkout(ctx, w.mr.Head, false)
 	if err != nil {
 		return nil, err
@@ -80,7 +80,7 @@ func (a *app) hearChat(ctx context.Context, in gunim.Intent) bool {
 		if in.Model != a.settings.Model || in.Effort != a.settings.Effort {
 			a.settings.Model, a.settings.Effort = in.Model, in.Effort
 			if err := a.store.SetSettings(a.settings); err != nil {
-				a.tell(kit.Told{Title: "Can't keep the choice of model and effort", Body: err.Error(), Kind: widget.ToastWarning})
+				a.tell(kit.Told{Title: "Couldn't save the model and effort setting", Body: err.Error(), Kind: widget.ToastWarning})
 			}
 		}
 		err = a.chat.Ask(ctx, in.Text, in.About, a.said.Description, in.Mind)
@@ -101,7 +101,7 @@ func (a *app) hearChat(ctx context.Context, in gunim.Intent) bool {
 		return false
 	}
 	if err != nil {
-		a.tell(kit.Told{Title: "Not now", Body: err.Error(), Kind: widget.ToastWarning})
+		a.tell(kit.Told{Title: "Couldn't do that now", Body: err.Error(), Kind: widget.ToastWarning})
 	}
 	return true
 }
@@ -115,7 +115,7 @@ func (a *app) elsewhere(ctx context.Context, in askui.Elsewhere) {
 			err = a.store.SetThread(a.mr, name)
 		}
 		if err != nil {
-			a.tell(kit.Told{Title: "Can't open the thread", Body: err.Error(), Kind: widget.ToastWarning})
+			a.tell(kit.Told{Title: "Couldn't open the thread", Body: err.Error(), Kind: widget.ToastWarning})
 			return
 		}
 	}
@@ -133,7 +133,7 @@ func (a *app) elsewhere(ctx context.Context, in askui.Elsewhere) {
 	}
 	link, ok := t3.Draft(name, words+"\n"+in.Text)
 	if !ok {
-		a.tell(kit.Told{Title: "The question is too long to hand over", Body: "Shorten it, or copy it there yourself.", Kind: widget.ToastWarning})
+		a.tell(kit.Told{Title: "The question is too long to send", Body: "Shorten it, or copy and paste it into T3 Code yourself.", Kind: widget.ToastWarning})
 		return
 	}
 	go func() {
@@ -145,7 +145,7 @@ func (a *app) elsewhere(ctx context.Context, in askui.Elsewhere) {
 			s.Path = "open"
 		}
 		if _, err := proc.Run(ctx, s); err != nil {
-			a.tell(kit.Told{Title: "Can't open T3 Code", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
+			a.tell(kit.Told{Title: "Couldn't open T3 Code", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
 		}
 	}()
 }

@@ -99,7 +99,7 @@ type name struct {
 }
 
 // ErrNothing is the answer where no name is.
-var ErrNothing = errors.New("there is no name here")
+var ErrNothing = errors.New("there's nothing to look up here")
 
 func (e *Engine) at(ctx context.Context, at Place) (n name, err error) {
 	v, p, err := e.find(ctx, at.File)
@@ -151,7 +151,7 @@ func (e *Engine) at(ctx context.Context, at Place) (n name, err error) {
 			if gone := v.missing(p); gone.any() {
 				return n, gone
 			}
-			return n, fmt.Errorf("can't tell what %s is", n.ident.Name)
+			return n, fmt.Errorf("couldn't resolve %s", n.ident.Name)
 		}
 		return n, nil
 	}
@@ -219,7 +219,7 @@ func (n name) packagePlace() (Place, error) {
 
 // builtin is the place of what is in Go itself, such as len and error. Go's source describes those in a file of its own.
 func (e *Engine) builtin(ctx context.Context, n name) (Place, error) {
-	none := fmt.Errorf("%s is a part of Go itself", n.what.Name())
+	none := fmt.Errorf("%s is built into Go", n.what.Name())
 	if e.goroot == "" {
 		out, err := proc.Run(ctx, proc.Spec{Kind: proc.GoLookup, Dir: n.p.Dir, Path: "go", Args: []string{"env", "GOROOT"}})
 		if err != nil {
@@ -255,10 +255,10 @@ func (e *Engine) References(ctx context.Context, at Place) (uses []Place, missin
 		return nil, missing, err
 	}
 	if n.what == nil {
-		return nil, missing, errors.New("usages of a whole package aren't listed")
+		return nil, missing, errors.New("can't list usages of a whole package")
 	}
 	if !n.what.Pos().IsValid() {
-		return nil, missing, fmt.Errorf("%s is a part of Go itself", n.what.Name())
+		return nil, missing, fmt.Errorf("%s is built into Go", n.what.Name())
 	}
 	declared := e.place(n.what.Pos(), len(n.what.Name()))
 	home := filepath.Dir(declared.File)

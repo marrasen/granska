@@ -55,7 +55,7 @@ var oldest = [3]int{2, 1, 248}
 // Version is the version of the claude that is installed. It is an error if it is too old.
 func Version(ctx context.Context) (string, error) {
 	if _, err := proc.Find("claude"); err != nil {
-		return "", errors.New("claude isn't installed here, or not on the PATH. See https://code.claude.com")
+		return "", errors.New("claude isn't installed, or isn't on the PATH. See https://code.claude.com")
 	}
 	b, err := proc.Run(ctx, proc.Spec{Kind: proc.Tool, Dir: os.TempDir(), Path: "claude", Args: []string{"--version"}})
 	if err != nil {
@@ -70,12 +70,12 @@ func enough(version string) error {
 	for i, p := range strings.SplitN(version, ".", 3) {
 		n, err := strconv.Atoi(p)
 		if err != nil {
-			return fmt.Errorf("claude says its version is %q", version)
+			return fmt.Errorf("unexpected claude version %q", version)
 		}
 		have[i] = n
 	}
 	if slices.Compare(have[:], oldest[:]) < 0 {
-		return fmt.Errorf("claude %s can't be kept from running what a merge request brings. It needs to be %d.%d.%d or newer: run claude update", version, oldest[0], oldest[1], oldest[2])
+		return fmt.Errorf("claude %s can't be prevented from running code from a merge request. Version %d.%d.%d or newer is needed: run claude update", version, oldest[0], oldest[1], oldest[2])
 	}
 	return nil
 }
@@ -147,7 +147,7 @@ func (c *Chat) listen() {
 			if why == "" && err != io.EOF {
 				why = err.Error()
 			}
-			c.replies <- model.Reply{End: true, Lost: strings.Contains(why, "No conversation found"), Err: fmt.Errorf("claude has ended. %s", why)}
+			c.replies <- model.Reply{End: true, Lost: strings.Contains(why, "No conversation found"), Err: fmt.Errorf("claude stopped. %s", why)}
 			return
 		}
 		r, err := d.read(line)
@@ -176,7 +176,7 @@ type decoder struct {
 }
 
 // ErrOpen is the answer to a claude that may do more than read.
-var ErrOpen = errors.New("claude didn't start locked to reading, so it was stopped. A merge request could have made it run something")
+var ErrOpen = errors.New("claude didn't start in read-only mode, so it was stopped. A merge request could have made it run code")
 
 type event struct {
 	Type    string            `json:"type"`
@@ -319,7 +319,7 @@ wait:
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.locked { // or it never ran at all
-		return errors.New("claude didn't say whether it is locked to reading")
+		return errors.New("claude didn't report whether it is in read-only mode")
 	}
 	return nil
 }

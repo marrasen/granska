@@ -83,7 +83,7 @@ func (g *Page) Compose(on gunim.Node, t Topic, u *gunim.UI) {
 		c.drafts = map[string]string{}
 	}
 	c.topic, c.box, c.words = t, widget.NewDialog(t.Title), widget.NewTextArea()
-	c.words.Rows, c.words.MaxRows, c.words.Placeholder = 5, 14, "Write in Markdown"
+	c.words.Rows, c.words.MaxRows, c.words.Placeholder = 5, 14, "Write here. Markdown is supported"
 	c.words.SetText(c.drafts[t.key()], nil)
 	c.words.OnChange = func(text string, _ *gunim.UI) gunim.Intent { c.drafts[t.key()] = text; return Draft{t.key(), text} }
 
@@ -121,7 +121,7 @@ func (g *Page) Compose(on gunim.Node, t Topic, u *gunim.UI) {
 func (c *composing) busy(on bool, u *gunim.UI) {
 	words := ""
 	if on {
-		words = "Telling GitLab"
+		words = "Posting to GitLab"
 	}
 	c.box.OK().Disabled = on
 	c.doing.Set(words, u)

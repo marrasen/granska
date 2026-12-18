@@ -112,7 +112,7 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 		}
 		return json.Unmarshal(m.Result, result)
 	case <-c.done:
-		return fmt.Errorf("server gone: %w", c.err)
+		return fmt.Errorf("language server stopped: %w", c.err)
 	case <-ctx.Done():
 		_ = c.Notify("$/cancelRequest", map[string]any{"id": json.RawMessage(id)})
 		return ctx.Err()

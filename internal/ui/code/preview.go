@@ -23,7 +23,7 @@ type Preview struct {
 
 // NewPreview makes an empty preview.
 func NewPreview() *Preview {
-	p := &Preview{name: label("Press m in a Markdown file to see it here as it reads", true), view: markdown.New("")}
+	p := &Preview{name: label("Press m in a Markdown file to preview it here", true), view: markdown.New("")}
 	p.name.MaxLines = 2
 	p.view.OnLink = func(url string) gunim.Intent {
 		if strings.Contains(url, "://") {

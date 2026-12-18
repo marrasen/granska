@@ -30,12 +30,12 @@ func New(base, token string, transport http.RoundTripper) (*Client, error) {
 		return nil, err
 	}
 	if u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
-		return nil, fmt.Errorf("%q is not a server's address", base)
+		return nil, fmt.Errorf("%q isn't a valid server address", base)
 	}
 	c := &Client{base: u, token: token}
 	c.http = &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if r.URL.Host != u.Host || r.URL.Scheme != u.Scheme {
-			return fmt.Errorf("refused: %s sends us on to %s, which must not get the token", u.Host, r.URL.Host)
+			return fmt.Errorf("refused: %s redirects to %s, which must not receive the token", u.Host, r.URL.Host)
 		}
 		if len(via) > 5 {
 			return errors.New("too many redirects")
@@ -55,7 +55,7 @@ func ParseMR(address string) (base, project string, iid int, err error) {
 	}
 	m := mrPath.FindStringSubmatch(u.Path)
 	if m == nil || u.Host == "" {
-		return "", "", 0, fmt.Errorf("%q is not a merge request's address", address)
+		return "", "", 0, fmt.Errorf("%q isn't a merge request address", address)
 	}
 	iid, err = strconv.Atoi(m[2])
 	return u.Scheme + "://" + u.Host, m[1], iid, err
@@ -68,7 +68,7 @@ func ParseServer(address string) (string, error) {
 	}
 	u, err := url.Parse(address)
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || !strings.ContainsAny(u.Host, ".:") && u.Host != "localhost" {
-		return "", fmt.Errorf("%q is not a server's address", address)
+		return "", fmt.Errorf("%q isn't a valid server address", address)
 	}
 	return u.Scheme + "://" + u.Host, nil
 }
@@ -83,13 +83,13 @@ type Error struct {
 func (e *Error) Error() string {
 	switch e.Status {
 	case http.StatusUnauthorized:
-		return "GitLab doesn't accept this token. It may have expired, or be for another server"
+		return "GitLab rejected the token. It may have expired, or belong to another server"
 	case http.StatusForbidden:
-		return "GitLab says this token may not do that: " + e.Message
+		return "The token doesn't have permission for this: " + e.Message
 	case http.StatusNotFound:
-		return "GitLab finds nothing at that address, or the token may not see it"
+		return "Not found in GitLab, or the token doesn't have access to it"
 	}
-	return fmt.Sprintf("GitLab answered %d: %s", e.Status, e.Message)
+	return fmt.Sprintf("GitLab returned %d: %s", e.Status, e.Message)
 }
 
 // Token tells whether another token might get another answer.
@@ -207,8 +207,8 @@ var needs = []struct{ For, Name, Words string }{
 	{"comment", "create_merge_request", "Merge request: Create"},
 	{"resolve threads", "update_merge_request", "Merge request: Update"},
 	{"approve", "approve_merge_request", "Merge request: Approve"},
-	{"show the issue boards", "read_label", "Label: Read"},
-	{"show the issue boards", "read_member", "Member: Read"},
+	{"show issue boards", "read_label", "Label: Read"},
+	{"show issue boards", "read_member", "Member: Read"},
 	{"move issues on a board", "update_work_item", "Work item: Update"},
 }
 
@@ -456,7 +456,7 @@ func (c *Client) Unmarked(ctx context.Context, project, emoji string, since time
 	}
 	// A token without the permission gets null here, and no error. It must not look like an empty list.
 	if out.Data.Project == nil || out.Data.Project.MergeRequests == nil {
-		return nil, errors.New("GitLab gave no list: the token may not be allowed to read it")
+		return nil, errors.New("GitLab returned no list. The token may not have access to it")
 	}
 	var iids []string
 	for _, n := range out.Data.Project.MergeRequests.Nodes {

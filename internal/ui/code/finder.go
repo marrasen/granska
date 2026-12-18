@@ -36,7 +36,7 @@ type Finder struct {
 func NewFinder() *Finder {
 	f := &Finder{palette: widget.NewPalette()}
 	p := f.palette
-	p.Placeholder = "Go to a function, a type, a method…"
+	p.Placeholder = "Go to symbol (function, type, method…)"
 	p.OnSearch = func(q string, u *gunim.UI) gunim.Intent { f.rank(q, u); return nil }
 	p.OnPick = func(i int, u *gunim.UI) gunim.Intent {
 		s := f.shown[i]
@@ -50,7 +50,7 @@ func NewFinder() *Finder {
 func (f *Finder) Open(over gunim.Node, at geom.Rect, u *gunim.UI) {
 	if !f.asked {
 		f.asked = true
-		f.palette.Status = "Reading the code"
+		f.palette.Status = "Loading symbols"
 		u.Send(over, List{})
 	}
 	f.palette.Open(over, at, u)

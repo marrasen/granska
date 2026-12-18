@@ -34,8 +34,8 @@ func (s *Shell) marks() gunim.Node {
 		switch {
 		case m.now.Busy:
 		case m.now.Reviewed:
-			s.tell(kit.Told{Title: "Take the mark back?", Body: "Its comment and reaction in GitLab go away, and the merge request is to be reviewed again.",
-				Kind: widget.ToastInfo, Button: "Take it back", Do: Unmark{}}, u)
+			s.tell(kit.Told{Title: "Remove the reviewed mark?", Body: "The comment and reaction in GitLab are removed, and the merge request needs review again.",
+				Kind: widget.ToastInfo, Button: "Remove mark", Do: Unmark{}}, u)
 		default:
 			return Mark{m.tested.Checked()}
 		}
@@ -43,16 +43,16 @@ func (s *Shell) marks() gunim.Node {
 	}
 	m.since, m.newer = widget.NewButton("Since your review"), widget.NewButton("Show new version")
 	if s.change.Since {
-		m.since.Label = "The whole change"
+		m.since.Label = "All changes"
 	}
 	m.since.KeepFocus, m.newer.KeepFocus = true, true
 	m.since.OnClick, m.newer.OnClick = widget.Sends(Since{!s.change.Since}), widget.Sends(Renew{})
 	m.approve = widget.NewIconButton(icon.ThumbsUp, "")
 	m.approve.KeepFocus, m.approve.OnClick = true, func(u *gunim.UI) gunim.Intent {
 		if m.approval.Mine {
-			s.tell(kit.Told{Title: "Take your approval back?", Kind: widget.ToastInfo, Button: "Take it back", Do: Approve{false}}, u)
+			s.tell(kit.Told{Title: "Remove your approval?", Kind: widget.ToastInfo, Button: "Remove approval", Do: Approve{false}}, u)
 		} else {
-			s.tell(kit.Told{Title: "Approve the version you are reading?", Body: "Everyone in the project can see it, and GitLab tells its author. It isn't the same as your mark.",
+			s.tell(kit.Told{Title: "Approve this version?", Body: "Everyone in the project can see your approval, and GitLab notifies the author. This is separate from marking it as reviewed.",
 				Kind: widget.ToastInfo, Button: "Approve", Do: Approve{true}}, u)
 		}
 		return nil
@@ -80,9 +80,9 @@ func (m *stand) setApproval(now *model.Approval, u *gunim.UI) {
 	m.approve.Active = now.Mine
 	m.approve.Tooltip = "Approve in GitLab"
 	if now.Mine {
-		m.approve.Tooltip = "You have approved this. Click to take it back"
+		m.approve.Tooltip = "You approved this. Click to remove your approval"
 	} else if len(now.By) > 0 {
-		m.approve.Tooltip += ", as " + strings.Join(now.By, ", ") + " did"
+		m.approve.Tooltip += " (approved by " + strings.Join(now.By, ", ") + ")"
 	}
 	u.Invalidate()
 }
@@ -95,7 +95,7 @@ func (m *stand) set(now Standing, u *gunim.UI) {
 	m.mark.Label, m.mark.Kind = "Mark as reviewed", widget.ButtonPrimary
 	switch {
 	case now.Busy:
-		m.mark.Label, m.mark.Kind = "Telling GitLab", widget.ButtonPlain
+		m.mark.Label, m.mark.Kind = "Updating GitLab", widget.ButtonPlain
 	case now.Reviewed && now.Tested:
 		m.mark.Label, m.mark.Kind = "Reviewed and tested", widget.ButtonPlain
 	case now.Reviewed:

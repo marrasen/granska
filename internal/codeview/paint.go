@@ -368,7 +368,7 @@ func (v *View) paintTalk(p *paint.Painter, th *theme.Live, s Said, y, size, full
 		if over {
 			c = widget.LinkInk.Get(th)
 		}
-		words := widget.Font.Get(th).Shape("Answer", size)
+		words := widget.Font.Get(th).Shape("Reply", size)
 		room -= words.Advance
 		words.Paint(p, geom.Pt(room, y+(v.line-words.Height())/2), faint(c, full))
 		room -= v.col

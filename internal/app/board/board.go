@@ -87,7 +87,7 @@ func (b *Board) queue(j job) {
 	select {
 	case b.jobs <- j:
 	default:
-		b.tell("Too much at once", errors.New("wait a moment for GitLab, and try again"))
+		b.tell("Too many changes at once", errors.New("wait a moment and try again"))
 		b.kickOff()
 	}
 }
@@ -163,17 +163,17 @@ func (b *Board) Hear(in gunim.Intent) bool {
 		err := b.flow.Show(func(s *issues.Shown) { s.AsBoard, s.Kind, s.Board = in.AsBoard, in.Kind, in.Board })
 		b.push()
 		if err != nil {
-			b.tell("How the issues are shown can't be kept", err)
+			b.tell("Couldn't save the view settings", err)
 		}
 	case issuesui.Move:
 		if send := b.flow.Move(in.IID, in.From, in.To, in.Index); send != nil {
 			b.push()
-			b.queue(job{send, "GitLab didn't take the move"})
+			b.queue(job{send, "Couldn't move the issue"})
 		}
 	case issuesui.AddLane:
-		b.queue(job{func(ctx context.Context) error { return b.flow.AddLane(ctx, in.Key) }, "That lane can't be added"})
+		b.queue(job{func(ctx context.Context) error { return b.flow.AddLane(ctx, in.Key) }, "Couldn't add the list"})
 	case issuesui.HideLane:
-		b.queue(job{func(ctx context.Context) error { return b.flow.HideLane(ctx, in.Key) }, "That lane can't be taken away"})
+		b.queue(job{func(ctx context.Context) error { return b.flow.HideLane(ctx, in.Key) }, "Couldn't remove the list"})
 	default:
 		return false
 	}

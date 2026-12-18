@@ -49,11 +49,11 @@ type Uses struct {
 }
 
 // NewUses makes an empty list.
-func NewUses() *Uses { return newUses("Press u on a name to list where it is used", nil) }
+func NewUses() *Uses { return newUses("Press u on a name to find its usages", nil) }
 
 // NewSearch makes a list of where the text typed in its field is found.
 func NewSearch() *Uses {
-	s := newUses("Capitals count only if you type some", widget.NewTextField())
+	s := newUses("Case-sensitive only if you type capital letters", widget.NewTextField())
 	s.Field.Placeholder, s.Field.Icon, s.Field.Clearable = "Find in all files", icon.Search, true
 	s.Field.OnChange = func(text string, u *gunim.UI) gunim.Intent {
 		s.asked()
@@ -167,7 +167,7 @@ func (s *Uses) set(uses *browse.Uses, u *gunim.UI) {
 	case uses.Kind == browse.Fitting:
 		s.count.Text = fmt.Sprintf("%s implements, or is implemented in, %s", uses.Of, places)
 	case uses.Kind == browse.Found && uses.Total == 0:
-		s.count.Text = "It is nowhere in the project"
+		s.count.Text = "No results in the project"
 	case uses.Kind == browse.Found:
 		s.count.Text = fmt.Sprintf("%s in %s", places, count(files, "file"))
 	default:
@@ -182,15 +182,15 @@ func (s *Uses) set(uses *browse.Uses, u *gunim.UI) {
 	case lacks: // in the past, as the list still stands after a download
 		s.short.Text = fmt.Sprintf("There may be more: %s not found, such as %s", count(len(m.Packages)+len(m.Lost), "package"), slices.Concat(m.Packages, m.Lost)[0])
 	case uses.ByName:
-		s.short.Text = "Found by the name alone, so something else of that name may be among them"
+		s.short.Text = "Matched by name only, so some results may be something else with the same name"
 	case uses.Beside > 0:
-		s.short.Text = fmt.Sprintf("It is also used in %s without being called there. Press u on the name to see them", count(uses.Beside, "place"))
+		s.short.Text = fmt.Sprintf("It's also used in %s without being called. Press u on the name to see them", count(uses.Beside, "place"))
 	}
 	if uses.Guessed > 0 {
 		if !lacks && uses.Beside == 0 {
 			s.short.Text = ""
 		}
-		s.short.Text = strings.TrimPrefix(fmt.Sprintf("%s. The last %d were found by the name alone, in files for another system or of another module", s.short.Text, uses.Guessed), ". ")
+		s.short.Text = strings.TrimPrefix(fmt.Sprintf("%s. The last %d were matched by name only, in files for another platform or module", s.short.Text, uses.Guessed), ". ")
 	}
 	s.fold.SetOpen(lacks || uses.ByName || uses.Guessed+uses.Beside > 0, u)
 	s.keys(u)

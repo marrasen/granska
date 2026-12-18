@@ -93,7 +93,7 @@ func glob(at, pattern string) ([]string, error) {
 var locks = []string{"pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "composer.lock"}
 
 // ErrOther is the answer to a checkout whose packages are of other versions.
-var ErrOther = errors.New("its packages aren't the ones that this code asks for: the lock files differ")
+var ErrOther = errors.New("its installed dependencies don't match this code: the lock files differ")
 
 // Borrow links the packages installed in from, a checkout of the user's, into dir, for each folder of dir that has a lock
 // file. Each package gets a link of its own, as a link to all of node_modules would lead to from's own code. It returns how

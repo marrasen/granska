@@ -23,7 +23,7 @@ type Finder struct {
 // NewFinder makes a finder for a view.
 func NewFinder(v *View) *Finder {
 	f := &Finder{field: widget.NewTextField(), found: widget.NewLabel(""), view: v}
-	f.field.Placeholder, f.field.Icon = "Find in the lines shown", icon.Search
+	f.field.Placeholder, f.field.Icon = "Find", icon.Search
 	f.field.OnChange = func(text string, u *gunim.UI) gunim.Intent {
 		v.Find(text, u)
 		f.Show(u)
@@ -37,8 +37,8 @@ func NewFinder(v *View) *Finder {
 		return b
 	}
 	row := widget.Row(f.field, f.found,
-		button(icon.ChevronUp, "The one before (Shift+Enter)", func(u *gunim.UI) { f.Next(false, u) }),
-		button(icon.ChevronDown, "The next (Enter)", func(u *gunim.UI) { f.Next(true, u) }),
+		button(icon.ChevronUp, "Previous match (Shift+Enter)", func(u *gunim.UI) { f.Next(false, u) }),
+		button(icon.ChevronDown, "Next match (Enter)", func(u *gunim.UI) { f.Next(true, u) }),
 		button(icon.X, "Close (Esc)", f.shut))
 	row.Grow(f.field, 1)
 	row.Gap = theme.Fixed[float32](6)
@@ -61,7 +61,7 @@ func (f *Finder) shut(u *gunim.UI) {
 func (f *Finder) Show(u *gunim.UI) {
 	f.found.Text = ""
 	if f.field.Text() != "" {
-		f.found.Text = "Nothing found"
+		f.found.Text = "No results"
 		if at, of := f.view.Found(); of > 0 {
 			f.found.Text = strconv.Itoa(of) + " found"
 			if at > 0 {

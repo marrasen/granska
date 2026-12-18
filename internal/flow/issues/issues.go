@@ -101,7 +101,7 @@ type moving struct {
 func New(project string, from World, keep Keeper, now func() time.Time) (*Flow, error) {
 	f := &Flow{project: project, from: from, keep: keep, now: now, shown: Shown{Kind: Labels}}
 	if err := keep.Board(&f.shown); err != nil {
-		return nil, fmt.Errorf("reading how the issues were shown: %w", err)
+		return nil, fmt.Errorf("reading the view settings: %w", err)
 	}
 	if f.shown.Kind == "" {
 		f.shown.Kind = Labels
@@ -213,7 +213,7 @@ func (f *Flow) sync(ctx context.Context) error {
 }
 
 // ErrKeep is in the answer of what was done and can't be written down on this computer.
-var ErrKeep = errors.New("how the issues are shown can't be written down")
+var ErrKeep = errors.New("couldn't save the view settings")
 
 // Show changes how the issues are shown.
 func (f *Flow) Show(change func(*Shown)) error {
@@ -284,7 +284,7 @@ func (f *Flow) AddLane(ctx context.Context, key string) error {
 		})
 	case kind == "l" && label != 0:
 		if b.ID == 0 {
-			return errors.New("the project has no board in GitLab yet. Open Issues, Boards there once, and GitLab makes one")
+			return errors.New("the project has no issue board in GitLab yet. Open Issues > Boards in GitLab once to create one")
 		}
 		if err := f.from.AddList(ctx, b.ID, label); err != nil {
 			return err
