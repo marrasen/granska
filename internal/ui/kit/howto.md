@@ -20,7 +20,7 @@ Where granska can only go by the name, it says that it is a guess. It works for 
 
 # Files and tabs
 
-Every file you open gets a tab. Drag a tab to the edge of a pane to split the pane, or press `s` to put the tab beside the others. The project's files are in the *Project* tab at the left.
+Every file you open gets a tab. Drag a tab to the edge of a pane to split the pane, or press `s` to put the tab beside the others. Right-click a tab to close it, the others, or those to one side of it. The project's files are in the *Project* tab at the left.
 
 Next time you open the merge request, the tabs stand as you left them.
 

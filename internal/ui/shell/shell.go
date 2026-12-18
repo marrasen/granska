@@ -186,7 +186,7 @@ func New(st State) *Shell {
 	s.layout = arranged(st)
 	s.dock.SetLayout(s.layout, nil)
 
-	ground := widget.NewBox(s.dock)
+	ground := widget.NewBox(s.tabMenu())
 	ground.Padding = theme.Fixed(geom.Insets{Left: 6, Right: 6, Top: 6, Bottom: 6})
 	over := widget.NewOverlay(ground)
 	over.Add(s.toasts, widget.AtBottomRight, geom.Pt(-16, -16))
