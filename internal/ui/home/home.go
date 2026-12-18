@@ -80,9 +80,10 @@ type Screen struct {
 	drop     *widget.IconButton
 	failed   *widget.Label
 	failing  *widget.Fold
-	asking   *kit.Doing // the server, for the line at the top
-	first    *kit.Doing // and for the first time, in the empty list
-	opening  widget.Key // the row that was picked
+	blank    *widget.Fold // says why the list is empty. Not the tree's Empty: gunim leaves that over the rows once they come, where it takes their clicks
+	asking   *kit.Doing   // the server, for the line at the top
+	first    *kit.Doing   // and for the first time, in the empty list
+	opening  widget.Key   // the row that was picked
 	toasts   *widget.Toasts
 	choices  *widget.Palette
 	offered  []model.Project
@@ -152,7 +153,10 @@ func New(st State) *Screen {
 
 	nothing := widget.Column(s.empty, s.first)
 	nothing.Cross = widget.CrossCenter
-	s.list.Item, s.list.OnActivate, s.list.Empty = s.item, s.pick, gap(nothing, 0)
+	s.list.Item, s.list.OnActivate = s.item, s.pick
+	s.blank = widget.NewFold(nothing, true)
+	listed := widget.NewOverlay(s.list)
+	listed.Add(s.blank, widget.AtCenter, geom.Point{})
 	s.drop = button(icon.Trash2, "Stop following this project", func(*gunim.UI) gunim.Intent {
 		if s.only == "" {
 			return nil
@@ -164,9 +168,9 @@ func New(st State) *Screen {
 
 	filters := widget.Row(s.filter, s.whose, s.state1)
 	filters.Grow(s.filter, 1)
-	right := widget.Column(gap(filters, 10), s.failing, s.list)
+	right := widget.Column(gap(filters, 10), s.failing, listed)
 	right.Cross = widget.CrossStretch
-	right.Grow(s.list, 1)
+	right.Grow(listed, 1)
 	left := widget.NewSized(s.projects, 250, 0)
 	body := widget.Row(left, gap(right, 10))
 	body.Cross = widget.CrossStretch
@@ -330,6 +334,7 @@ func (s *Screen) fill(u *gunim.UI) {
 		s.empty.Text = "Nothing here"
 	}
 	s.list.SetKeys(keys, u)
+	s.blank.SetOpen(len(keys) == 0, u)
 	if _, ok := s.list.Cursor(); !ok && len(keys) > 1 {
 		s.list.SetCursor(keys[1], nil)
 	}

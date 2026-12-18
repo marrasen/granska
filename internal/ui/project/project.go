@@ -13,6 +13,7 @@ import (
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/icon"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
@@ -23,10 +24,11 @@ type Files struct{ List []string }
 
 // Pane is a tree of the files. Those that the change touched are marked, and so are the folders they are in.
 type Pane struct {
-	*widget.Tree
+	*widget.Overlay
 	OnPick func(path string, u *gunim.UI)
 
-	doing   *kit.Doing          // until the files are known
+	tree    *widget.Tree
+	doing   *kit.Doing          // until the files are known. Not the tree's Empty: gunim leaves that over the rows once they come, where it takes their clicks
 	files   []string            // in order, so that those of a folder stand together
 	changed map[string]byte     // by path: what git says happened, such as M. Folders end with a slash.
 	open    map[string]bool     // folders
@@ -35,7 +37,7 @@ type Pane struct {
 
 // New makes an empty tree. Changed says what happened to the files that the change touched, as git does, by path.
 func New(changed map[string]byte) *Pane {
-	p := &Pane{Tree: widget.NewTree(), changed: map[string]byte{}, open: map[string]bool{}, kids: map[string][]string{}}
+	p := &Pane{tree: widget.NewTree(), changed: map[string]byte{}, open: map[string]bool{}, kids: map[string][]string{}}
 	for f, how := range changed {
 		p.changed[f] = how
 		for _, d := range above(f) {
@@ -44,7 +46,8 @@ func New(changed map[string]byte) *Pane {
 	}
 	p.doing = kit.NewDoing(true)
 	p.doing.Set("Listing the files", nil)
-	p.Item, p.OnActivate, p.Empty = p.item, p.pick, p.doing
+	p.tree.Item, p.tree.OnActivate = p.item, p.pick
+	p.Overlay = widget.NewOverlay(p.tree).Add(p.doing, widget.AtCenter, geom.Point{})
 	return p
 }
 
@@ -85,7 +88,7 @@ func (p *Pane) Reveal(file string, u *gunim.UI) {
 	if news {
 		p.list(u)
 	}
-	p.SetCursor(widget.Key(file), u)
+	p.tree.SetCursor(widget.Key(file), u)
 }
 
 // in is what a folder holds: folders, then files, each in order of name.
@@ -124,7 +127,7 @@ func (p *Pane) list(u *gunim.UI) {
 		}
 	}
 	walk("")
-	p.SetKeys(keys, kit.In(p.Tree, u))
+	p.tree.SetKeys(keys, kit.In(p.tree, u))
 }
 
 func (p *Pane) item(k widget.Key) widget.TreeItem {
