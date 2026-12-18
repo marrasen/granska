@@ -47,6 +47,7 @@ func New(changed map[string]byte) *Pane {
 	p.doing = kit.NewDoing(true)
 	p.doing.Set("Loading files", nil)
 	p.tree.Item, p.tree.OnActivate = p.item, p.pick
+	p.tree.DoubleClick = true
 	p.Overlay = widget.NewOverlay(p.tree).Add(p.doing, widget.AtCenter, geom.Point{})
 	return p
 }

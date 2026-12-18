@@ -5,7 +5,7 @@ SHELL = bash
 PKG ?= ./...
 LINTER ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 
-.PHONY: check test lint cross race e2e windows release
+.PHONY: check test lint cross race e2e windows release icon
 
 check: ; @$(MAKE) -s -j3 test lint cross
 
@@ -30,3 +30,8 @@ release: ; @rm -rf dist && mkdir dist && v=$(VERSION) && n=dist/granska_$${v#v} 
 	GOOS=windows GOARCH=amd64 go build -ldflags "-s -w -X main.version=$(VERSION)" -o $${n}_windows_amd64.exe . && \
 	GOOS=linux GOARCH=amd64 go build -ldflags "-s -w -X main.version=$(VERSION)" -o $${n}_linux_amd64 . && \
 	cd dist && sha256sum granska_* > SHA256SUMS && ls -lh
+
+# icon draws the icon into rsrc_windows_amd64.syso, which go build puts into the Windows program. Run it after a change
+# to internal/logo, and commit the file.
+icon: ; @f=$$(mktemp --suffix .ico) && go run ./internal/tools/ico $$f && \
+	go run github.com/tc-hib/go-winres@v0.3.3 simply --icon $$f --manifest none --arch amd64 --out rsrc

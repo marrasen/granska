@@ -84,6 +84,7 @@ func newUses(words string, field *widget.TextField) *Uses {
 	s := &Uses{Field: field, at: -1, tree: widget.NewTree(), count: label(words, true), short: label("", true), asked: func() {}}
 	s.short.MaxLines = 3
 	s.tree.Item, s.tree.OnActivate = s.item, s.pick
+	s.tree.DoubleClick = true
 	s.fold = widget.NewFold(s.short, false)
 	about := widget.Column(s.count, s.fold)
 	if field != nil {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"io"
 	"os"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/marrasen/granska/internal/app"
+	"github.com/marrasen/granska/internal/logo"
 	"github.com/marrasen/granska/internal/probe"
 	"github.com/marrasen/gunim/install"
 )
@@ -52,7 +54,8 @@ func main() {
 func setup() install.App {
 	a := install.App{Name: "granska", Version: version, Description: "Review GitLab merge requests, and mark them as reviewed",
 		URL: "https://github.com/marrasen/granska", Categories: "Development;",
-		Updates: install.GitHub{Repo: "marrasen/granska"}, UpdateKey: "5JrWdSpGsjSFXrIKDEqi++ilco7AoUfnzJ7NRP6Tq5U="}
+		Updates: install.GitHub{Repo: "marrasen/granska"}, UpdateKey: "5JrWdSpGsjSFXrIKDEqi++ilco7AoUfnzJ7NRP6Tq5U=",
+		IconFunc: func() image.Image { return logo.Draw(256) }}
 	if dir, err := os.UserConfigDir(); err == nil {
 		a.Data = append(a.Data, filepath.Join(dir, "granska"))
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/marrasen/granska/internal/flow/home"
 	flow "github.com/marrasen/granska/internal/flow/review"
 	"github.com/marrasen/granska/internal/gitlab"
+	"github.com/marrasen/granska/internal/logo"
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/repo"
 	"github.com/marrasen/granska/internal/store"
@@ -138,7 +139,7 @@ func Run(ctx context.Context, o Options) error {
 	}
 	return gunim.Main(ctx, func(g *gunim.App) error {
 		w, err := g.NewWindow(gunim.WindowOptions{Title: "granska", Size: geom.Sz(1500, 950), Root: widget.NewSurface(), Theme: look(g),
-			PlaceFile: filepath.Join(a.store.Dir, "window.json"), ZoomKeys: true})
+			PlaceFile: filepath.Join(a.store.Dir, "window.json"), ZoomKeys: true, Icons: logo.Window()})
 		if err != nil {
 			return err
 		}

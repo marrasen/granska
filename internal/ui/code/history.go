@@ -39,6 +39,7 @@ func NewCommits() *Commits {
 	c := &Commits{tree: widget.NewTree(), count: label("Press h in a file or the diff to see the commits that changed the file", true)}
 	c.count.MaxLines = 2
 	c.tree.Item, c.tree.OnActivate = c.item, c.pick
+	c.tree.DoubleClick = true
 	top := widget.NewBox(c.count)
 	top.Padding = theme.Fixed(geom.Insets{Left: 14, Right: 12, Top: 8, Bottom: 6})
 	c.Pane = kit.NewPane(c.tree, top, func(input.KeyPress, *gunim.UI) bool { return false })

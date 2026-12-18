@@ -156,6 +156,7 @@ func New(st State) *Screen {
 	nothing := widget.Column(s.empty, s.first)
 	nothing.Cross = widget.CrossCenter
 	s.list.Item, s.list.OnActivate = s.item, s.pick
+	s.list.DoubleClick = true
 	s.blank = widget.NewFold(nothing, true)
 	listed := widget.NewOverlay(s.list)
 	listed.Add(s.blank, widget.AtCenter, geom.Point{})

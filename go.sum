@@ -18,6 +18,8 @@ github.com/jfreymuth/vorbis v1.0.2 h1:m1xH6+ZI4thH927pgKD8JOH4eaGRm18rEE9/0WKjvN
 github.com/jfreymuth/vorbis v1.0.2/go.mod h1:DoftRo4AznKnShRl1GxiTFCseHr4zR9BN3TWXyuzrqQ=
 github.com/marrasen/gunim v0.0.0-20261217083124-22f0030d1608 h1:V+mZMPGPVcB/uyQZlzy2M1zBPGAYQ+bRNvx+7te6jWY=
 github.com/marrasen/gunim v0.0.0-20261217083124-22f0030d1608/go.mod h1:HXRq/JvCnuc/9vSCN3K8yPEGXuCMW8/8tXBKiXaBHvQ=
+github.com/marrasen/gunim v0.0.0-20261218133232-8e5a190a309a h1:PgcK5Y3vEuOG3O6jKzL4RnJpgDH1vGwm43z1tvzN5HM=
+github.com/marrasen/gunim v0.0.0-20261218133232-8e5a190a309a/go.mod h1:HXRq/JvCnuc/9vSCN3K8yPEGXuCMW8/8tXBKiXaBHvQ=
 github.com/marrasen/oto/v3 v3.5.1-gunim.6 h1:RVtgy3ATA8B5EV2hHwNQL2/w4eeionZKoJBkyooyCAc=
 github.com/marrasen/oto/v3 v3.5.1-gunim.6/go.mod h1:9Kr9SPGrjo18cdaKxjd2kaf99e1Ln2CUKgbJP5TpiBU=
 github.com/mewkiz/flac v1.0.14 h1:hyRGAM8NCKznoPmIi9zz2jyO+nfmxY2ErqBnHZ+gxh4=

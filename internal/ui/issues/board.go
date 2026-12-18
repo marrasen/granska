@@ -267,6 +267,8 @@ func (l *lane) hint(e input.DragOver) any {
 		words = "Close issue"
 	case c.From == issues.Closed:
 		words = "Reopen issue"
+	case to == "l" && kind == "l":
+		words = "Move to " + l.title.Text
 	case to == "l":
 		words = "Add label " + l.title.Text
 	case to == "a":
@@ -278,7 +280,7 @@ func (l *lane) hint(e input.DragOver) any {
 	case kind == "a":
 		words = "Unassign " + l.sc.laneTitle(c.From)
 	case kind == "m":
-		words = "Remove from " + l.sc.laneTitle(c.From)
+		words = "Remove milestone " + l.sc.laneTitle(c.From)
 	}
 	return widget.DropHint{Text: words, Effect: widget.DropMove}
 }

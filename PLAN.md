@@ -249,7 +249,7 @@ internal/model       MR, Project, Place, Thread: plain values
 internal/probe       step 0's report. May import any part
 
   pure parts: no files, network or programs. Import only model
-diff  mark  reference  filelink
+diff  mark  reference  filelink  logo
 
   parts that touch the world: import model, pure parts and proc, never each other
 proc  gitlab  keyseal  store  repo (git, worktrees)  lsp  symbols  nodelinks  servers (fetches the language servers)  t3  claude

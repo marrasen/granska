@@ -126,6 +126,7 @@ func New(st State) *Screen {
 
 	s.list.Item = s.item
 	s.list.OnActivate = s.open
+	s.list.DoubleClick = true
 	nothing := widget.Column(s.empty)
 	nothing.Cross = widget.CrossCenter
 	s.blank = widget.NewFold(nothing, true)

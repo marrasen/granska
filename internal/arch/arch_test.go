@@ -20,7 +20,7 @@ const (
 )
 
 // pure packages touch no files, network or programs, so most others may import them.
-var pure = []string{"diff", "mark", "reference", "filelink"}
+var pure = []string{"diff", "mark", "reference", "filelink", "logo"}
 
 // allowed says what each folder under internal may import of ours besides itself. The longest prefix wins. Any
 // package may import model. "gunim" stands for the GUI library. PLAN.md, section 8, has the same table in words.
@@ -31,6 +31,7 @@ var allowed = map[string][]string{
 	"mark":      {},
 	"reference": {},
 	"filelink":  {},
+	"logo":      {},
 	"codeview":  {"gunim"},
 	"tsx":       {"gunim"},
 	"flow/":     pure,

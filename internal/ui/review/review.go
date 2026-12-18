@@ -131,6 +131,7 @@ func New(id string, c Change) *Diff {
 		return s.SetSplit(!s.view.Split(), u)
 	}
 	s.tree.Item, s.tree.OnActivate = s.item, s.pick
+	s.tree.DoubleClick = true
 	s.Pane = kit.NewPane(widget.NewScrollBars(s.view), s.find, s.keys)
 	s.List = kit.NewPane(s.tree, nil, s.listKeys)
 	row := widget.Row(s.progress, widget.NewSized(s.bar, 90, 0))
