@@ -9,6 +9,8 @@ mark a merge request as reviewed by hand, also after it has merged. Built in Go 
 
 - **A list you can empty.** Open and merged merge requests you haven't marked as reviewed, your own included. If new commits
   come after your mark, the merge request comes back, and *Since your review* shows only what is new.
+- **Projects in tabs.** Your projects, grouped as in GitLab. Double-click one for its merge requests, recent activity and
+  issues, the issues as a table or a board. Drag a tab out for a window of its own. Each merge request opens in its own window.
 - **Go into the code from the diff.** Go to definition, usages, callers, implementations and hover, for Go, TypeScript,
   JavaScript and PHP. `Alt+Left` takes you back.
 - **Files in tabs.** Every file opens at the merge request's own commit, in gunim's dock: drag tabs, split panes. Inline or
@@ -24,7 +26,7 @@ Press `F1` or `?` in the app for the keys and how to use it.
 ## Getting it
 
 Download the program for your system from [Releases](https://github.com/marrasen/granska/releases), as
-`granska_0.2.0_windows_amd64.exe` or `granska_0.2.0_linux_amd64` (X11), and run it. It installs itself for you alone, with
+`granska_0.3.0_windows_amd64.exe` or `granska_0.3.0_linux_amd64` (X11), and run it. It installs itself for you alone, with
 no administrator, and offers to keep itself up to date. Updates are signed, and granska runs only those signed with its
 own key. Then it asks for your GitLab's address and a token.
 
