@@ -108,6 +108,18 @@ func (s Store) SetHome(server string, v any) error { return s.write(homeOf(serve
 
 func homeOf(server string) string { return "home-" + url.QueryEscape(server) + ".json" }
 
+// Board reads how the issues of a project are shown into v, and SetBoard keeps it.
+func (s Store) Board(server, project string, v any) error { return s.read(boardOf(server, project), v) }
+
+// SetBoard is told of with [Store.Board].
+func (s Store) SetBoard(server, project string, v any) error {
+	return s.write(boardOf(server, project), v)
+}
+
+func boardOf(server, project string) string {
+	return named("boards", model.MR{Server: server, Project: project})
+}
+
 // Chat reads the conversation about a merge request into v, and SetChat keeps it.
 func (s Store) Chat(mr model.MR, v any) error { return s.read(named("chats", mr), v) }
 

@@ -48,8 +48,22 @@ For any other chat, select some lines and press `y`. That copies the lines, wher
 
 Choose *Fine-grained token* in GitLab. For the projects you review it needs *Read* for Project, Merge request, Commit, Event and Work item, and *Code: Download*. For yourself it needs *User: Read* and *Event: Read*. That is enough to read.
 
-To mark merge requests as reviewed it also needs *Work item: Create, Update and Delete*. To comment and answer it needs *Merge request: Create*, and *Merge request: Update* to resolve. To approve it needs *Merge request: Approve*. It can't push, and can't merge.
+To mark merge requests as reviewed it also needs *Work item: Create, Update and Delete*. To comment and answer it needs *Merge request: Create*, and *Merge request: Update* to resolve. To approve it needs *Merge request: Approve*. For the issue boards it needs *Label: Read* and *Member: Read*, and *Work item: Update* to move issues on them. It can't push, and can't merge.
 
 When you paste a token, granska tells you what it is missing. When it runs out within two weeks, granska says so, and *Make a copy* opens GitLab's page with all of it ticked already. Paste the new token with the gear above the list.
 
 Change the token with the gear above the list. It is kept sealed on this computer.
+
+# The issues and their board
+
+Choose a project in the list, and then the board button at the top. The issues show as a list in the order of GitLab's
+boards, or with *b* as a board of lanes. Enter or a click opens an issue in GitLab.
+
+A board can be one of the project's boards in GitLab, with a lane for each of its labels, or a board by assignee or by
+milestone. Drag a card to another lane to give it that label, person or milestone, to *Closed* to close it, or up and
+down to change its place. That is done in GitLab, so everybody's boards, and GitLab's own, show the same. granska asks
+GitLab again every half minute, for what others moved.
+
+The + button adds a lane. A label's lane is added to the board in GitLab, for everybody, and the eye on a lane takes it
+off again. The lanes of people and milestones are only on this computer. A board in GitLab can have lanes of people
+or milestones only on GitLab's paid tiers, so granska makes those itself.

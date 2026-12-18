@@ -75,7 +75,7 @@ func New(s State) *Screen {
 	c.ask = widget.NewFold(part("Token", c.token,
 		"Choose Fine-grained token in GitLab. For the projects you review, tick Read for Project, Merge request, Commit, Event "+
 			"and Work item, and Code: Download. For yourself, tick User: Read and Event: Read. To mark merge requests as reviewed, also "+
-			"tick Work item: Create, Update and Delete. To comment, tick Merge request: Create and Update, and to approve, Merge request: Approve. "+
+			"tick Work item: Create, Update and Delete. To comment, tick Merge request: Create and Update, and to approve, Merge request: Approve. For the issue boards, tick Label: Read and Member: Read. "+
 			"granska tells you what is missing once you paste it. It is kept sealed on this computer.", tokens), s.NeedToken || s.Change)
 
 	c.wrong.Color, c.wrong.Selectable = widget.FieldError, true

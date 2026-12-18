@@ -29,6 +29,7 @@ const (
 	Start  Screen = "start"
 	List   Screen = "list"
 	Review Screen = "review"
+	Issues Screen = "issues"
 )
 
 // keys are all there are, by where they work.
@@ -41,6 +42,13 @@ var keys = []struct {
 		{"Up or Down", "Go through the list"},
 		{"Enter", "Open the merge request. A click does too"},
 		{"/", "Filter, or paste a merge request's address"},
+		KeySync,
+	}},
+	{"In the issues", Issues, []Key{
+		{"Enter", "In the list, open the issue in GitLab. A click on a card does too"},
+		{"/", "Filter the issues"},
+		{"b", "The board, or the list"},
+		{"Alt+Left", "Back to the merge requests"},
 		KeySync,
 	}},
 	{"While reading a change", Review, []Key{

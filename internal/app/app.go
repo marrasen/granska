@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marrasen/granska/internal/app/board"
 	"github.com/marrasen/granska/internal/codeview"
 	"github.com/marrasen/granska/internal/flow/ask"
 	"github.com/marrasen/granska/internal/flow/browse"
@@ -28,6 +29,7 @@ import (
 	"github.com/marrasen/granska/internal/store"
 	askui "github.com/marrasen/granska/internal/ui/ask"
 	homeui "github.com/marrasen/granska/internal/ui/home"
+	issuesui "github.com/marrasen/granska/internal/ui/issues"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/granska/internal/ui/review"
 	"github.com/marrasen/granska/internal/ui/shell"
@@ -54,7 +56,7 @@ type app struct {
 	store    store.Store
 	settings store.Settings
 	state    start.State
-	screen   string // start, home or shell
+	screen   string // start, home, issues or shell
 	id       gunim.ID
 	screens  int // counts those shown
 	opened   chan opened
@@ -68,7 +70,8 @@ type app struct {
 	lab     *lab       // GitLab, or nil before there is a token
 	home    *home.Flow // the list of its merge requests, or nil with it
 	syncing bool
-	resync  bool // once more, as a project came meanwhile
+	resync  bool         // once more, as a project came meanwhile
+	board   *board.Board // the issues of a project, while they show
 
 	work                    // the change that is open, if review isn't nil
 	end  context.CancelFunc // ends the work on it
@@ -141,6 +144,7 @@ func Run(ctx context.Context, o Options) error {
 		}
 		start.Register(w)
 		homeui.Register(w)
+		issuesui.Register(w)
 		shell.Register(w)
 		a.client, a.window = w.Client(), w
 		return a.serve(ctx)
@@ -235,6 +239,10 @@ func (a *app) apart(ctx context.Context, do func() func()) {
 
 // turnTo shows another screen in the place of the one there.
 func (a *app) turnTo(screen string, state any) error {
+	if a.board != nil {
+		a.board.Stop()
+		a.board = nil
+	}
 	was := a.id
 	done := a.state
 	done.Working = kit.Progress{}
@@ -294,6 +302,13 @@ func (a *app) refresh(ctx context.Context) error {
 		}
 		return a.client.Update(a.id, a.list())
 	}
+	if a.screen == "issues" {
+		if a.state.Error != "" {
+			a.say(kit.Told{Title: "That didn't work", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
+			a.state.Error = ""
+		}
+		return nil
+	}
 	a.tell(a.state.Working)
 	if a.state.Error != "" {
 		a.tell(kit.Told{Title: "That can't be shown", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
@@ -306,9 +321,12 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 	if a.review != nil && (a.hearCode(ctx, in) || a.hearMark(ctx, in) || a.hearChat(ctx, in)) {
 		return nil
 	}
+	if a.board != nil && a.board.Hear(in) {
+		return nil
+	}
 	a.state.Error = ""
 	switch in.(type) {
-	case homeui.Choose, homeui.Add, homeui.Drop, homeui.Clear:
+	case homeui.Choose, homeui.Add, homeui.Drop, homeui.Clear, homeui.Issues:
 		if a.home == nil {
 			return nil // the last click in a list that is gone
 		}
@@ -337,6 +355,10 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		a.openMR(ctx, in.Address, "")
 	case homeui.Sync:
 		a.sync(ctx)
+	case homeui.Issues:
+		return a.issues(ctx, in.Project)
+	case issuesui.Back:
+		return a.front(ctx)
 	case homeui.Settings:
 		a.state.Address, a.state.Change = a.settings.Server, true
 		return a.turnTo("start", a.state)
@@ -393,6 +415,26 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		return nil
 	}
 	return a.refresh(ctx)
+}
+
+// issues shows a project's issues.
+func (a *app) issues(ctx context.Context, path string) error {
+	all := a.home.View().Projects
+	i := slices.IndexFunc(all, func(p home.Project) bool { return p.Path == path })
+	if a.lab == nil || i < 0 {
+		return nil
+	}
+	b, err := board.New(a.lab.Client, a.lab.server, all[i].Project, a.store)
+	if err != nil {
+		a.state.Error = err.Error()
+		return a.refresh(ctx)
+	}
+	if err := a.turnTo("issues", b.State()); err != nil {
+		return err
+	}
+	a.board = b
+	b.Start(ctx, a.client, a.id)
+	return nil
 }
 
 // unkept tells that something can't be written down on this computer. The user can go on all the same.

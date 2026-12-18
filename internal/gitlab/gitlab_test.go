@@ -3,6 +3,7 @@ package gitlab
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -71,7 +72,7 @@ func TestLacks(t *testing.T) {
 		`{"scopes":["granular"]}`:                   "", // a GitLab from before 19.5 doesn't say
 		`{"scopes":["granular"],"granular_scopes":[{"access":"user","permissions":["read_user","read_event"]},
 			{"access":"all_memberships","permissions":["read_project","read_merge_request","read_commit","read_event","read_work_item",
-			"download_code","write_work_item","approve_merge_request"]}]}`: "comment|resolve threads",
+			"download_code","write_work_item","approve_merge_request"]}]}`: "comment|resolve threads|show the issue boards",
 	} {
 		var tok Token
 		if err := json.Unmarshal([]byte(body), &tok); err != nil {
@@ -84,5 +85,26 @@ func TestLacks(t *testing.T) {
 		if strings.Join(got, "|") != want {
 			t.Errorf("%s: lacks %q, want %q", body, got, want)
 		}
+	}
+}
+
+// A move on a board changes the issue for everybody: the fields, and which issue it goes above, must be GitLab's.
+func TestMoveIssue(t *testing.T) {
+	var sent []string
+	c, _ := New("https://gitlab.example.com", "", answers(func(r *http.Request) (int, string, http.Header) {
+		b, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+string(b))
+		return 200, "{}", nil
+	}))
+	none := 0
+	ctx := context.Background()
+	err := errors.Join(c.EditIssue(ctx, 3, 7, IssueChange{AddLabels: []string{"a b"}, RemoveLabels: []string{"c", "d"}, Assignees: []int{}, Milestone: &none, Event: "close"}),
+		c.Reorder(ctx, 3, 7, 101, 102))
+	want := []string{
+		`PUT /api/v4/projects/3/issues/7 {"add_labels":"a b","assignee_ids":[0],"milestone_id":0,"remove_labels":"c,d","state_event":"close"}`,
+		`PUT /api/v4/projects/3/issues/7/reorder {"move_after_id":102,"move_before_id":101}`, // 101 is above it, 102 below
+	}
+	if err != nil || strings.Join(sent, "\n") != strings.Join(want, "\n") {
+		t.Errorf("sent\n%s\n%v", strings.Join(sent, "\n"), err)
 	}
 }

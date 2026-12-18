@@ -344,6 +344,13 @@ callers and implementations. `make e2e` and the CI workflow.
 with a click; *Open* on a heading; a menu on tabs; a comment button by the line under the pointer; a Markdown preview;
 Fable and the effort Claude puts in; gunim's installer, with signed updates from GitHub's releases.
 
+**9. Issues** (written). A project's issues as a list, or as a board: one of its GitLab boards, with a lane for each
+label, or granska's own by assignee or by milestone. A drag between lanes changes the label, person or milestone in
+GitLab, a drag to *Closed* closes it, and a drag up or down changes GitLab's own order, which every board shares. A
+label's lane is a list on the GitLab board; the others are kept on this computer, since GitLab has them only on paid
+tiers. It asks again every 30 seconds, and waits as long as GitLab says when asked too often.
+*Done when:* a card moved in granska is in the same place on GitLab's board, and on a colleague's granska.
+
 Cut for good unless you miss it: tabs in windows of their own, completion and rename, merging, automatic AI review.
 
 ## 11. Risks

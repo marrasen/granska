@@ -48,6 +48,8 @@ Event and Work item, and *Code: Download*. For yourself it needs *User: Read* an
 | comment and answer | Merge Request: Create |
 | resolve threads | Merge Request: Update |
 | approve | Merge Request: Approve |
+| show the issue boards | Label: Read and Member: Read |
+| move issues on a board | Work Item: Update, and Create and Delete to add and take away its lists |
 
 granska tells you what a token you paste is missing, and two weeks before it runs out it offers *Make a copy*, which opens
 GitLab's page with everything ticked already. It can't push and can't merge. On Windows the token is sealed so only you, on that computer, can read it. On Linux it is a

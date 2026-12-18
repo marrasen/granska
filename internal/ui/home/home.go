@@ -45,6 +45,8 @@ type (
 	}
 	// Settings asks for the start screen, for another server, token or folder.
 	Settings struct{}
+	// Issues asks for a project's issues.
+	Issues struct{ Project string }
 )
 
 // Choices answers [Choose].
@@ -182,7 +184,14 @@ func New(st State) *Screen {
 
 	title := label("To review", false)
 	title.Face = widget.MediumFont
-	tools := widget.Row(button(icon.CheckCheck, "Leave out the merged one chosen and all merged before it", s.clear), s.drop,
+	issues := button(icon.Kanban, "The project's issues, as a list or a board", func(u *gunim.UI) gunim.Intent {
+		if s.only == "" {
+			kit.Tell(s.toasts, kit.Told{Title: "Choose a project first", Body: "Its issues show as a list, or as a board.", Kind: widget.ToastInfo}, u)
+			return nil
+		}
+		return Issues{s.only}
+	})
+	tools := widget.Row(issues, button(icon.CheckCheck, "Leave out the merged one chosen and all merged before it", s.clear), s.drop,
 		button(icon.RefreshCw, kit.KeySync.Tip(), widget.Sends(Sync{})), button(icon.Settings, "Server, token and folder", widget.Sends(Settings{})), kit.HelpButton(s.help))
 	bar := widget.Row(title, s.status, s.asking, gap(tools, 2))
 	bar.Grow(s.status, 1)
@@ -340,29 +349,7 @@ func (s *Screen) fill(u *gunim.UI) {
 	}
 }
 
-// ago says how long ago something was.
-func ago(d time.Duration) string {
-	some := func(n int, unit string) string { return count(n, unit) + " ago" }
-	switch h := int(d.Hours()); {
-	case d < time.Minute:
-		return "just now"
-	case h < 1:
-		return some(int(d.Minutes()), "minute")
-	case h < 24:
-		return some(h, "hour")
-	case h < 24*60:
-		return some(h/24, "day")
-	default:
-		return some(h/24/30, "month")
-	}
-}
-
-func count(n int, of string) string {
-	if n == 1 {
-		return "1 " + of
-	}
-	return fmt.Sprintf("%d %ss", n, of)
-}
+var ago, count = kit.Ago, kit.Count
 
 func (s *Screen) item(k widget.Key) widget.TreeItem {
 	it := s.row(k)

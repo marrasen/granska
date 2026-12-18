@@ -207,6 +207,9 @@ var needs = []struct{ For, Name, Words string }{
 	{"comment", "create_merge_request", "Merge request: Create"},
 	{"resolve threads", "update_merge_request", "Merge request: Update"},
 	{"approve", "approve_merge_request", "Merge request: Approve"},
+	{"show the issue boards", "read_label", "Label: Read"},
+	{"show the issue boards", "read_member", "Member: Read"},
+	{"move issues on a board", "update_work_item", "Work item: Update"},
 }
 
 // Lacks says what the token may not do of what granska does. It says nothing when GitLab doesn't tell.
