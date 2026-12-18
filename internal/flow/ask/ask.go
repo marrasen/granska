@@ -26,7 +26,7 @@ type Talker interface {
 type World interface {
 	// Start starts one in a folder that has the change. With resume it goes on with a conversation from before. say is told
 	// what is being done meanwhile. The end of ctx stops that, and not an assistant that runs.
-	Start(ctx context.Context, llm, session string, resume bool, say func(string)) (Talker, error)
+	Start(ctx context.Context, mind Mind, session string, resume bool, say func(string)) (Talker, error)
 	// Session is a new conversation's name.
 	Session() string
 }
@@ -73,7 +73,7 @@ type Flow struct {
 	busy   bool
 	doing  string
 	talker Talker
-	llm    string // the talker's
+	mind   Mind // the talker's
 	idle   *time.Timer
 	flush  *time.Timer
 	end    context.CancelFunc // ends the question at hand
@@ -144,7 +144,7 @@ var ErrBusy = errors.New("the last question isn't answered yet")
 var errEarly = errors.New("the conversation from before is still being read. Try again in a moment")
 
 // Ask asks a question, perhaps about some lines. The answer comes through the view.
-func (f *Flow) Ask(ctx context.Context, question string, about *model.Quote, description, llm string) error {
+func (f *Flow) Ask(ctx context.Context, question string, about *model.Quote, description string, mind Mind) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.busy || f.closed {
@@ -161,7 +161,7 @@ func (f *Flow) Ask(ctx context.Context, question string, about *model.Quote, des
 	}
 	f.show()
 	f.work.Go(func() {
-		err := f.answer(ctx, question, about, description, llm)
+		err := f.answer(ctx, question, about, description, mind)
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.busy, f.doing = false, ""
@@ -204,10 +204,10 @@ func (f *Flow) say(doing string) {
 	f.show()
 }
 
-func (f *Flow) answer(ctx context.Context, question string, about *model.Quote, description, llm string) error {
+func (f *Flow) answer(ctx context.Context, question string, about *model.Quote, description string, mind Mind) error {
 	for range 2 {
 		f.mu.Lock()
-		if f.talker != nil && f.llm != llm {
+		if f.talker != nil && f.mind != mind {
 			f.drop()
 		}
 		t, resume := f.talker, f.kept.Session != ""
@@ -218,14 +218,14 @@ func (f *Flow) answer(ctx context.Context, question string, about *model.Quote, 
 		f.mu.Unlock()
 		if t == nil {
 			var err error
-			if t, err = f.world.Start(ctx, llm, session, resume, f.say); err != nil {
+			if t, err = f.world.Start(ctx, mind, session, resume, f.say); err != nil {
 				if !resume {
 					f.forget()
 				}
 				return err
 			}
 			f.mu.Lock()
-			f.talker, f.llm = t, llm
+			f.talker, f.mind = t, mind
 			if f.closed {
 				f.drop()
 			}

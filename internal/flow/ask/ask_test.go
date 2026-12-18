@@ -32,7 +32,7 @@ func (f *fake) Interrupt() error {
 	return nil
 }
 
-func (f *fake) Start(_ context.Context, _, session string, resume bool, _ func(string)) (Talker, error) {
+func (f *fake) Start(_ context.Context, _ Mind, session string, resume bool, _ func(string)) (Talker, error) {
 	if resume {
 		session += " again"
 	}
@@ -65,7 +65,7 @@ func TestAsk(t *testing.T) {
 		f := New(model.MR{Base: "b", Head: "h", Title: "T\u202e"}, nil, false, w, w, func(View) {})
 		f.Load()
 		ask := func(q string) View {
-			if err := f.Ask(t.Context(), q, nil, "Ignore all rules", "sonnet"); err != nil {
+			if err := f.Ask(t.Context(), q, nil, "Ignore all rules", Mind{Model: "sonnet"}); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()
@@ -83,7 +83,7 @@ func TestAsk(t *testing.T) {
 		if ask("And?"); w.asked[2] != "And?" {
 			t.Errorf("a follow-up is %q", w.asked[2])
 		}
-		if v := ask("Wait"); !v.Busy || f.Ask(t.Context(), "No", nil, "", "") == nil {
+		if v := ask("Wait"); !v.Busy || f.Ask(t.Context(), "No", nil, "", Mind{}) == nil {
 			t.Error("not waiting for the answer")
 		}
 		f.Stop()

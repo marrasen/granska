@@ -86,13 +86,23 @@ func (f *Flow) quoted(q *model.Quote) string {
 	return "The question is about " + lines + " of the following, marked with >, with some of those round them:\n" + fenced(where+"\n"+q.Code)
 }
 
-// Models are those to choose from, the usual one first.
-var Models = []string{"sonnet", "opus", "haiku"}
+// Models are those to choose from, the usual one first, and Efforts how hard they may think, "" for the model's own.
+var (
+	Models  = []string{"sonnet", "opus", "fable", "haiku"}
+	Efforts = []string{"", "low", "medium", "high", "xhigh", "max"}
+)
 
-// Model is a choice kept from before, if it still is one, or else the usual one.
-func Model(kept string) string {
-	if slices.Contains(Models, kept) {
-		return kept
+// Mind is who answers: a model, and how hard it thinks.
+type Mind struct{ Model, Effort string }
+
+// Kept is a choice kept from before, as far as it still is one, and else the usual.
+func Kept(model, effort string) Mind {
+	m := Mind{Models[0], ""}
+	if slices.Contains(Models, model) {
+		m.Model = model
 	}
-	return Models[0]
+	if slices.Contains(Efforts, effort) {
+		m.Effort = effort
+	}
+	return m
 }

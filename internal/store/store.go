@@ -23,6 +23,7 @@ type Settings struct {
 	Last   string `json:"last"`   // the address opened last
 	Server string `json:"server"` // the GitLab whose merge requests are listed, or ""
 	Model  string `json:"model"`  // the one that answers questions, or ""
+	Effort string `json:"effort"` // how hard it thinks, or "" for its own
 	Split  bool   `json:"split"`  // diffs are shown side by side
 }
 

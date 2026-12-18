@@ -21,10 +21,10 @@ import (
 	"github.com/marrasen/gunim/widget"
 )
 
-// State is the conversation, and the model to ask next.
+// State is the conversation, and who to ask next.
 type State struct {
 	ask.View
-	Model string
+	Mind  ask.Mind
 	URL   string // the merge request's, or nothing
 	Draft string // what was typed before and not asked
 }
@@ -42,8 +42,9 @@ const DraftKey = "ask"
 type (
 	// Question asks something, perhaps about some lines.
 	Question struct {
-		Text, Model string
-		About       *model.Quote
+		Text string
+		ask.Mind
+		About *model.Quote
 	}
 	// Stop ends the answer.
 	Stop struct{}
@@ -80,11 +81,12 @@ type Pane struct {
 	work   *widget.Fold
 	send   *widget.Button
 	llm    *widget.Dropdown
+	effort *widget.Dropdown
 	link   *widget.TextField
 	linked *widget.Fold
 }
 
-// names are what the models are called.
+// names are what the models are called, and efforts the efforts.
 func names() []widget.MenuItem {
 	items := make([]widget.MenuItem, len(ask.Models))
 	for i, m := range ask.Models {
@@ -93,9 +95,22 @@ func names() []widget.MenuItem {
 	return items
 }
 
+func efforts() []widget.MenuItem {
+	said := map[string]string{"": "Usual", "xhigh": "Extra high"}
+	items := make([]widget.MenuItem, len(ask.Efforts))
+	for i, e := range ask.Efforts {
+		if items[i].Label = said[e]; items[i].Label == "" {
+			items[i].Label = strings.ToUpper(e[:1]) + e[1:]
+		}
+		items[i].Label += " effort"
+	}
+	items[0].Break, items[1].Break = false, true
+	return items
+}
+
 // New makes the pane.
 func New(st State) *Pane {
-	p := &Pane{Field: widget.NewTextArea(), quote: widget.NewLabel(""), doing: widget.NewLabel(""), send: widget.NewButton("Ask"), llm: widget.NewDropdown(names())}
+	p := &Pane{Field: widget.NewTextArea(), quote: widget.NewLabel(""), doing: widget.NewLabel(""), send: widget.NewButton("Ask"), llm: widget.NewDropdown(names()), effort: widget.NewDropdown(efforts())}
 	p.list = widget.NewVirtualList(p.row)
 	p.list.StickToEnd = true
 	p.quote.MaxLines, p.doing.MaxLines, p.doing.Color = 1, 1, widget.Placeholder
@@ -104,7 +119,9 @@ func New(st State) *Pane {
 	p.Field.OnChange = func(text string, _ *gunim.UI) gunim.Intent { return kit.Draft{Key: DraftKey, Text: text} }
 	p.Field.OnCommit = func(string, *gunim.UI) gunim.Intent { return p.ask(nil) }
 	p.send.Kind, p.send.KeepFocus, p.send.OnClick = widget.ButtonPrimary, true, p.ask
-	p.llm.SetSelected(max(0, slices.Index(ask.Models, st.Model)), nil)
+	p.llm.SetSelected(max(0, slices.Index(ask.Models, st.Mind.Model)), nil)
+	p.effort.SetSelected(max(0, slices.Index(ask.Efforts, st.Mind.Effort)), nil)
+	p.llm.Tooltip, p.effort.Tooltip = "Who answers", "How hard it thinks. More takes longer, and uses more of your plan"
 
 	not := widget.NewIconButton(icon.X, "Don't ask about these lines (Esc)")
 	not.KeepFocus, not.OnClick = true, func(u *gunim.UI) gunim.Intent { p.Quote(nil, u); return nil }
@@ -128,9 +145,9 @@ func New(st State) *Pane {
 	anew := widget.NewIconButton(icon.MessageSquarePlus, "Begin a new conversation")
 	anew.KeepFocus, anew.OnClick = true, widget.Sends(Clear{})
 	room := widget.NewLabel("")
-	tools := widget.Row(anew, room, p.llm, p.send)
+	tools := widget.Row(anew, room, p.llm, p.effort, p.send)
 	if st.URL != "" {
-		tools = widget.Row(anew, p.elsewhere(st.URL), room, p.llm, p.send)
+		tools = widget.Row(anew, p.elsewhere(st.URL), room, p.llm, p.effort, p.send)
 	}
 	tools.Grow(room, 1)
 	tools.Gap = theme.Fixed[float32](8)
@@ -200,7 +217,7 @@ func (p *Pane) ask(u *gunim.UI) gunim.Intent {
 	if p.state.Busy || words == "" {
 		return nil
 	}
-	q := Question{Text: words, Model: ask.Models[max(0, p.llm.Selected())], About: p.about}
+	q := Question{Text: words, Mind: ask.Mind{Model: ask.Models[max(0, p.llm.Selected())], Effort: ask.Efforts[max(0, p.effort.Selected())]}, About: p.about}
 	p.Field.SetText("", u)
 	p.Quote(nil, u)
 	return q

@@ -482,7 +482,7 @@ func (a *app) show(ctx context.Context, d opened) error {
 		unkept = errors.Join(unkept, a.home.Add(a.project))
 	}
 	st := shell.State{Change: d.review.Change, Split: a.settings.Split, Standing: a.standing(), Drafts: maps.Clone(a.drafts[topic(a.mr)]), Going: maps.Clone(a.going[topic(a.mr)]),
-		Chat: askui.State{View: d.chat.View(), Model: ask.Model(a.settings.Model), URL: a.mr.URL, Draft: a.drafts[topic(a.mr)][askui.DraftKey]}}
+		Chat: askui.State{View: d.chat.View(), Mind: ask.Kept(a.settings.Model, a.settings.Effort), URL: a.mr.URL, Draft: a.drafts[topic(a.mr)][askui.DraftKey]}}
 	if a.o.Measure == nil && a.o.Shot == "" { // those want the usual layout
 		st.Layout, st.Mine, _ = a.store.Layout(a.mr) // one that can't be read is made anew
 		if a.home != nil && !d.review.Change.Since {

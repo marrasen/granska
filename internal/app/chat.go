@@ -39,7 +39,7 @@ func (w *chatWorld) Session() string {
 const patchFile = "mr.diff"
 
 // Start implements [ask.World]. A claude of a version not seen before is first tried in a folder that has a trap in it.
-func (w *chatWorld) Start(ctx context.Context, llm, session string, resume bool, say func(string)) (ask.Talker, error) {
+func (w *chatWorld) Start(ctx context.Context, mind ask.Mind, session string, resume bool, say func(string)) (ask.Talker, error) {
 	version, err := claude.Version(ctx)
 	if err != nil {
 		return nil, err
@@ -69,7 +69,7 @@ func (w *chatWorld) Start(ctx context.Context, llm, session string, resume bool,
 	if err := os.WriteFile(filepath.Join(dir, patchFile), patch, 0o600); err != nil {
 		return nil, err
 	}
-	return claude.Start(context.WithoutCancel(ctx), claude.Config{Dir: dir, Model: llm, Session: session, Resume: resume})
+	return claude.Start(context.WithoutCancel(ctx), claude.Config{Dir: dir, Model: mind.Model, Effort: mind.Effort, Session: session, Resume: resume})
 }
 
 // hearChat takes what the conversation asks for. It returns false for anything else.
@@ -77,13 +77,13 @@ func (a *app) hearChat(ctx context.Context, in gunim.Intent) bool {
 	var err error
 	switch in := in.(type) {
 	case askui.Question:
-		if in.Model != a.settings.Model {
-			a.settings.Model = in.Model
+		if in.Model != a.settings.Model || in.Effort != a.settings.Effort {
+			a.settings.Model, a.settings.Effort = in.Model, in.Effort
 			if err := a.store.SetSettings(a.settings); err != nil {
-				a.tell(kit.Told{Title: "Can't keep the choice of model", Body: err.Error(), Kind: widget.ToastWarning})
+				a.tell(kit.Told{Title: "Can't keep the choice of model and effort", Body: err.Error(), Kind: widget.ToastWarning})
 			}
 		}
-		err = a.chat.Ask(ctx, in.Text, in.About, a.said.Description, in.Model)
+		err = a.chat.Ask(ctx, in.Text, in.About, a.said.Description, in.Mind)
 		if err == nil {
 			a.draft(a.mr, kit.Draft{Key: askui.DraftKey})
 		} else {

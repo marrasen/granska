@@ -28,7 +28,7 @@ Next time you open the merge request, the tabs stand as you left them.
 
 # Asking Claude about some lines
 
-Select the lines, in the diff or in any file, and press `a`. Type your question and press `Enter`. With nothing selected in the diff, the question is about the whole change.
+Select the lines, in the diff or in any file, and press `a`. Type your question and press `Enter`. With nothing selected in the diff, the question is about the whole change. Beside *Ask* you choose who answers, Sonnet, Opus, Fable or Haiku, and how hard it thinks. More effort takes longer and uses more of your plan.
 
 Claude can read the code before and after the change, and nothing else. It can't change, mark or comment on anything. You can click on the files and lines it names in an answer.
 

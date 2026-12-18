@@ -25,6 +25,7 @@ import (
 type Config struct {
 	Dir     string // the folder it may read
 	Model   string // such as "sonnet"
+	Effort  string // such as "high", or "" for the model's own
 	Session string // a UUID that names the conversation
 	Resume  bool   // it goes on with one from before
 }
@@ -38,6 +39,9 @@ func arguments(c Config) []string {
 		"--restricted", "--strict-mcp-config", "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk", "--disable-slash-commands"}
 	if c.Model != "" {
 		args = append(args, "--model", c.Model)
+	}
+	if c.Effort != "" {
+		args = append(args, "--effort", c.Effort)
 	}
 	if c.Resume {
 		return append(args, "--resume", c.Session)
