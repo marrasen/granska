@@ -9,11 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/marrasen/granska/internal/app/change"
+	"github.com/marrasen/granska/internal/app/lab"
 	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/keyseal"
 	"github.com/marrasen/granska/internal/probe"
 	"github.com/marrasen/granska/internal/store"
-	"github.com/marrasen/granska/internal/ui/kit"
 )
 
 // MeasureGo tries granska's own Go engine on a merge request, with the token and the folder the window was given. It
@@ -38,15 +39,15 @@ func MeasureGo(ctx context.Context, address string, w, live io.Writer) error {
 	if token == "" || a.settings.Folder == "" {
 		return errors.New("open a merge request of this project in the window first, so that granska has the token and the clone")
 	}
-	l, err := newLab(base, token)
+	l, err := lab.New(base, token)
 	if err != nil {
 		return err
 	}
-	got, err := fetchMR(ctx, l, project, iid, token, a.settings.Folder, func(kit.Progress) {}, func() error { return nil })
+	got, err := change.Fetch(ctx, l, project, iid, token, a.settings.Folder)
 	if err != nil {
 		return err
 	}
-	mr, r := got.mr, got.repo
+	mr, r := got.MR, got.Repo
 	r.Progress = nil
 	self, err := os.Executable()
 	if err != nil {

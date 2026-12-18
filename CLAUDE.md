@@ -19,7 +19,7 @@ Few and fast. Most changes need no new test.
 - One test may take 0.5 s, all together 10 s. `make test` fails over that. At most 1 line of test for every 2 lines of code.
 - Never wait for a real clock: no `time.Sleep`, no polling until something is true. Use `testing/synctest`, and
   `httptest.NewTestServer` for HTTP.
-- Use real git in `t.TempDir()`. Never start a language server, claude or a browser outside `internal/app/e2e_test.go`, which has a build tag of its own.
+- Use real git in `t.TempDir()`. Never start a language server, claude or a browser outside `internal/app/change/e2e_test.go`, which has a build tag of its own.
 - Embed test data with `//go:embed`, so Go can reuse the result.
 - A test that fails now and then is fixed at its cause or deleted. Don't add a retry or a longer wait.
 

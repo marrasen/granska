@@ -18,7 +18,7 @@ cross: ; @GOOS=windows go build ./... && GOOS=darwin GOARCH=arm64 go build ./...
 race: ; @CGO_ENABLED=1 GORACE=atexit_sleep_ms=0 go test -race -timeout 120s $(PKG)
 
 # e2e asks the real language servers and claude, which have to be installed. Run it by hand. It costs no tokens.
-e2e: ; @go test -tags e2e -count 1 -timeout 5m ./internal/app
+e2e: ; @go test -tags e2e -count 1 -timeout 5m ./internal/app/change
 
 # windows builds the program for the laptop.
 windows: ; @mkdir -p bin && GOOS=windows GOARCH=amd64 go build -ldflags "-s -w" -o bin/granska.exe . && ls -lh bin/granska.exe

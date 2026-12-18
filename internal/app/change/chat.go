@@ -1,4 +1,4 @@
-package app
+package change
 
 import (
 	"context"
@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/widget"
 
 	"github.com/marrasen/granska/internal/claude"
 	"github.com/marrasen/granska/internal/flow/ask"
@@ -17,8 +20,6 @@ import (
 	"github.com/marrasen/granska/internal/t3"
 	askui "github.com/marrasen/granska/internal/ui/ask"
 	"github.com/marrasen/granska/internal/ui/kit"
-	"github.com/marrasen/gunim"
-	"github.com/marrasen/gunim/widget"
 )
 
 // chatWorld starts claude in the folder with the checkouts.
@@ -73,67 +74,67 @@ func (w *chatWorld) Start(ctx context.Context, mind ask.Mind, session string, re
 }
 
 // hearChat takes what the conversation asks for. It returns false for anything else.
-func (a *app) hearChat(ctx context.Context, in gunim.Intent) bool {
+func (w *Window) hearChat(ctx context.Context, in gunim.Intent) bool {
 	var err error
 	switch in := in.(type) {
 	case askui.Question:
-		if in.Model != a.settings.Model || in.Effort != a.settings.Effort {
-			a.settings.Model, a.settings.Effort = in.Model, in.Effort
-			if err := a.store.SetSettings(a.settings); err != nil {
-				a.tell(kit.Told{Title: "Couldn't save the model and effort setting", Body: err.Error(), Kind: widget.ToastWarning})
+		if in.Model != w.settings.Model || in.Effort != w.settings.Effort {
+			w.settings.Model, w.settings.Effort = in.Model, in.Effort
+			if err := w.host.Keep(func(s *store.Settings) { s.Model, s.Effort = in.Model, in.Effort }); err != nil {
+				w.tell(kit.Told{Title: "Couldn't save the model and effort setting", Body: err.Error(), Kind: widget.ToastWarning})
 			}
 		}
-		err = a.chat.Ask(ctx, in.Text, in.About, a.said.Description, in.Mind)
+		err = w.chat.Ask(ctx, in.Text, in.About, w.said.Description, in.Mind)
 		if err == nil {
-			a.draft(a.mr, kit.Draft{Key: askui.DraftKey})
+			w.host.Notes.Draft(Topic(w.mr), kit.Draft{Key: askui.DraftKey})
 		} else {
-			a.tell(askui.Again{Question: in})
+			w.tell(askui.Again{Question: in})
 		}
 	case kit.Draft:
-		a.draft(a.mr, in)
+		w.host.Notes.Draft(Topic(w.mr), in)
 	case askui.Stop:
-		a.chat.Stop()
+		w.chat.Stop()
 	case askui.Clear:
-		err = a.chat.Clear()
+		err = w.chat.Clear()
 	case askui.Elsewhere:
-		a.elsewhere(ctx, in)
+		w.elsewhere(ctx, in)
 	default:
 		return false
 	}
 	if err != nil {
-		a.tell(kit.Told{Title: "Couldn't do that now", Body: err.Error(), Kind: widget.ToastWarning})
+		w.tell(kit.Told{Title: "Couldn't do that now", Body: err.Error(), Kind: widget.ToastWarning})
 	}
 	return true
 }
 
 // elsewhere opens the thread in T3 Code that made the change, with a question written in it. The user sends it.
-func (a *app) elsewhere(ctx context.Context, in askui.Elsewhere) {
-	name := a.store.Thread(a.mr)
+func (w *Window) elsewhere(ctx context.Context, in askui.Elsewhere) {
+	name := w.host.Store.Thread(w.mr)
 	if in.Link != "" {
 		var err error
 		if name, err = t3.Thread(in.Link); err == nil {
-			err = a.store.SetThread(a.mr, name)
+			err = w.host.Store.SetThread(w.mr, name)
 		}
 		if err != nil {
-			a.tell(kit.Told{Title: "Couldn't open the thread", Body: err.Error(), Kind: widget.ToastWarning})
+			w.tell(kit.Told{Title: "Couldn't open the thread", Body: err.Error(), Kind: widget.ToastWarning})
 			return
 		}
 	}
 	if name == "" || in.Other {
-		a.tell(askui.Which{})
+		w.tell(askui.Which{})
 		return
 	}
-	words := fmt.Sprintf("Merge request !%d: %s\n%s\n", a.mr.IID, a.mr.Title, a.mr.URL)
+	words := fmt.Sprintf("Merge request !%d: %s\n%s\n", w.mr.IID, w.mr.Title, w.mr.URL)
 	if q := in.About; q != nil {
-		p := model.Place{Commit: a.review.Change.MR.Head, Path: q.At.Path, First: q.First + 1, Last: q.Last + 1, Library: q.At.Outside}
+		p := model.Place{Commit: w.review.Change.MR.Head, Path: q.At.Path, First: q.First + 1, Last: q.Last + 1, Library: q.At.Outside}
 		if q.At.Old {
-			p.Commit = a.review.Change.MR.Base
+			p.Commit = w.review.Change.MR.Base
 		}
-		words = reference.Text(a.review.Change.MR, p)
+		words = reference.Text(w.review.Change.MR, p)
 	}
 	link, ok := t3.Draft(name, words+"\n"+in.Text)
 	if !ok {
-		a.tell(kit.Told{Title: "The question is too long to send", Body: "Shorten it, or copy and paste it into T3 Code yourself.", Kind: widget.ToastWarning})
+		w.tell(kit.Told{Title: "The question is too long to send", Body: "Shorten it, or copy and paste it into T3 Code yourself.", Kind: widget.ToastWarning})
 		return
 	}
 	go func() {
@@ -145,7 +146,7 @@ func (a *app) elsewhere(ctx context.Context, in askui.Elsewhere) {
 			s.Path = "open"
 		}
 		if _, err := proc.Run(ctx, s); err != nil {
-			a.tell(kit.Told{Title: "Couldn't open T3 Code", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
+			w.tell(kit.Told{Title: "Couldn't open T3 Code", Body: kit.Shorten(err.Error(), 300), Kind: widget.ToastWarning})
 		}
 	}()
 }

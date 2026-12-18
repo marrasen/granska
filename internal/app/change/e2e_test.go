@@ -1,6 +1,6 @@
 //go:build e2e
 
-package app
+package change
 
 import (
 	"context"

@@ -1,4 +1,5 @@
-package app
+// Package lab is GitLab as granska's flows want it: the client, and what the lists and the marks ask of it.
+package lab
 
 import (
 	"cmp"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,26 +19,40 @@ import (
 	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/mark"
 	"github.com/marrasen/granska/internal/model"
+	"github.com/marrasen/granska/internal/repo"
 	"github.com/marrasen/granska/internal/ui/review"
 )
 
-// lab is GitLab as the flows want it.
-type lab struct {
+// Lab is GitLab as the flows want it.
+type Lab struct {
 	*gitlab.Client
-	server string
-	token  string
+	Server string
+	Token  string
 
 	mu sync.Mutex
 	id int // the user's, once asked for
 }
 
-func newLab(server, token string) (*lab, error) {
-	c, err := gitlab.New(server, token, http.DefaultTransport)
-	return &lab{Client: c, server: server, token: token}, err
+// TokenFile is where the token for a server is kept, in dir. One given for https is never sent where all can read it,
+// as http:// with the same name would have it, so that is another server with a token of its own.
+func TokenFile(dir, server string) string {
+	return filepath.Join(dir, "token-"+url.QueryEscape(strings.TrimPrefix(server, "https://")))
 }
 
-// me is the user's number.
-func (l *lab) me(ctx context.Context) (int, error) {
+// Refused reports whether another token might help.
+func Refused(err error) bool {
+	var e *gitlab.Error
+	return errors.As(err, &e) && e.Token() || errors.Is(err, repo.ErrToken)
+}
+
+// New is GitLab at server, asked with token.
+func New(server, token string) (*Lab, error) {
+	c, err := gitlab.New(server, token, http.DefaultTransport)
+	return &Lab{Client: c, Server: server, Token: token}, err
+}
+
+// MyID is the user's number.
+func (l *Lab) MyID(ctx context.Context) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.id == 0 {
@@ -49,8 +65,9 @@ func (l *lab) me(ctx context.Context) (int, error) {
 	return l.id, nil
 }
 
-func (l *lab) model(project string, m gitlab.MR) model.MR {
-	out := model.MR{Server: l.server, Project: project, IID: m.IID, Title: m.Title, State: m.State, Author: m.Author.Name, Source: m.Source, Target: m.Target,
+// Model is a merge request of project as granska holds it.
+func (l *Lab) Model(project string, m gitlab.MR) model.MR {
+	out := model.MR{Server: l.Server, Project: project, IID: m.IID, Title: m.Title, State: m.State, Author: m.Author.Name, Source: m.Source, Target: m.Target,
 		URL: m.URL, Base: m.Refs.Base, Head: m.Refs.Head, Draft: m.Draft, Updated: m.Updated}
 	if out.Head == "" {
 		out.Head = m.SHA
@@ -62,7 +79,7 @@ func (l *lab) model(project string, m gitlab.MR) model.MR {
 }
 
 // Projects implements [home.Server].
-func (l *lab) Projects(ctx context.Context) ([]model.Project, error) {
+func (l *Lab) Projects(ctx context.Context) ([]model.Project, error) {
 	all, err := l.Client.Projects(ctx)
 	out := make([]model.Project, len(all))
 	for i, p := range all {
@@ -74,8 +91,8 @@ func (l *lab) Projects(ctx context.Context) ([]model.Project, error) {
 // most is how many merge requests a list may have.
 const most = 2000
 
-func (l *lab) find(ctx context.Context, p model.Project, query url.Values) ([]home.Found, error) {
-	me, err := l.me(ctx)
+func (l *Lab) find(ctx context.Context, p model.Project, query url.Values) ([]home.Found, error) {
+	me, err := l.MyID(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -85,28 +102,28 @@ func (l *lab) find(ctx context.Context, p model.Project, query url.Values) ([]ho
 	}
 	out := make([]home.Found, len(all))
 	for i, m := range all {
-		out[i] = home.Found{MR: l.model(p.Path, m), Mine: m.Author.ID == me}
+		out[i] = home.Found{MR: l.Model(p.Path, m), Mine: m.Author.ID == me}
 	}
 	return out, nil
 }
 
 // Open implements [home.Server].
-func (l *lab) Open(ctx context.Context, p model.Project) ([]home.Found, error) {
+func (l *Lab) Open(ctx context.Context, p model.Project) ([]home.Found, error) {
 	return l.find(ctx, p, url.Values{"state": {"opened"}})
 }
 
 // Merged implements [home.Server].
-func (l *lab) Merged(ctx context.Context, p model.Project, since time.Time) ([]home.Found, error) {
+func (l *Lab) Merged(ctx context.Context, p model.Project, since time.Time) ([]home.Found, error) {
 	return l.find(ctx, p, url.Values{"state": {"merged"}, "merged_after": {since.UTC().Format(time.RFC3339)}})
 }
 
 // Updated implements [home.Server].
-func (l *lab) Updated(ctx context.Context, p model.Project, since time.Time) ([]home.Found, error) {
+func (l *Lab) Updated(ctx context.Context, p model.Project, since time.Time) ([]home.Found, error) {
 	return l.find(ctx, p, url.Values{"state": {"all"}, "updated_after": {since.UTC().Format(time.RFC3339)}})
 }
 
 // Reacted implements [home.Server].
-func (l *lab) Reacted(ctx context.Context, p model.Project, since time.Time) ([]int, error) {
+func (l *Lab) Reacted(ctx context.Context, p model.Project, since time.Time) ([]int, error) {
 	all, err := l.MRs(ctx, p.ID, url.Values{"state": {"all"}, "my_reaction_emoji": {mark.Emoji}, "updated_after": {since.UTC().Format(time.RFC3339)}}, most)
 	out := make([]int, len(all))
 	for i, m := range all {
@@ -116,8 +133,8 @@ func (l *lab) Reacted(ctx context.Context, p model.Project, since time.Time) ([]
 }
 
 // Mark implements [home.Server].
-func (l *lab) Mark(ctx context.Context, p model.Project, iid int) (*home.Noted, error) {
-	me, err := l.me(ctx)
+func (l *Lab) Mark(ctx context.Context, p model.Project, iid int) (*home.Noted, error) {
+	me, err := l.MyID(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +153,7 @@ func (l *lab) Mark(ctx context.Context, p model.Project, iid int) (*home.Noted, 
 }
 
 // Same implements [home.Server].
-func (l *lab) Same(ctx context.Context, p model.Project, iid int, a, b string) (bool, error) {
+func (l *Lab) Same(ctx context.Context, p model.Project, iid int, a, b string) (bool, error) {
 	all, err := l.Versions(ctx, p.ID, iid)
 	if err != nil {
 		return false, err
@@ -151,7 +168,7 @@ func (l *lab) Same(ctx context.Context, p model.Project, iid int, a, b string) (
 }
 
 // Events implements [home.Server].
-func (l *lab) Events(ctx context.Context, p model.Project) ([]model.Event, error) {
+func (l *Lab) Events(ctx context.Context, p model.Project) ([]model.Event, error) {
 	all, err := l.ProjectEvents(ctx, p.ID)
 	if err != nil {
 		return nil, err
@@ -196,7 +213,7 @@ func (l *lab) Events(ctx context.Context, p model.Project) ([]model.Event, error
 }
 
 // Write implements [home.Server].
-func (l *lab) Write(ctx context.Context, p model.Project, iid, note int, m mark.Mark) (int, error) {
+func (l *Lab) Write(ctx context.Context, p model.Project, iid, note int, m mark.Mark) (int, error) {
 	if note != 0 {
 		return note, l.EditNote(ctx, p.ID, iid, note, m.Format())
 	}
@@ -204,14 +221,14 @@ func (l *lab) Write(ctx context.Context, p model.Project, iid, note int, m mark.
 }
 
 // React implements [home.Server].
-func (l *lab) React(ctx context.Context, p model.Project, iid int) error {
+func (l *Lab) React(ctx context.Context, p model.Project, iid int) error {
 	_, err := l.Client.React(ctx, p.ID, iid, mark.Emoji)
 	return err
 }
 
 // Erase implements [home.Server]. The reaction goes first, as the comment is what counts.
-func (l *lab) Erase(ctx context.Context, p model.Project, iid, note int) error {
-	me, err := l.me(ctx)
+func (l *Lab) Erase(ctx context.Context, p model.Project, iid, note int) error {
+	me, err := l.MyID(ctx)
 	if err != nil {
 		return err
 	}
@@ -229,9 +246,9 @@ func (l *lab) Erase(ctx context.Context, p model.Project, iid, note int) error {
 	return l.DeleteNote(ctx, p.ID, iid, note)
 }
 
-// say puts what the user says on the server. It returns whether the words are there, as a thread may take an answer and
+// Say puts what the user says on the server. It returns whether the words are there, as a thread may take an answer and
 // still refuse to be resolved.
-func (l *lab) say(ctx context.Context, project int, mr model.MR, r model.Remark) (bool, error) {
+func (l *Lab) Say(ctx context.Context, project int, mr model.MR, r model.Remark) (bool, error) {
 	if r.Thread != "" {
 		if r.Body != "" {
 			if err := l.Reply(ctx, project, mr.IID, r.Thread, r.Body); err != nil {
@@ -284,8 +301,8 @@ func (l *lab) say(ctx context.Context, project int, mr model.MR, r model.Remark)
 	return err == nil, err
 }
 
-// about reads what there is to read about a merge request besides its code. What can't be read stays as it was.
-func (l *lab) about(ctx context.Context, project, iid int, a *review.About) {
+// About reads what there is to read about a merge request besides its code. What can't be read stays as it was.
+func (l *Lab) About(ctx context.Context, project, iid int, a *review.About) {
 	m, err := l.MR(ctx, project, iid)
 	if err != nil {
 		a.Failed = "Couldn't read the description. " + err.Error()

@@ -1,46 +1,42 @@
 // Package app connects the parts, the flows and the screens. It decides nothing about merge requests.
+//
+// The main window holds the start screen, the list of merge requests and the issues. Each merge request opens in a
+// window of its own, which package change runs.
 package app
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"image/png"
 	"io"
-	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strconv"
-	"strings"
+	"sync"
 	"time"
 
-	"github.com/marrasen/granska/internal/app/board"
-	"github.com/marrasen/granska/internal/codeview"
-	"github.com/marrasen/granska/internal/flow/ask"
-	"github.com/marrasen/granska/internal/flow/browse"
-	"github.com/marrasen/granska/internal/flow/home"
-	flow "github.com/marrasen/granska/internal/flow/review"
-	"github.com/marrasen/granska/internal/gitlab"
-	"github.com/marrasen/granska/internal/logo"
-	"github.com/marrasen/granska/internal/model"
-	"github.com/marrasen/granska/internal/repo"
-	"github.com/marrasen/granska/internal/store"
-	askui "github.com/marrasen/granska/internal/ui/ask"
-	homeui "github.com/marrasen/granska/internal/ui/home"
-	issuesui "github.com/marrasen/granska/internal/ui/issues"
-	"github.com/marrasen/granska/internal/ui/kit"
-	"github.com/marrasen/granska/internal/ui/review"
-	"github.com/marrasen/granska/internal/ui/shell"
-	"github.com/marrasen/granska/internal/ui/start"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/driver"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
 	"github.com/marrasen/gunim/widget/dock"
+
+	"github.com/marrasen/granska/internal/app/board"
+	"github.com/marrasen/granska/internal/app/change"
+	"github.com/marrasen/granska/internal/app/lab"
+	"github.com/marrasen/granska/internal/codeview"
+	"github.com/marrasen/granska/internal/flow/home"
+	"github.com/marrasen/granska/internal/gitlab"
+	"github.com/marrasen/granska/internal/logo"
+	"github.com/marrasen/granska/internal/model"
+	"github.com/marrasen/granska/internal/store"
+	homeui "github.com/marrasen/granska/internal/ui/home"
+	issuesui "github.com/marrasen/granska/internal/ui/issues"
+	"github.com/marrasen/granska/internal/ui/kit"
+	"github.com/marrasen/granska/internal/ui/start"
 )
 
 // Options are what the command line asks for.
@@ -52,81 +48,41 @@ type Options struct {
 }
 
 type app struct {
-	client   gunim.Client
+	g        *gunim.App
+	ctx      context.Context
+	client   gunim.Client // the main window's
 	window   *gunim.Window
+	shown    bool // the main window is open
 	store    store.Store
 	settings store.Settings
 	state    start.State
-	screen   string // start, home, issues or shell
+	screen   string // start, home or issues
 	id       gunim.ID
 	screens  int // counts those shown
-	opened   chan opened
-	stop     context.CancelFunc // ends the work on what is being opened
-	opening  string             // the address of it, or nothing
-	free     chan struct{}      // closed once the work before has ended, so that no two write to one clone
-	turn     int                // counts what was asked to be opened, so that an answer come too late is known
-	later    chan func()        // what is to be done here once something done apart is over
+	later    chan func()
+	stop     context.CancelFunc // ends signing in
+	turn     int                // counts the times it was asked for, so that an answer come too late is known
 	o        Options
 
-	lab     *lab       // GitLab, or nil before there is a token
+	mu      sync.Mutex // over lab and home, which the windows read
+	lab     *lab.Lab   // GitLab, or nil before there is a token
 	home    *home.Flow // the list of its merge requests, or nil with it
 	syncing bool
 	resync  bool         // once more, as a project came meanwhile
 	board   *board.Board // the issues of a project, while they show
 
-	work                    // the change that is open, if review isn't nil
-	end  context.CancelFunc // ends the work on it
-	last chan struct{}      // closed once the one before has let go of its files
-
-	looked    chan looked
-	lookTurn  int
-	lookStop  context.CancelFunc           // ends the lookup at hand
-	restStop  context.CancelFunc           // ends the one for the name the pointer rests on
-	storyStop context.CancelFunc           // ends the listing of a file's commits, when another is asked for
-	drafts    map[string]map[string]string // what was written about each merge request and not sent
-	going     map[string]map[string]string // and the comments on their way, by the same names
-	again     func()                       // the last question once more, when a download may give it a better answer
-
-	fetching  string // what is said of the download at hand, or nothing
-	fetched   chan fetched
-	fetchStop context.CancelFunc
+	host    *change.Host
+	windows map[string]*change.Window // by the topic of their change
 }
 
-// work is a change ready to show and to look around in.
-type work struct {
-	review    *flow.Flow
-	browse    *browse.Flow
-	chat      *ask.Flow
-	repo      repo.Repo
-	mr        model.MR // with its own base, also when only what changed since a review is shown
-	project   model.Project
-	from      *lab // nil for a local repository
-	said      review.About
-	discussed int  // counts the times that it was asked for
-	marking   bool // the mark is being set or taken back
-}
-
-// opened is the end of opening a change, or word of how far it has come.
-type opened struct {
-	turn  int
-	doing kit.Progress
-	work
-	err       error
-	needToken bool
-}
-
-// Run shows the window until it is closed. It must run on the program's first goroutine.
+// Run shows the windows until they are closed. It must run on the program's first goroutine.
 func Run(ctx context.Context, o Options) error {
 	debug.SetGCPercent(50) // the files' texts make up most of the memory, and change seldom
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return err
 	}
-	none := func() {}
-	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, opened: make(chan opened, 16), later: make(chan func()), stop: none, end: none, o: o, free: make(chan struct{}),
-		drafts: map[string]map[string]string{}, going: map[string]map[string]string{}, looked: make(chan looked), lookStop: none, restStop: none, storyStop: none, fetched: make(chan fetched), fetchStop: none, last: make(chan struct{})}
-	close(a.last)
-	close(a.free)
+	a := &app{store: store.Store{Dir: filepath.Join(dir, "granska")}, later: make(chan func(), 16), stop: func() {}, o: o, windows: map[string]*change.Window{}}
 	if a.settings, err = a.store.Settings(); err != nil {
 		return fmt.Errorf("reading the settings: %w", err)
 	}
@@ -138,16 +94,10 @@ func Run(ctx context.Context, o Options) error {
 		a.settings.Folder = filepath.Join(home, "granska")
 	}
 	return gunim.Main(ctx, func(g *gunim.App) error {
-		w, err := g.NewWindow(gunim.WindowOptions{Title: "granska", Size: geom.Sz(1500, 950), Root: widget.NewSurface(), Theme: look(g),
-			PlaceFile: filepath.Join(a.store.Dir, "window.json"), ZoomKeys: true, Icons: logo.Window()})
-		if err != nil {
-			return err
-		}
-		start.Register(w)
-		homeui.Register(w)
-		issuesui.Register(w)
-		shell.Register(w)
-		a.client, a.window = w.Client(), w
+		a.g, a.ctx = g, ctx
+		a.host = &change.Host{Store: a.store, Theme: look(g), Icons: logo.Window(), Notes: change.NewNotes(), Clones: &sync.Mutex{},
+			Home: a.shared, Keep: a.keep, Adopt: func(l *lab.Lab, p model.Project) { a.do(func() { a.adopt(l, p) }) },
+			Marked: func() { a.do(func() { _ = a.refresh(a.ctx) }) }, List: func() { a.do(a.front) }, Refused: func() { a.do(a.refused) }}
 		return a.serve(ctx)
 	})
 }
@@ -165,17 +115,61 @@ func look(g *gunim.App) theme.Theme {
 	return widget.ForLook(base, l)
 }
 
-func (a *app) serve(ctx context.Context) error {
-	defer func() {
-		a.stop()
-		a.end()
-		a.endLooking()
-	}()
-	if a.o.Measure != nil {
-		if pause(ctx, 2*time.Second) == nil {
-			a.measured("an empty window")
+// do has the main goroutine do something, from any goroutine.
+func (a *app) do(f func()) {
+	go func() {
+		select {
+		case a.later <- f:
+		case <-a.ctx.Done():
 		}
+	}()
+}
+
+// shared is the list and its GitLab, for the windows.
+func (a *app) shared() (*home.Flow, *lab.Lab) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.home, a.lab
+}
+
+// setShared changes the list and its GitLab.
+func (a *app) setShared(h *home.Flow, l *lab.Lab) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.home, a.lab = h, l
+}
+
+// keep changes the settings and saves them, for a window. It waits for the main goroutine.
+func (a *app) keep(change func(*store.Settings)) error {
+	errs := make(chan error, 1)
+	a.do(func() {
+		change(&a.settings)
+		errs <- a.store.SetSettings(a.settings)
+	})
+	select {
+	case err := <-errs:
+		return err
+	case <-a.ctx.Done():
+		return a.ctx.Err()
 	}
+}
+
+// openMain opens the main window.
+func (a *app) openMain() error {
+	w, err := a.g.NewWindow(gunim.WindowOptions{Title: "granska", Size: geom.Sz(1500, 950), Root: widget.NewSurface(), Theme: a.host.Theme,
+		PlaceFile: filepath.Join(a.store.Dir, "window.json"), ZoomKeys: true, Icons: a.host.Icons, Class: "granska"})
+	if err != nil {
+		return err
+	}
+	start.Register(w)
+	homeui.Register(w)
+	issuesui.Register(w)
+	a.client, a.window, a.shown, a.id, a.screen = w.Client(), w, true, "", ""
+	return nil
+}
+
+func (a *app) serve(ctx context.Context) error {
+	defer a.stop()
 	a.state = start.State{Address: a.settings.Server, Folder: a.settings.Folder}
 	server := a.settings.Server
 	if server == "" { // one from before there was a list
@@ -184,61 +178,78 @@ func (a *app) serve(ctx context.Context) error {
 	if err := a.connect(server); err != nil {
 		a.state.Error = err.Error()
 	}
-	a.checkToken(ctx, false)
+	alone := (a.o.Measure != nil || a.o.Shot != "") && (a.o.Local != nil || a.o.Address != "") // the change's window, and no other
+	if !alone {
+		if err := a.openMain(); err != nil {
+			return err
+		}
+		if a.o.Measure != nil {
+			a.measureEmpty(ctx)
+		}
+		a.checkToken(ctx, false)
+	}
 	switch {
 	case a.o.Local != nil:
-		a.open(ctx, "Comparing commits", func(ctx context.Context, _ func(kit.Progress)) (work, error) { return a.local(ctx, a.o.Local) })
+		a.openWindow("local", change.Request{Local: a.o.Local, Title: "Comparing the commits", Measure: a.o.Measure, Shot: a.o.Shot})
 	case a.o.Address != "":
-		a.openMR(ctx, a.o.Address, "")
+		a.openMR(a.o.Address, "")
 	}
-	if err := a.front(ctx); err != nil {
-		return err
+	if a.shown {
+		a.front()
 	}
 	tick := time.NewTicker(2 * time.Minute)
 	defer tick.Stop()
 	for {
+		var intents <-chan gunim.Envelope
+		if a.shown {
+			intents = a.client.Intents()
+		}
 		var err error
 		select {
 		case <-ctx.Done():
 			return nil
-		case e, ok := <-a.client.Intents():
+		case e, ok := <-intents:
 			if !ok {
-				return a.client.Err()
+				a.closed()
+				break
 			}
 			err = a.hear(ctx, e.Intent)
-		case l := <-a.looked:
-			if l.turn == a.lookTurn {
-				a.arrive(l)
-			}
-		case f := <-a.fetched:
-			a.arrived(f)
 		case do := <-a.later:
 			do()
 		case <-tick.C:
 			a.sync(ctx)
-		case d := <-a.opened:
-			if d.turn == a.turn {
-				err = a.show(ctx, d)
-			}
 		}
 		if err != nil {
 			return err
 		}
+		if !a.shown && len(a.windows) == 0 {
+			return nil
+		}
 	}
 }
 
-// apart does work that takes a while on its own, and then what it returns here, with the rest.
-func (a *app) apart(ctx context.Context, do func() func()) {
+// closed lets go of the main window, which the user closed. The windows of merge requests stay.
+func (a *app) closed() {
+	if a.board != nil {
+		a.board.Stop()
+		a.board = nil
+	}
+	a.shown = false
+}
+
+// measureEmpty writes down what the main window takes while it shows nothing much.
+func (a *app) measureEmpty(ctx context.Context) {
 	go func() {
-		then := do()
-		select {
-		case a.later <- then:
-		case <-ctx.Done():
+		if change.Pause(ctx, 2*time.Second) == nil {
+			change.Measured(a.o.Measure, "an empty window")
+			if a.o.Address == "" && a.o.Local == nil {
+				a.client.Close()
+			}
 		}
 	}()
 }
 
-// turnTo shows another screen in the place of the one there.
+// turnTo shows another screen in the main window in the place of the one there.
 func (a *app) turnTo(screen string, state any) error {
 	if a.board != nil {
 		a.board.Stop()
@@ -247,17 +258,8 @@ func (a *app) turnTo(screen string, state any) error {
 	was := a.id
 	done := a.state
 	done.Working = kit.Progress{}
-	switch a.screen { // the one that goes says no more of what was waited for
-	case "start":
+	if a.screen == "start" { // the one that goes says no more of what was waited for
 		_ = a.client.Update(was, done)
-	case "shell":
-		a.tell(kit.Progress{})
-	case "home":
-		if a.home != nil {
-			st := a.list()
-			st.Opening = kit.Progress{}
-			_ = a.client.Update(was, st)
-		}
 	}
 	a.screens++
 	a.screen, a.id = screen, gunim.ID(screen+strconv.Itoa(a.screens))
@@ -268,17 +270,35 @@ func (a *app) turnTo(screen string, state any) error {
 	return err
 }
 
-// front shows the list of merge requests, or the start screen before there is a token.
-func (a *app) front(ctx context.Context) error {
+// front shows the list of merge requests, or the start screen before there is a token, in the main window, which
+// comes to the front. It opens again if it was closed.
+func (a *app) front() {
+	if !a.shown {
+		if err := a.openMain(); err != nil {
+			return
+		}
+	}
+	a.client.ToFront()
+	var err error
 	if a.home == nil || a.state.NeedToken {
-		return a.turnTo("start", a.state)
+		err = a.turnTo("start", a.state)
+	} else if a.screen != "home" {
+		err = a.turnTo("home", a.list())
+		a.sync(a.ctx)
 	}
-	err := a.turnTo("home", a.list())
-	a.sync(ctx)
-	if a.state.Error != "" {
-		err = errors.Join(err, a.refresh(ctx))
+	if err == nil && a.state.Error != "" {
+		err = a.refresh(a.ctx)
 	}
-	return err
+	if err != nil {
+		a.client.Close()
+	}
+}
+
+// refused shows the start screen, to ask for another token.
+func (a *app) refused() {
+	a.state.NeedToken = true
+	a.screen = "" // to have front show the start screen again
+	a.front()
 }
 
 // list is what the screen with the merge requests shows.
@@ -288,40 +308,42 @@ func (a *app) list() homeui.State {
 	return st
 }
 
-// refresh tells the screen there is how things stand now.
+// say hands the main window's screen something.
+func (a *app) say(patch any) {
+	if a.shown {
+		_ = a.client.Patch(a.screen, patch)
+	}
+}
+
+// refresh tells the main window's screen how things stand now.
 func (a *app) refresh(ctx context.Context) error {
+	if !a.shown {
+		return nil
+	}
 	switch a.screen {
 	case "start":
 		return a.client.Update(a.id, a.state)
 	case "home":
-		if a.state.NeedToken {
-			return a.front(ctx)
+		if a.state.NeedToken || a.home == nil {
+			a.screen = ""
+			a.front()
+			return nil
 		}
 		if a.state.Error != "" {
 			a.say(kit.Told{Title: "Something went wrong", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
 			a.state.Error = ""
 		}
 		return a.client.Update(a.id, a.list())
-	}
-	if a.screen == "issues" {
+	case "issues":
 		if a.state.Error != "" {
 			a.say(kit.Told{Title: "Something went wrong", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
 			a.state.Error = ""
 		}
-		return nil
-	}
-	a.tell(a.state.Working)
-	if a.state.Error != "" {
-		a.tell(kit.Told{Title: "Couldn't load the changes", Body: kit.Shorten(a.state.Error, 600), Kind: widget.ToastError})
-		a.state.Error = ""
 	}
 	return nil
 }
 
 func (a *app) hear(ctx context.Context, in gunim.Intent) error {
-	if a.review != nil && (a.hearCode(ctx, in) || a.hearMark(ctx, in) || a.hearChat(ctx, in)) {
-		return nil
-	}
 	if a.board != nil && a.board.Hear(in) {
 		return nil
 	}
@@ -336,7 +358,9 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 	case start.Open:
 		a.begin(ctx, in)
 	case kit.Stop:
-		a.giveUp()
+		a.stop()
+		a.turn++
+		a.state.Working = kit.Progress{}
 	case start.Choose:
 		// The dialog waits for the user, and the window's other wishes must not wait with it.
 		found, err := a.client.ChooseFiles(ctx, driver.ChooseOptions{Title: "Select folder for granska's project copies", Folders: true, Folder: a.state.Folder})
@@ -353,18 +377,20 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		}
 		a.makeToken(ctx, server)
 	case homeui.Open:
-		a.openMR(ctx, in.Address, "")
+		a.openMR(in.Address, "")
 	case homeui.Sync:
 		a.sync(ctx)
 	case homeui.Issues:
 		return a.issues(ctx, in.Project)
 	case issuesui.Back:
-		return a.front(ctx)
+		a.front()
+		return nil
 	case homeui.Settings:
 		a.state.Address, a.state.Change = a.settings.Server, true
 		return a.turnTo("start", a.state)
 	case start.Back:
-		return a.front(ctx)
+		a.front()
+		return nil
 	case homeui.Choose:
 		h := a.home
 		a.apart(ctx, func() func() {
@@ -387,35 +413,23 @@ func (a *app) hear(ctx context.Context, in gunim.Intent) error {
 		_, err := a.home.Clear(in.Project, in.Until)
 		a.unkept("the list", err)
 	case kit.Link:
-		a.link(in)
+		change.Link(a.client, in, a.settings.Server, func(t kit.Told) { a.say(t) })
 		return nil
-	case review.Viewed:
-		if a.review != nil {
-			a.unkept("viewed files", a.review.SetViewed(in.File, in.On))
-		}
-		return nil
-	case review.Split:
-		a.settings.Split = in.On
-		a.unkept("the diff view setting", a.store.SetSettings(a.settings))
-		return nil
-	case shell.Arranged:
-		if a.review == nil || a.o.Measure != nil || a.o.Shot != "" {
-			return nil
-		}
-		a.unkept("the tab layout", a.store.SetLayout(a.mr, in.Layout))
-		return nil
-	case shell.Browse:
-		return a.client.OpenLink(a.mr.URL)
-	case shell.Reading:
-		a.reading(in)
-		return nil
-	case shell.Leave:
-		a.leave()
-		return a.front(ctx)
 	default:
 		return nil
 	}
 	return a.refresh(ctx)
+}
+
+// apart does work that takes a while on its own, and then what it returns on the main goroutine.
+func (a *app) apart(ctx context.Context, do func() func()) {
+	go func() {
+		then := do()
+		select {
+		case a.later <- then:
+		case <-ctx.Done():
+		}
+	}()
 }
 
 // issues shows a project's issues.
@@ -425,7 +439,7 @@ func (a *app) issues(ctx context.Context, path string) error {
 	if a.lab == nil || i < 0 {
 		return nil
 	}
-	b, err := board.New(a.lab.Client, a.lab.server, all[i].Project, a.store)
+	b, err := board.New(a.lab.Client, a.lab.Server, all[i].Project, a.store)
 	if err != nil {
 		a.state.Error = err.Error()
 		return a.refresh(ctx)
@@ -445,204 +459,69 @@ func (a *app) unkept(what string, err error) {
 	}
 }
 
-// link opens an address from a text that somebody else wrote. Any but the user's own GitLab is asked about first, since a
-// click on an address sends it, and it may hold something that isn't for others.
-func (a *app) link(in kit.Link) {
-	u, err := url.Parse(in.URL)
+// openMR opens a merge request in a window of its own, or brings its window to the front.
+func (a *app) openMR(address, token string) {
+	base, project, iid, err := gitlab.ParseMR(address)
 	if err != nil {
+		a.state.Error = "That isn't a merge request address. It should look like https://gitlab.example.com/group/project/-/merge_requests/123"
+		_ = a.refresh(a.ctx)
 		return
 	}
-	if home, _ := url.Parse(a.settings.Server); !in.Sure && (home == nil || home.Host != u.Host) {
-		a.say(kit.Told{Title: "Open " + u.Host + "?", Body: kit.Shorten(in.URL, 400), Kind: widget.ToastInfo, Button: "Open", Do: kit.Link{URL: in.URL, Sure: true}})
-		return
-	}
-	if err := a.client.OpenLink(in.URL); err != nil {
-		a.say(kit.Told{Title: "Couldn't open the browser", Body: err.Error(), Kind: widget.ToastWarning})
-	}
-}
-
-// reading keeps where the user is in the merge request that is open.
-func (a *app) reading(in shell.Reading) {
-	if a.review == nil || a.from == nil || a.home == nil || a.review.Change.Since {
-		return
-	}
-	a.unkept("your reading position", a.home.Leave(home.Left{MR: a.mr, At: in.At, Viewed: in.Viewed, Files: in.Files}))
-}
-
-// giveUp stops what is being opened.
-func (a *app) giveUp() {
-	a.stop()
-	a.turn++
-	a.opening, a.state.Working = "", kit.Progress{}
-}
-
-// leave lets go of the change that is open.
-func (a *app) leave() {
-	a.giveUp()
-	a.state.Error = ""
-	a.end()
-	a.lookStop()
-	a.restStop()
-	a.endFetch()
-	if a.browse != nil {
-		done, before, b, c := make(chan struct{}), a.last, a.browse, a.chat
-		a.last = done
-		go func() { // apart, as it waits for a lookup to end
-			c.Close()
-			b.Close()
-			<-before
-			close(done)
-		}()
-	}
-	a.work = work{}
-}
-
-func (a *app) show(ctx context.Context, d opened) error {
-	if d.review == nil {
-		a.state.Working, a.state.Error, a.state.NeedToken = d.doing, "", a.state.NeedToken || d.needToken
-		if d.err != nil {
-			a.state.Error, a.opening = d.err.Error(), ""
+	title := fmt.Sprintf("!%d", iid)
+	if a.home != nil {
+		if i, ok := a.home.Item(project, iid); ok {
+			title += "  " + kit.Shorten(i.MR.Title, 60)
 		}
-		return a.refresh(ctx)
 	}
-	a.leave()
-	a.work, a.state.NeedToken = d.work, false
-	select {
-	case <-a.last:
-		a.chat.Load()
-	default: // the one before may be about the same, and has its last words to keep
-		go func(last chan struct{}) {
-			<-last
-			d.chat.Load()
-		}(a.last)
+	a.openWindow(change.Topic(model.MR{Server: base, Project: project, IID: iid}), change.Request{Address: address, Token: token, Title: title, Measure: a.o.Measure, Shot: a.o.Shot})
+}
+
+// openWindow opens a change in a window of its own, unless one is open with it already, which comes to the front.
+func (a *app) openWindow(key string, r change.Request) {
+	was := a.windows[key]
+	if was != nil && !was.Closing() {
+		was.Front()
+		return
 	}
+	if was != nil {
+		r.After = was.Done()
+	}
+	r.Settings = a.settings
+	w, err := change.Open(a.ctx, a.g, a.host, r)
+	if err != nil {
+		a.state.Error = err.Error()
+		_ = a.refresh(a.ctx)
+		return
+	}
+	a.windows[key] = w
+	go func() {
+		<-w.Done()
+		a.do(func() {
+			if a.windows[key] == w {
+				delete(a.windows, key)
+			}
+		})
+	}()
+}
+
+// adopt has the list follow a project whose merge request opened in a window, from a GitLab that may be another.
+func (a *app) adopt(from *lab.Lab, p model.Project) {
 	var unkept error
-	if a.from != nil && (a.home == nil || a.lab.server != a.from.server || a.lab.token != a.from.token) {
-		if unkept = a.connect(a.from.server); a.lab != nil && a.lab.server != a.from.server {
-			a.home, a.lab = nil, nil // no mark may go to the server of the list from before
+	if a.home == nil || a.lab.Server != from.Server || a.lab.Token != from.Token {
+		if unkept = a.connect(from.Server); a.lab != nil && a.lab.Server != from.Server {
+			a.setShared(nil, nil) // no mark may go to the server of the list from before
 		}
 	}
-	if a.from != nil && a.home != nil {
-		unkept = errors.Join(unkept, a.home.Add(a.project))
-	}
-	st := shell.State{Change: d.review.Change, Split: a.settings.Split, Standing: a.standing(), Drafts: maps.Clone(a.drafts[topic(a.mr)]), Going: maps.Clone(a.going[topic(a.mr)]),
-		Chat: askui.State{View: d.chat.View(), Mind: ask.Kept(a.settings.Model, a.settings.Effort), URL: a.mr.URL, Draft: a.drafts[topic(a.mr)][askui.DraftKey]}}
-	if a.o.Measure == nil && a.o.Shot == "" { // those want the usual layout
-		st.Layout, st.Mine, _ = a.store.Layout(a.mr) // one that can't be read is made anew
-		if a.home != nil && !d.review.Change.Since {
-			st.At, _ = a.home.Spot(a.mr)
-		}
-	}
-	if err := a.turnTo("shell", st); err != nil {
-		return err
+	if a.home != nil {
+		unkept = errors.Join(unkept, a.home.Add(p))
 	}
 	a.unkept("the merge request list", unkept)
-	ctx, a.end = context.WithCancel(ctx)
-	if b, last := d.browse, a.last; slices.ContainsFunc(d.review.Change.Files, func(f flow.File) bool { return b.Knows(f.Path()) }) {
-		go func() {
-			<-last
-			_ = b.Prepare(ctx) // what goes wrong is told when it is needed
-		}()
+	if a.state.NeedToken && a.home != nil {
+		a.state.NeedToken, a.state.Change = false, false
 	}
-	go a.listed(ctx, d.browse)
-	a.discuss(ctx)
-	if a.from != nil && a.home != nil {
-		h, w := a.home, a.work
-		a.apart(ctx, func() func() {
-			err := h.Look(ctx, w.project, w.mr) // without an answer it stands as one not marked, as before
-			return func() {
-				if err == nil && a.review == w.review {
-					a.tell(a.standing())
-				}
-			}
-		})
+	if a.shown && a.screen == "start" && a.home != nil {
+		a.front()
+		return
 	}
-	go func() {
-		err := review.Colour(ctx, d.review.Change, func(c review.Coloured) error { return a.client.Patch("shell", c) })
-		if a.o.Measure != nil && err == nil {
-			err = a.measure(ctx, d.review.Change)
-		}
-		if a.o.Shot != "" && err == nil {
-			err = errors.Join(pause(ctx, time.Second), a.shoot(ctx))
-		}
-		if a.o.Measure != nil || a.o.Shot != "" {
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "granska:", err)
-			}
-			a.client.Close()
-		}
-	}()
-	return nil
-}
-
-// discuss has the shell show the description, the commits and the comments, once they are read.
-func (a *app) discuss(ctx context.Context) {
-	w, about := a.work, a.said
-	about.Failed = ""
-	a.discussed++
-	turn := a.discussed
-	a.apart(ctx, func() func() {
-		if w.from != nil {
-			w.from.about(ctx, w.project.ID, w.mr.IID, &about)
-		}
-		if all, err := w.repo.Commits(ctx, w.mr.Base, w.mr.Head); err == nil {
-			about.Commits = all
-		} else {
-			about.Failed = strings.TrimSpace(about.Failed + "\nCouldn't read the commits. " + err.Error())
-		}
-		return func() {
-			if a.review == w.review && turn == a.discussed { // else one that began later knows more
-				a.said = about
-				a.tell(about)
-			}
-		}
-	})
-}
-
-// open does work apart from the window and shows what comes of it. The title says what is being opened.
-func (a *app) open(ctx context.Context, title string, do func(ctx context.Context, say func(kit.Progress)) (work, error)) {
-	a.giveUp()
-	turn, last, free := a.turn, a.free, make(chan struct{})
-	ctx, a.stop = context.WithCancel(ctx)
-	a.free = free
-	a.state.Working, a.state.Error = kit.Progress{Title: title, Doing: "Preparing", Share: -1}, ""
-	tell := func(d opened) {
-		d.turn = turn
-		select {
-		case a.opened <- d:
-		case <-ctx.Done():
-		}
-	}
-	go func() {
-		<-last
-		w, err := do(ctx, func(p kit.Progress) {
-			p.Title = title
-			tell(opened{doing: p})
-		})
-		close(free)
-		tell(opened{work: w, err: err, needToken: refused(err)})
-	}()
-}
-
-// endLooking ends the lookups and the servers that answer them.
-func (a *app) endLooking() {
-	a.lookStop()
-	a.restStop()
-	a.fetchStop()
-	if a.browse != nil {
-		a.chat.Close()
-		a.browse.Close()
-	}
-}
-
-func (a *app) shoot(ctx context.Context) error {
-	img, err := a.client.Shot(ctx)
-	if err != nil {
-		return err
-	}
-	f, err := os.Create(a.o.Shot)
-	if err != nil {
-		return err
-	}
-	return errors.Join(png.Encode(f, img), f.Close())
+	_ = a.refresh(a.ctx)
 }

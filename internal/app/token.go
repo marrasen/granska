@@ -6,10 +6,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marrasen/gunim/widget"
+
+	"github.com/marrasen/granska/internal/app/change"
+	"github.com/marrasen/granska/internal/app/lab"
 	"github.com/marrasen/granska/internal/gitlab"
 	"github.com/marrasen/granska/internal/keyseal"
 	"github.com/marrasen/granska/internal/ui/kit"
-	"github.com/marrasen/gunim/widget"
 )
 
 // tokens is GitLab's page that makes a fine-grained token: a copy of the one with id, or a new one with id 0.
@@ -26,12 +29,14 @@ func (a *app) makeToken(ctx context.Context, server string) {
 	a.apart(ctx, func() func() {
 		id := 0
 		if token, err := keyseal.Read(a.tokenFile(server)); err == nil && token != "" {
-			if l, err := newLab(server, token); err == nil {
+			if l, err := lab.New(server, token); err == nil {
 				t, _ := l.Self(ctx)
 				id = t.ID
 			}
 		}
-		return func() { a.link(kit.Link{URL: tokens(server, id), Sure: true}) }
+		return func() {
+			change.Link(a.client, kit.Link{URL: tokens(server, id), Sure: true}, a.settings.Server, func(t kit.Told) { a.say(t) })
+		}
 	})
 }
 
@@ -45,7 +50,7 @@ func (a *app) checkToken(ctx context.Context, all bool) {
 		t, err := l.Self(ctx)
 		return func() {
 			if err == nil && l == a.lab {
-				if told, ok := tokenNotice(l.server, t, all, time.Now()); ok {
+				if told, ok := tokenNotice(l.Server, t, all, time.Now()); ok {
 					a.say(told)
 				}
 			}
