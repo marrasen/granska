@@ -186,6 +186,7 @@ func New(st State) *Shell {
 	s.uses.OnPick, s.found.OnPick, s.names.OnPick = there, there, there
 	s.story = code.NewCommits()
 	s.md = code.NewPreview()
+	s.md.Follow = s.link
 	s.story.Tell = s.tell
 
 	s.dock.Content, s.dock.Face, s.dock.OnChange = s.pane, s.face, s.changed

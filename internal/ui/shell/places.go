@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/marrasen/granska/internal/model"
+	"github.com/marrasen/granska/internal/ui/code"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/geom"
@@ -180,6 +181,40 @@ func (s *Shell) follow(pane string, u *gunim.UI) {
 	}
 	if name, text, ok := s.file(pane).Markdown(); ok {
 		s.md.Set(pane, name, text, u)
+	}
+}
+
+// link goes where a link in the preview leads within the project.
+func (s *Shell) link(link string, u *gunim.UI) {
+	from, _ := fileOf(s.md.From())
+	at, heading, ok := s.tree.Follow(from.Path, link)
+	if !ok || from.Outside {
+		why := kit.Shorten(link, 200) + " isn't a file in this project"
+		if len(s.tree.Names()) == 0 {
+			why = "The project's files are still loading. Try again in a moment."
+		}
+		s.tell(kit.Told{Title: "Couldn't open the link", Body: why, Kind: widget.ToastInfo}, u)
+		return
+	}
+	pane := paneOf(at)
+	if at.Path == from.Path { // also as it was before the change
+		pane = s.md.From()
+	}
+	if code.IsMarkdown(at.Path) && !s.md.Show(pane, heading, u) {
+		s.tell(kit.Told{Title: "Couldn't find the heading", Body: "#" + kit.Shorten(heading, 200), Kind: widget.ToastInfo}, u)
+	}
+	if pane == s.md.From() && at.Line == 0 {
+		return
+	}
+	spot := &at
+	if at.Line == 0 {
+		spot = nil
+	}
+	s.jump(pane, spot, u)
+	if g := s.layout.GroupOf(previewPane); code.IsMarkdown(at.Path) && g != nil && g == s.layout.GroupOf(pane) {
+		s.layout.Show(previewPane) // the file came in front of it
+		s.arrange(u)
+		s.focus(previewPane, u)
 	}
 }
 

@@ -36,7 +36,7 @@ In a file, `b` shows who last changed each line, when and why. Press `b` again t
 
 Right-click in a file or the diff for what you can do there: look up a name, copy, comment, ask Claude, show blame or history. Right-click a line number while blame shows to see the commit that last changed the line.
 
-In a Markdown file, `m` shows a rendered preview in a *Preview* tab beside it. The preview follows you to the next Markdown file you open. Drag its tab wherever you want it.
+In a Markdown file, `m` shows a rendered preview in a *Preview* tab beside it. The preview follows you to the next Markdown file you open. Click a link in it to go to a heading, open another file in the project, or open a web page. Drag its tab wherever you want it.
 
 # Asking Claude about some lines
 

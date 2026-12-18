@@ -76,6 +76,11 @@ func (p *Pane) Names() []string { return p.files }
 // Find is the place in one of the files that some words name.
 func (p *Pane) Find(words string) (model.Spot, bool) { return filelink.Find(p.files, words) }
 
+// Follow is where a link in a file leads, as [filelink.Follow] says.
+func (p *Pane) Follow(from, link string) (at model.Spot, heading string, ok bool) {
+	return filelink.Follow(p.files, from, link)
+}
+
 // Reveal opens the folders that a file is in, and puts the cursor on it.
 func (p *Pane) Reveal(file string, u *gunim.UI) {
 	if _, ok := slices.BinarySearch(p.files, file); !ok {
