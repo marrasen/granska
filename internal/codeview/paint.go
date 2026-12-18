@@ -319,8 +319,17 @@ func (v *View) paintBacks(p *paint.Painter, th *theme.Live, face *text.Face, siz
 		if sign != "" {
 			face.Shape(sign, size).Paint(p, geom.Pt(x+v.gutter-1.5*v.col, y+lift), faint(ink, full))
 		}
+		if v.OnComment != nil && v.inside && !v.held && v.over.Row == i && (v.whole(i) || at.left == (v.over.Col == 1)) {
+			b, s, full := v.addW(), v.glyph, full*v.hint.Value()
+			box := geom.Rc(x+v.col/2, y+(v.line-b)/2, b, b)
+			p.RRect(box, 4, paint.Solid(faint(widget.Accent.Get(th), full)))
+			widget.PaintIcon(p, th, icon.MessageSquarePlus, geom.Rc(box.Min.X+(b-s)/2, box.Min.Y+(b-s)/2, s, s), faint(widget.ButtonPrimaryInk.Get(th), full))
+		}
 	}
 }
+
+// addW is the width of the button that comments on a line.
+func (v *View) addW() float32 { return min(v.line-2, v.glyph+6) }
 
 // paintEdge draws the line between the sides, where there is code on them.
 func (v *View) paintEdge(p *paint.Painter, th *theme.Live, cells []cell) {

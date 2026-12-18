@@ -103,6 +103,12 @@ func New(id string, c Change) *Diff {
 	s.view.OnGap = func(row int, all bool, u *gunim.UI) gunim.Intent { s.open(row, all, u); return nil }
 	if c.MR.Server != "" {
 		s.view.OnTalk = func(row int, u *gunim.UI) gunim.Intent { s.answer(row, u); return nil }
+		s.view.OnComment = func(_ int, u *gunim.UI) gunim.Intent {
+			if file, old, first, last, ok := s.view.Selected(); ok {
+				s.comment(file, old, first, last, u)
+			}
+			return nil
+		}
 	}
 	s.view.OnName = func(at codeview.Pos, u *gunim.UI) gunim.Intent {
 		return s.named(at, u, func(m model.Spot, name string) gunim.Intent { return kit.Follow{At: m, Name: name} })

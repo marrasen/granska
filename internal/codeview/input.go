@@ -152,12 +152,18 @@ func (v *View) Handle(e input.Event, u *gunim.UI) bool {
 		if !ok {
 			i = -1
 		}
+		side := 0 // which side of a line both have: what the comment button stands by
+		if v.leftAt(e.Pos.X) {
+			side = 1
+		}
 		if v.held {
 			v.stretch(v.posAt(e.Pos, v.onLeft()))
-		} else if i == v.over.Row {
+		} else if (Pos{i, side}) == v.over {
 			return false
 		}
-		v.over = Pos{i, 0}
+		v.over = Pos{i, side}
+		v.hint.Jump(0)
+		v.hint.Animate(1, widget.Settle.Get(u.Theme()))
 	case input.PointerEnter:
 		v.inside = false // until it has said where it is: the view may have been away with the pointer still in it
 		return false
@@ -221,6 +227,14 @@ func (v *View) press(e input.PointerDown, u *gunim.UI) bool {
 		v.caret = Pos{i, 0}
 		v.anchor = v.caret
 		run(v, v.OnTalk, i, u)
+		return true
+	}
+	if bx, _ := v.room(i, v.leftAt(e.Pos.X)); v.OnComment != nil && v.rows[i].Op <= Del && e.Pos.X >= bx && e.Pos.X < bx+v.col+v.addW() {
+		v.left = v.leftAt(e.Pos.X)
+		if a, b := v.ordered(); a == b || i < a.Row || i > b.Row { // a selection that holds the line is what is commented on
+			v.anchor, v.caret = Pos{i, 0}, Pos{i, len(v.Line(i))}
+		}
+		run(v, v.OnComment, i, u)
 		return true
 	}
 	left := v.leftAt(e.Pos.X)

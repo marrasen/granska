@@ -30,6 +30,9 @@ type View struct {
 	OnFold, OnTick, OnOpen func(file int, u *gunim.UI) gunim.Intent
 	// OnGap runs when the lines left out at a row are asked for. All is set with Shift or Ctrl held.
 	OnGap func(row int, all bool, u *gunim.UI) gunim.Intent
+	// OnComment, when set, puts a button by the line under the pointer, and runs as it is clicked, with the line
+	// selected, or a selection that holds it.
+	OnComment func(row int, u *gunim.UI) gunim.Intent
 	// OnTalk runs when a row of a conversation is clicked.
 	OnTalk func(row int, u *gunim.UI) gunim.Intent
 	// OnName runs on a name that is clicked with Ctrl or Cmd held, or that the keys are on when Enter is pressed.
@@ -74,6 +77,7 @@ type View struct {
 	inside        bool
 	top           int         // the file last told of to OnFile, which is the current one
 	lit           *anim.Float // how far the current file's heading has come to show that it is
+	hint          *anim.Float // how far the comment button by the line under the pointer has come in
 
 	card    card
 	link    span // the name under the pointer while Ctrl is held
@@ -92,8 +96,8 @@ type View struct {
 func New() *View {
 	v := &View{y: anim.NewFloat(0), x: anim.NewFloat(0), slide: anim.NewFloat(0), fade: anim.NewFloat(1), tint: anim.NewFloat(1), apart: anim.NewFloat(1),
 		tinting: map[int32]bool{}, laid: map[key]*line{}, nums: map[int32]text.Run{}, over: Pos{-1, 0}, top: -1, hit: -1, want: -1}
-	v.card.in, v.lit = anim.NewFloat(0), anim.NewFloat(1)
-	v.Add(v.y, v.x, v.slide, v.fade, v.apart, v.tint, v.card.in, v.lit)
+	v.card.in, v.lit, v.hint = anim.NewFloat(0), anim.NewFloat(1), anim.NewFloat(0)
+	v.Add(v.y, v.x, v.slide, v.fade, v.apart, v.tint, v.card.in, v.lit, v.hint)
 	return v
 }
 
