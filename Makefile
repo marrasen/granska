@@ -5,7 +5,7 @@ SHELL = bash
 PKG ?= ./...
 LINTER ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 
-.PHONY: check test lint cross race e2e windows
+.PHONY: check test lint cross race e2e windows release
 
 check: ; @$(MAKE) -s -j3 test lint cross
 
@@ -22,3 +22,9 @@ e2e: ; @go test -tags e2e -count 1 -timeout 5m ./internal/app
 
 # windows builds the program for the laptop.
 windows: ; @mkdir -p bin && GOOS=windows GOARCH=amd64 go build -ldflags "-s -w" -o bin/granska.exe . && ls -lh bin/granska.exe
+
+# release builds the programs for a GitHub release into dist.
+release: ; @rm -rf dist && mkdir dist && \
+	GOOS=windows GOARCH=amd64 go build -ldflags "-s -w" -o dist/granska.exe . && \
+	GOOS=linux GOARCH=amd64 go build -ldflags "-s -w" -o dist/granska . && \
+	cd dist && sha256sum granska.exe granska > SHA256SUMS && ls -lh

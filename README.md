@@ -1,0 +1,65 @@
+# granska
+
+A native app for reviewing GitLab merge requests. Read the diff, ctrl+click into the code, ask Claude about some lines, and
+mark a merge request as reviewed by hand, also after it has merged. Built in Go on [gunim](https://github.com/marrasen/gunim).
+
+"granska" is Swedish for "to review".
+
+## What it does
+
+- **A list you can empty.** Open and merged merge requests you haven't marked as reviewed, your own included. If new commits
+  come after your mark, the merge request comes back, and *Since your review* shows only what is new.
+- **Go into the code from the diff.** Go to definition, usages, callers, implementations and hover, for Go, TypeScript,
+  JavaScript and PHP. `Alt+Left` takes you back.
+- **Files in tabs.** Every file opens at the merge request's own commit, in gunim's dock: drag tabs, split panes. Inline or
+  side by side diff.
+- **Comments, answers, resolving and approving,** without leaving the diff.
+- **Ask Claude** about selected lines, or put the question as a draft in the T3 Code thread that made the change.
+- **Light.** It is made for a laptop where a full IDE is too heavy.
+
+Code in a merge request is treated as hostile: opening one never runs its code, its build scripts or its tools.
+
+Press `F1` or `?` in the app for the keys and how to use it.
+
+## Getting it
+
+Download `granska.exe` (Windows) or `granska` (Linux, X11) from [Releases](https://github.com/marrasen/granska/releases),
+and run it. It asks for your GitLab's address and a token the first time.
+
+It needs `git`. Looking things up in Go needs Go, and asking needs the `claude` program, logged in. granska downloads
+the TypeScript and PHP language servers itself the first time you need them, at fixed versions with checked sums.
+
+Or build it with Go 1.27:
+
+```sh
+CGO_ENABLED=0 go build .
+```
+
+## The token
+
+Use a fine-grained personal access token. It needs *Read* for Project, Merge Request, Commit, Event, User and Work Item, and
+*Code: Download*. That is enough to read.
+
+| To | It also needs |
+| --- | --- |
+| mark as reviewed | Work Item: Create, Update and Delete |
+| comment and answer | Merge Request: Create |
+| resolve threads | Merge Request: Update |
+| approve | Merge Request: Approve |
+
+It can't push and can't merge. On Windows the token is sealed so only you, on that computer, can read it. On Linux it is a
+file only you may read. It is only sent to your GitLab.
+
+## Status
+
+Early. Made for one self-hosted GitLab 19.6 on the Free tier, and used on Windows 11. On Linux it has only been tried against
+a made-up GitLab. macOS is untested.
+[PLAN.md](PLAN.md) has the design and what is left.
+
+## Working on it
+
+`make check` runs the tests, the linter and the cross builds. [CLAUDE.md](CLAUDE.md) has the rules the code keeps.
+
+## License
+
+[Apache 2.0](LICENSE), like gunim.
