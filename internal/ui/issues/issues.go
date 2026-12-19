@@ -58,6 +58,8 @@ type Screen struct {
 	*kit.Pane
 	// Open opens an issue in a tab of its own.
 	Open func(is model.Issue, u *gunim.UI)
+	// Forms is where issues are written.
+	Forms *Forms
 
 	project string
 	state   State
@@ -166,7 +168,10 @@ func New(project string, st State) *Screen {
 		if i < 0 || i >= len(s.rows) || s.rows[i].IID == 0 {
 			return false
 		}
-		s.offer(s.rows[i])
+		items, acts := s.offer(s.rows[i])
+		items[0].Hint, items[1].Hint, items[3].Hint = "Enter", "e", "Ctrl+C"
+		s.menu.SetItems(items)
+		s.acts = acts
 		return true
 	}
 	s.menu.OnPick = func(i int, u *gunim.UI) gunim.Intent {
@@ -187,7 +192,10 @@ func New(project string, st State) *Screen {
 	s.failed.Color, s.failed.MaxLines, s.failed.Selectable = widget.FieldError, 3, true
 	s.failing = widget.NewFold(s.failed, false)
 
-	filters := widget.Row(s.filter, s.mode, s.onBoard, s.status, s.asking, button(icon.RefreshCw, kit.KeySync.Tip(), func(*gunim.UI) gunim.Intent { return Sync{s.project} }))
+	create := widget.NewButton("New issue")
+	create.Icon, create.KeepFocus, create.Tooltip = icon.CirclePlus, true, "New issue (n)"
+	create.OnClick = func(u *gunim.UI) gunim.Intent { s.write(model.Issue{}, issues.Open, u); return nil }
+	filters := widget.Row(s.filter, s.mode, s.onBoard, create, s.status, s.asking, button(icon.RefreshCw, kit.KeySync.Tip(), func(*gunim.UI) gunim.Intent { return Sync{s.project} }))
 	filters.Grow(s.filter, 1)
 	filters.Cross = widget.CrossCenter
 	top := widget.Column(gap(filters, 10), s.failing)
@@ -421,10 +429,23 @@ func (s *Screen) open(is model.Issue, u *gunim.UI) {
 	}
 }
 
-// offer sets the menu's items for an issue.
-func (s *Screen) offer(is model.Issue) {
-	s.acts = []func(u *gunim.UI) gunim.Intent{
+// write opens the form for an issue, or with none for a new one in a lane.
+func (s *Screen) write(is model.Issue, lane string, u *gunim.UI) {
+	if s.Forms == nil || s.state.Synced.IsZero() { // what an issue may be given isn't known yet
+		return
+	}
+	was := issues.FieldsOf(is)
+	if is.IID == 0 {
+		was = issues.In(lane)
+	}
+	s.Forms.Open(s.project, is.IID, was, Choices{s.colour, s.state.People, s.state.Stones}, u)
+}
+
+// offer is the menu for an issue, and what its items do.
+func (s *Screen) offer(is model.Issue) ([]widget.MenuItem, []func(u *gunim.UI) gunim.Intent) {
+	acts := []func(u *gunim.UI) gunim.Intent{
 		func(u *gunim.UI) gunim.Intent { s.open(is, u); return nil },
+		func(u *gunim.UI) gunim.Intent { s.write(is, "", u); return nil },
 		func(*gunim.UI) gunim.Intent { return kit.Link{URL: is.URL, Sure: true} },
 		func(u *gunim.UI) gunim.Intent { u.SetClipboard(is.URL); return nil },
 		func(u *gunim.UI) gunim.Intent {
@@ -432,8 +453,8 @@ func (s *Screen) offer(is model.Issue) {
 			return nil
 		},
 	}
-	s.menu.SetItems([]widget.MenuItem{{Label: "Open", Icon: icon.CircleDot, Hint: "Enter"}, {Label: "Open in GitLab", Icon: icon.ExternalLink},
-		{Label: "Copy link", Icon: icon.Link, Hint: "Ctrl+C"}, {Label: "Copy number and title", Icon: icon.Copy}})
+	return []widget.MenuItem{{Label: "Open", Icon: icon.CircleDot}, {Label: "Edit…", Icon: icon.Pencil}, {Label: "Open in GitLab", Icon: icon.ExternalLink},
+		{Label: "Copy link", Icon: icon.Link, Break: true}, {Label: "Copy number and title", Icon: icon.Copy}}, acts
 }
 
 // laneTitle is the title of a list.
@@ -529,6 +550,12 @@ func (s *Screen) Handle(e input.Event, u *gunim.UI) bool {
 	case "b":
 		s.mode.SetSelected(1-s.mode.Selected(), u)
 		u.Send(s, s.mode.OnChange(s.mode.Selected(), u))
+	case "n":
+		s.write(model.Issue{}, issues.Open, u)
+	case "e":
+		if i := s.grid.Selected(); !s.state.AsBoard && i >= 0 && i < len(s.rows) && s.rows[i].IID != 0 {
+			s.write(s.rows[i], "", u)
+		}
 	default:
 		return false
 	}

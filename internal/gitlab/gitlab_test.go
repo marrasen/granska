@@ -34,6 +34,16 @@ func TestTokenStaysOnTheServer(t *testing.T) {
 	if _, err := c.Me(context.Background()); err == nil {
 		t.Error("followed a redirect to another server")
 	}
+	// Go would follow a redirected change with a plain question, whose answer looks as if the change was made.
+	c, _ = New("https://gitlab.example.com", "secret", answers(func(r *http.Request) (int, string, http.Header) {
+		if r.Method == http.MethodGet {
+			return 200, "{}", nil
+		}
+		return http.StatusFound, "", http.Header{"Location": {"/elsewhere"}}
+	}))
+	if err := c.Reorder(context.Background(), 1, 2, 3, 4); err == nil {
+		t.Error("a redirected change looks as if it was made")
+	}
 }
 
 // GitLab answers null, with no error, when the token may not read a list. That must not look like nothing left to review.
@@ -98,8 +108,8 @@ func TestMoveIssue(t *testing.T) {
 	}))
 	none := 0
 	ctx := context.Background()
-	err := errors.Join(c.EditIssue(ctx, 3, 7, IssueChange{AddLabels: []string{"a b"}, RemoveLabels: []string{"c", "d"}, Assignees: []int{}, Milestone: &none, Event: "close"}),
-		c.Reorder(ctx, 3, 7, 101, 102))
+	_, err := c.EditIssue(ctx, 3, 7, IssueChange{AddLabels: []string{"a b"}, RemoveLabels: []string{"c", "d"}, Assignees: []int{}, Milestone: &none, Event: "close"})
+	err = errors.Join(err, c.Reorder(ctx, 3, 7, 101, 102))
 	want := []string{
 		`PUT /api/v4/projects/3/issues/7 {"add_labels":"a b","assignee_ids":[0],"milestone_id":0,"remove_labels":"c,d","state_event":"close"}`,
 		`PUT /api/v4/projects/3/issues/7/reorder {"move_after_id":102,"move_before_id":101}`, // 101 is above it, 102 below

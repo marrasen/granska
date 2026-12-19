@@ -112,6 +112,7 @@ type Desk struct {
 	threads map[string]issuesui.Thread
 	seen    map[string]model.Issue // the issues that tabs were opened for, by their tabs
 
+	forms    issuesui.Forms
 	projects *homeui.Projects
 	status   *widget.Label
 	asking   *kit.Doing
@@ -133,6 +134,7 @@ func NewDesk(win int, st DeskState) *Desk {
 	d := &Desk{win: win, dock: dock.NewDock(win), panes: map[string]gunim.Node{}, boards: map[string]issuesui.State{}, threads: map[string]issuesui.Thread{},
 		seen: map[string]model.Issue{}, projects: homeui.NewProjects(), status: widget.NewLabel(""), asking: kit.NewDoing(false), failed: widget.NewLabel(""),
 		toasts: widget.NewToasts(), choices: widget.NewPalette()}
+	d.forms.On, d.forms.Tell = d, d.tell
 	d.status.Color, d.status.MaxLines = widget.Placeholder, 1
 	d.failed.Color, d.failed.MaxLines, d.failed.Selectable = widget.FieldError, 4, true
 	d.failing = widget.NewFold(d.failed, false)
@@ -323,6 +325,7 @@ func (d *Desk) pane(id string) gunim.Node {
 			st.Project, st.Syncing = project, true
 		}
 		s := issuesui.New(project, st)
+		s.Forms = &d.forms
 		s.Open = func(is model.Issue, u *gunim.UI) {
 			d.seen[IssueTab(project, is.IID)] = is
 			d.open(IssueTab(project, is.IID), u)
@@ -334,7 +337,7 @@ func (d *Desk) pane(id string) gunim.Node {
 			is = model.Issue{IID: iid}
 		}
 		v := issuesui.NewDetail(project, is)
-		v.Tell = d.tell
+		v.Tell, v.Forms = d.tell, &d.forms
 		if t, ok := d.threads[id]; ok {
 			v.Set(t, nil)
 		}
@@ -478,6 +481,7 @@ func RegisterDesk(w *gunim.Window, win int) {
 			s.Set(b.State, kit.In(s, u))
 		}
 	})
+	gunim.RegisterPatch(w, name, func(d *Desk, s issuesui.Saved, u *gunim.UI) { d.forms.Saved(s, u) })
 	gunim.RegisterPatch(w, name, func(d *Desk, t issuesui.Thread, u *gunim.UI) {
 		id := IssueTab(t.Project, t.IID)
 		d.threads[id] = t

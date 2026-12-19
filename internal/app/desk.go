@@ -302,6 +302,8 @@ func (a *app) hearDesk(in gunim.Intent) bool {
 		if a.home != nil {
 			a.unkept("the layout", a.home.Arrange(in.Layout))
 		}
+	case issuesui.Save:
+		a.save(in)
 	case issuesui.Read:
 		a.toTalk(in.Project, in.IID, in)
 	case issuesui.Talk:
@@ -320,6 +322,24 @@ func (a *app) hearDesk(in gunim.Intent) bool {
 		return false
 	}
 	return true
+}
+
+// save has an issue written in GitLab, also if its tab closes meanwhile.
+func (a *app) save(in issuesui.Save) {
+	p, ok := a.project(in.Project)
+	l := a.lab
+	if !ok || l == nil {
+		a.clients.patch(issuesui.Saved{Project: in.Project, IID: in.IID, Failed: "The project isn't followed any more"})
+		return
+	}
+	a.apart(a.ctx, func() func() {
+		out := board.Save(a.ctx, l.Client, p, in)
+		return func() {
+			a.clients.patch(out)
+			a.toBoard(in.Project, issuesui.Sync{Project: in.Project})
+			a.toTalk(in.Project, in.IID, issuesui.Read{Project: in.Project, IID: in.IID})
+		}
+	})
 }
 
 func (a *app) toTalk(project string, iid int, in gunim.Intent) {

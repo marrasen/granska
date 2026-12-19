@@ -91,6 +91,8 @@ func (c *Client) Members(ctx context.Context, project int) ([]User, error) {
 
 // IssueChange is a change to an issue. Unset fields leave what they are about.
 type IssueChange struct {
+	Title        *string
+	Description  *string
 	AddLabels    []string
 	RemoveLabels []string
 	Assignees    []int // all of them, or nil to leave them
@@ -98,9 +100,15 @@ type IssueChange struct {
 	Event        string
 }
 
-// EditIssue changes an issue.
-func (c *Client) EditIssue(ctx context.Context, project, iid int, ch IssueChange) error {
+// EditIssue changes an issue, and returns it as it then is, or nothing if there was nothing to change.
+func (c *Client) EditIssue(ctx context.Context, project, iid int, ch IssueChange) (is Issue, err error) {
 	in := map[string]any{}
+	if ch.Title != nil {
+		in["title"] = *ch.Title
+	}
+	if ch.Description != nil {
+		in["description"] = *ch.Description
+	}
 	if len(ch.AddLabels) > 0 {
 		in["add_labels"] = strings.Join(ch.AddLabels, ",")
 	}
@@ -120,10 +128,26 @@ func (c *Client) EditIssue(ctx context.Context, project, iid int, ch IssueChange
 		in["state_event"] = ch.Event
 	}
 	if len(in) == 0 {
-		return nil
+		return Issue{}, nil
 	}
-	_, err := c.call(ctx, http.MethodPut, fmt.Sprintf("v4/projects/%d/issues/%d", project, iid), nil, in, nil)
-	return err
+	_, err = c.call(ctx, http.MethodPut, fmt.Sprintf("v4/projects/%d/issues/%d", project, iid), nil, in, &is)
+	return is, err
+}
+
+// AddIssue makes an issue. People and the milestone are by their numbers, and no milestone is 0.
+func (c *Client) AddIssue(ctx context.Context, project int, title, description string, labels []string, people []int, milestone int) (is Issue, err error) {
+	in := map[string]any{"title": title, "description": description}
+	if len(labels) > 0 {
+		in["labels"] = strings.Join(labels, ",")
+	}
+	if len(people) > 0 {
+		in["assignee_ids"] = people
+	}
+	if milestone != 0 {
+		in["milestone_id"] = milestone
+	}
+	_, err = c.call(ctx, http.MethodPost, fmt.Sprintf("v4/projects/%d/issues", project), nil, in, &is)
+	return is, err
 }
 
 // Reorder puts an issue between two others in the boards' order: above is the issue it comes after, and below the one

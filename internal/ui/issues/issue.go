@@ -47,6 +47,8 @@ type Detail struct {
 	*kit.Pane
 	// Tell shows a notice over the window.
 	Tell func(t kit.Told, u *gunim.UI)
+	// Forms is where issues are written.
+	Forms *Forms
 
 	project string
 	thread  Thread
@@ -77,7 +79,13 @@ func NewDetail(project string, is model.Issue) *Detail {
 		b.KeepFocus, b.OnClick = true, do
 		return b
 	}
-	tools := widget.Row(d.asking, button(icon.RefreshCw, kit.KeySync.Tip(), func(u *gunim.UI) gunim.Intent { return d.read(u) }),
+	edit := button(icon.Pencil, "Edit issue", func(u *gunim.UI) gunim.Intent {
+		if t := d.thread; t.Read && d.Forms != nil {
+			d.Forms.Open(d.project, t.IID, issues.FieldsOf(t.Issue), Choices{t.Colours, t.People, t.Stones}, u)
+		}
+		return nil
+	})
+	tools := widget.Row(d.asking, edit, button(icon.RefreshCw, kit.KeySync.Tip(), func(u *gunim.UI) gunim.Intent { return d.read(u) }),
 		button(icon.ExternalLink, "Open in GitLab", func(*gunim.UI) gunim.Intent { return kit.Link{URL: d.thread.Issue.URL, Sure: true} }))
 	head := gap(widget.Row(d.title, tools), 8)
 	head.Grow(d.title, 1)
@@ -166,7 +174,7 @@ func (d *Detail) sure(in chat.WithdrawAsked, u *gunim.UI) {
 	box.Body, box.Danger = words, true
 	box.SetButtons("Delete", "Cancel")
 	box.OnAccept = func(*gunim.UI) gunim.Intent { return d.said(in) }
-	u.Insert(d, box)
+	u.Insert(d.Forms.On, box)
 }
 
 // address is where a link in what is said goes, as GitLab shortens those to itself.

@@ -136,9 +136,11 @@ func lay(ls []lane, open, closed []model.Issue, hidden map[string]bool) []Lane {
 	return append(out, Lane{Key: Closed, Title: "Closed", Issues: closed})
 }
 
-// Change is what a move does to an issue in GitLab.
+// Change is what a move, or the form, does to an issue in GitLab.
 type Change struct {
 	IID          int
+	Title        *string // or nil to leave it, as is the description
+	Description  *string
 	AddLabels    []string
 	RemoveLabels []string
 	Assignees    []int // all of them, or nil to leave them

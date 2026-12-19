@@ -38,6 +38,9 @@ func New(base, token string, transport http.RoundTripper) (*Client, error) {
 		if r.URL.Host != u.Host || r.URL.Scheme != u.Scheme {
 			return fmt.Errorf("refused: %s redirects to %s, which must not receive the token", u.Host, r.URL.Host)
 		}
+		if via[0].Method != http.MethodGet { // it would go on as a question, and the answer look as if it had been done
+			return fmt.Errorf("refused: %s redirects a change to another address", u.Host)
+		}
 		if len(via) > 5 {
 			return errors.New("too many redirects")
 		}
@@ -205,7 +208,7 @@ var needs = []struct{ For, Name, Words string }{
 	{"mark as reviewed", "create_work_item", "Work item: Create"},
 	{"mark as reviewed", "update_work_item", "Work item: Update"},
 	{"mark as reviewed", "delete_work_item", "Work item: Delete"},
-	{"comment on issues", "create_work_item", "Work item: Create"},
+	{"comment on and create issues", "create_work_item", "Work item: Create"},
 	{"comment", "create_merge_request", "Merge request: Create"},
 	{"resolve threads", "update_merge_request", "Merge request: Update"},
 	{"approve", "approve_merge_request", "Merge request: Approve"},

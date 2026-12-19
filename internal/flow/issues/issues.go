@@ -27,8 +27,9 @@ type World interface {
 	Milestones(ctx context.Context) ([]model.Milestone, error)
 	// People are those who may be assigned.
 	People(ctx context.Context) ([]model.Person, error)
-	// Change changes an issue as a move on a board does.
-	Change(ctx context.Context, c Change) error
+	// Change changes an issue as a move on a board does. It returns the issue as GitLab then has it, or none if only its
+	// place changed.
+	Change(ctx context.Context, c Change) (model.Issue, error)
 	// AddList puts a list of a label at the end of a board, and DropList takes one away.
 	AddList(ctx context.Context, board, label int) error
 	DropList(ctx context.Context, board, list int) error
@@ -87,6 +88,7 @@ type Flow struct {
 	failed  string
 	syncs   int      // counts the times GitLab was asked
 	moves   int      // counts the moves
+	undone  []error  // moves that GitLab took and didn't keep
 	moving  []moving // laid over what GitLab says, until it is asked after they were answered
 }
 
@@ -205,7 +207,15 @@ func (f *Flow) sync(ctx context.Context) error {
 	keep(errs[4], func() { f.people = people })
 	keep(errs[5], func() { f.stones = stones })
 	// A change answered before GitLab was asked is in what it said; the others are laid over it.
-	f.moving = slices.DeleteFunc(f.moving, func(m moving) bool { return m.after >= 0 && m.after < n })
+	f.moving = slices.DeleteFunc(f.moving, func(m moving) bool {
+		done := m.after >= 0 && m.after < n
+		if done && m.id == f.moves && errs[1] == nil { // a later move may well have changed what an earlier one did
+			if err := undone(m.Change, f.open, f.closed); err != nil {
+				f.undone = append(f.undone, err)
+			}
+		}
+		return done
+	})
 	for _, m := range f.moving {
 		f.open, f.closed = apply(m.Change, f.open, f.closed, f.people, f.stones)
 	}
@@ -241,7 +251,10 @@ func (f *Flow) Move(iid int, from, to string, index int) func(context.Context) e
 	f.open, f.closed = apply(c, f.open, f.closed, f.people, f.stones)
 	f.moving = append(f.moving, moving{c, id, -1})
 	return func(ctx context.Context) error {
-		err := f.from.Change(ctx, c)
+		is, err := f.from.Change(ctx, c)
+		if err == nil {
+			err = refused(c, is)
+		}
 		f.mu.Lock()
 		if i := slices.IndexFunc(f.moving, func(m moving) bool { return m.id == id }); i >= 0 {
 			if f.moving[i].after = f.syncs; err != nil {
@@ -250,7 +263,7 @@ func (f *Flow) Move(iid int, from, to string, index int) func(context.Context) e
 		}
 		f.mu.Unlock()
 		if err != nil {
-			return errors.Join(fmt.Errorf("moving #%d: %w", iid, err), f.Sync(ctx))
+			return errors.Join(err, f.Sync(ctx))
 		}
 		return nil
 	}

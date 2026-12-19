@@ -38,9 +38,12 @@ func (s *server) Add(_ context.Context, _, body string) (int, error) {
 
 func (*server) People(context.Context) ([]model.Person, error)    { return nil, nil }
 func (*server) Labels(context.Context) (map[string]string, error) { return nil, nil }
-func (*server) Edit(context.Context, int, string) error           { return errors.New("no") }
-func (*server) Delete(context.Context, int) error                 { return nil }
-func (*server) React(context.Context, int, string, bool) error    { return nil }
+func (*server) Milestones(context.Context) ([]model.Milestone, error) {
+	return nil, nil
+}
+func (*server) Edit(context.Context, int, string) error        { return errors.New("no") }
+func (*server) Delete(context.Context, int) error              { return nil }
+func (*server) React(context.Context, int, string, bool) error { return nil }
 
 func talk(s *server) *Talk {
 	t := NewTalk(s, model.Issue{IID: 1}, func() time.Time { return time.Time{} })

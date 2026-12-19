@@ -20,6 +20,8 @@ type Server interface {
 	// People are those who may be mentioned, and Labels the colours of the project's labels, by their names.
 	People(ctx context.Context) ([]model.Person, error)
 	Labels(ctx context.Context) (map[string]string, error)
+	// Milestones are the active ones.
+	Milestones(ctx context.Context) ([]model.Milestone, error)
 	// Add comments on the issue, and in a thread if it is told which. It returns 0 if all of the body was commands, such
 	// as /close, which GitLab runs and doesn't keep.
 	Add(ctx context.Context, thread, body string) (int, error)
@@ -46,8 +48,9 @@ type TalkView struct {
 	Said     []Said
 	People   []model.Person
 	Colours  map[string]string // of the labels
-	Replying string            // the key of the comment that is being answered, or ""
-	Editing  string            // the key of the one being changed, or ""
+	Stones   []model.Milestone
+	Replying string // the key of the comment that is being answered, or ""
+	Editing  string // the key of the one being changed, or ""
 	Draft    string
 	Drafts   int  // counts the times the draft was changed for the user, rather than by them
 	Read     bool // GitLab has answered
@@ -66,7 +69,8 @@ type Talk struct {
 	said     []model.Comment
 	people   []model.Person
 	colours  map[string]string
-	asked    bool // for people and colours
+	stones   []model.Milestone
+	asked    bool // for people, colours and stones
 	going    []going
 	keys     map[int]string // of the comments that were written here, as they had one before GitLab gave them a number
 	made     int            // counts the comments written here
@@ -116,7 +120,7 @@ func InTime(all []model.Comment) {
 func (t *Talk) View() TalkView {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	v := TalkView{Issue: t.issue, Me: t.me, People: slices.Clone(t.people), Colours: t.colours, Replying: t.replying, Editing: t.editing, Draft: t.draft, Drafts: t.drafts,
+	v := TalkView{Issue: t.issue, Me: t.me, People: slices.Clone(t.people), Colours: t.colours, Stones: t.stones, Replying: t.replying, Editing: t.editing, Draft: t.draft, Drafts: t.drafts,
 		Read: t.read, Failed: t.failed}
 	for _, c := range t.said {
 		s := Said{Key: t.key(c.ID), Comment: c, Mine: c.ID != 0 && c.Author.ID == t.me.ID}
@@ -197,9 +201,10 @@ func (t *Talk) around(ctx context.Context) {
 	}
 	people, _ := t.from.People(ctx)
 	colours, _ := t.from.Labels(ctx)
+	stones, _ := t.from.Milestones(ctx)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.people, t.colours = people, colours
+	t.people, t.colours, t.stones = people, colours, stones
 }
 
 // sending wraps what is sent to GitLab, so that what is read meanwhile doesn't undo it on the screen, and asks for all

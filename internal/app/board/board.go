@@ -55,7 +55,7 @@ func (b *Board) Start(ctx context.Context, show func(issuesui.State), say func(k
 	b.ctx, b.stop = context.WithCancel(ctx)
 	b.show, b.say = show, say
 	go b.poll(b.ctx)
-	go b.work(b.ctx)
+	go b.work(ctx)
 }
 
 // job is a change for GitLab, and what to say if it fails.
@@ -64,22 +64,38 @@ type job struct {
 	failed string
 }
 
-// work sends the changes in turn, so that GitLab gets them in the order they were made.
-func (b *Board) work(ctx context.Context) {
+// work sends the changes in turn, so that GitLab gets them in the order they were made. Those made before the tab closed
+// still go, while all lasts.
+func (b *Board) work(all context.Context) {
 	for {
 		select {
-		case <-ctx.Done():
-			return
 		case j := <-b.jobs:
-			err := j.do(ctx)
-			if ctx.Err() != nil {
-				return
-			}
-			b.push()
-			if err != nil {
-				b.tell(j.failed, err)
+			b.run(all, j)
+		case <-b.ctx.Done():
+			for {
+				select {
+				case j := <-b.jobs:
+					b.run(all, j)
+				default:
+					return
+				}
 			}
 		}
+	}
+}
+
+func (b *Board) run(all context.Context, j job) {
+	err := j.do(all)
+	if all.Err() != nil {
+		return
+	}
+	if b.ctx.Err() == nil { // another may show the same project by now
+		b.push()
+	}
+	if err != nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.say(kit.Told{Title: j.failed, Body: kit.Shorten(err.Error(), 600), Kind: widget.ToastError})
 	}
 }
 
@@ -123,6 +139,9 @@ func (b *Board) poll(ctx context.Context) {
 			return
 		}
 		b.push()
+		if lost := b.flow.Undone(); lost != nil {
+			b.tell("The move didn't stick", lost)
+		}
 		wait = max(every, tooOften(err))
 	}
 }
@@ -292,18 +311,37 @@ func (w *world) People(ctx context.Context) ([]model.Person, error) {
 	return out, err
 }
 
-func (w *world) Change(ctx context.Context, c issues.Change) error {
-	ch := gitlab.IssueChange{AddLabels: c.AddLabels, RemoveLabels: c.RemoveLabels, Assignees: c.Assignees, Milestone: c.Milestone}
+func (w *world) Change(ctx context.Context, c issues.Change) (model.Issue, error) {
+	ch := gitlab.IssueChange{Title: c.Title, Description: c.Description, AddLabels: c.AddLabels, RemoveLabels: c.RemoveLabels, Assignees: c.Assignees, Milestone: c.Milestone}
 	switch {
 	case c.Close:
 		ch.Event = "close"
 	case c.Reopen:
 		ch.Event = "reopen"
 	}
-	if err := w.c.EditIssue(ctx, w.id, c.IID, ch); err != nil {
-		return err
+	is, err := w.c.EditIssue(ctx, w.id, c.IID, ch)
+	if err != nil {
+		return model.Issue{}, err
 	}
-	return w.c.Reorder(ctx, w.id, c.IID, c.Above, c.Below)
+	return issuesOf([]gitlab.Issue{is})[0], w.c.Reorder(ctx, w.id, c.IID, c.Above, c.Below)
+}
+
+func (w *world) One(ctx context.Context, iid int) (model.Issue, error) {
+	is, err := w.c.OneIssue(ctx, w.id, iid)
+	return issuesOf([]gitlab.Issue{is})[0], err
+}
+
+func (w *world) Add(ctx context.Context, f issues.Fields) (model.Issue, error) {
+	is, err := w.c.AddIssue(ctx, w.id, f.Title, f.Description, f.Labels, f.Assignees, f.Milestone)
+	return issuesOf([]gitlab.Issue{is})[0], err
+}
+
+func (w *world) Newest(ctx context.Context) (model.Issue, error) {
+	all, err := w.c.Issues(ctx, w.id, url.Values{"order_by": {"created_at"}, "sort": {"desc"}, "per_page": {"1"}}, 1)
+	if err != nil || len(all) == 0 {
+		return model.Issue{}, err
+	}
+	return issuesOf(all)[0], nil
 }
 
 func (w *world) AddList(ctx context.Context, board, label int) error {
@@ -312,4 +350,29 @@ func (w *world) AddList(ctx context.Context, board, label int) error {
 
 func (w *world) DropList(ctx context.Context, board, list int) error {
 	return w.c.DropList(ctx, w.id, board, list)
+}
+
+// Save does what the form of an issue asks.
+func Save(ctx context.Context, c *gitlab.Client, p model.Project, in issuesui.Save) issuesui.Saved {
+	out := issuesui.Saved{Project: in.Project, IID: in.IID}
+	w := &world{c: c, id: p.ID}
+	if in.IID == 0 {
+		is, err := issues.Create(ctx, w, in.Now)
+		switch out.Made = is.IID; {
+		case err != nil && is.IID != 0:
+			out.Partly = err.Error()
+		case err != nil:
+			out.Failed = kit.Shorten(err.Error(), 600)
+		}
+		return out
+	}
+	var changed *issues.ChangedError
+	err := issues.Save(ctx, w, in.IID, in.Was, in.Now)
+	if errors.As(err, &changed) {
+		out.Theirs = &changed.Description
+	}
+	if err != nil {
+		out.Failed = kit.Shorten(err.Error(), 600)
+	}
+	return out
 }

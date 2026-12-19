@@ -199,6 +199,12 @@ func newLane(sc *Screen, key string) *lane {
 	l.title.Face = widget.MediumFont
 	l.dot = widget.NewStatusDot(widget.Placeholder)
 	parts := []gunim.Node{l.dot, l.title, l.count}
+	if key != issues.Closed {
+		add := widget.NewIconButton(icon.Plus, "New issue in this list")
+		add.KeepFocus = true
+		add.OnClick = func(u *gunim.UI) gunim.Intent { l.sc.write(model.Issue{}, key, u); return nil }
+		parts = append(parts, add)
+	}
 	if key != issues.Open && key != issues.Closed {
 		hide := widget.NewIconButton(icon.EyeOff, "Hide this list")
 		if strings.HasPrefix(key, "l:") {
@@ -361,7 +367,10 @@ func (s *Screen) card(is model.Issue, lane string, drags bool) gunim.Node {
 		}
 		return nil
 	}
-	return d
+	items, acts := s.offer(is)
+	menu := widget.NewContextMenu(d, items)
+	menu.OnPick = func(i int, u *gunim.UI) gunim.Intent { return acts[i](u) }
+	return menu
 }
 
 // dragged is a card that may be dragged, which knows where it was taken hold of, for its picture to be held there, and

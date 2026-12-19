@@ -348,7 +348,8 @@ Fable and the effort Claude puts in; gunim's installer, with signed updates from
 label, or granska's own by assignee or by milestone. A drag between lanes changes the label, person or milestone in
 GitLab, a drag to *Closed* closes it, and a drag up or down changes GitLab's own order, which every board shares. A
 label's lane is a list on the GitLab board; the others are kept on this computer, since GitLab has them only on paid
-tiers. It asks again every 30 seconds, and waits as long as GitLab says when asked too often.
+tiers. Issues are created and edited in a form. What GitLab answers and shows afterwards is compared with what was
+asked for, as it leaves changes out without an error, and the user is told. It asks again every 30 seconds, and waits as long as GitLab says when asked too often.
 *Done when:* a card moved in granska is in the same place on GitLab's board, and on a colleague's granska.
 
 **10. The second wishes** (written). An icon. Lists open on a double click. The main window is a dock: the projects

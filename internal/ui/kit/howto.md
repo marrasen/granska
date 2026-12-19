@@ -64,7 +64,7 @@ For any other chat, select lines and press `y`. This copies the lines, their loc
 
 Create a *Fine-grained token* in GitLab. For the projects you review, it needs *Read* for Project, Merge request, Commit, Event and Work item, and *Code: Download*. For your user, it needs *User: Read* and *Event: Read*. That's enough for reading.
 
-To mark merge requests as reviewed, and to comment on issues, it also needs *Work item: Create, Update and Delete*. To comment and reply in merge requests, it needs *Merge request: Create*, and *Merge request: Update* to resolve threads. To approve, it needs *Merge request: Approve*. For issue boards, it needs *Label: Read* and *Member: Read*, and *Work item: Update* to move issues. It can't push or merge.
+To mark merge requests as reviewed, and to create, edit and comment on issues, it also needs *Work item: Create, Update and Delete*. To comment and reply in merge requests, it needs *Merge request: Create*, and *Merge request: Update* to resolve threads. To approve, it needs *Merge request: Approve*. For issue boards, it needs *Label: Read* and *Member: Read*, and *Work item: Update* to move issues. It can't push or merge.
 
 When you paste a token, granska shows which permissions are missing. When the token expires within two weeks, granska warns you, and *Create new token* opens GitLab's page with the same permissions already selected. Paste the new token in the settings (the gear at the top right).
 
@@ -74,6 +74,10 @@ You can change the token in the settings (the gear at the top right). It's store
 
 Double-click a project, or right-click it and choose *Open issues*. The issues are shown as a table, in the order of GitLab's
 boards, or press *b* to show them as a board. Double-click an issue, or press `Enter`, to read it and its comments in a tab of its own.
+
+*New issue* above the issues, or `n`, creates an issue. On a board, the + on a list creates it in that list. To edit an issue, right-click it and choose *Edit…*, press `e` on its row in the table, or click the pencil in its tab. `Ctrl+Enter` saves. If you close the form without saving, what you wrote is there when you open it again, until you quit granska.
+
+If a moved issue goes back, granska tells you what GitLab didn't save. GitLab ignores label, assignee and milestone changes from people who have the *Guest* role in the project.
 
 Write a comment at the bottom of the issue, and press `Ctrl+Enter` to send it. Markdown works, and `@` suggests people to mention. Point at a comment to reply to it or react to it, or to edit or delete it if it's yours. New comments from others show up within a minute. A comment that couldn't be sent stays, marked in red, until you send it again or delete it.
 

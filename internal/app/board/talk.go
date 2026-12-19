@@ -238,6 +238,10 @@ func (o *one) People(ctx context.Context) ([]model.Person, error) {
 	return (&world{c: o.l.Load().Client, id: o.p.ID}).People(ctx)
 }
 
+func (o *one) Milestones(ctx context.Context) ([]model.Milestone, error) {
+	return (&world{c: o.l.Load().Client, id: o.p.ID}).Milestones(ctx)
+}
+
 func (o *one) Add(ctx context.Context, thread, body string) (int, error) {
 	return o.l.Load().AddIssueNote(ctx, o.p.ID, o.iid, thread, body)
 }
