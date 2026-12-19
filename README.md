@@ -11,6 +11,8 @@ mark a merge request as reviewed by hand, also after it has merged. Built in Go 
   come after your mark, the merge request comes back, and *Since your review* shows only what is new.
 - **Projects in tabs.** Your projects, grouped as in GitLab. Double-click one for its merge requests, recent activity and
   issues, the issues as a table or a board. Drag a tab out for a window of its own. Each merge request opens in its own window.
+- **Look back in a calendar.** What you, someone else or everyone did in a project, a group or all projects, by day, week or
+  month.
 - **Go into the code from the diff.** Go to definition, usages, callers, implementations and hover, for Go, TypeScript,
   JavaScript and PHP. `Alt+Left` takes you back.
 - **Files in tabs.** Every file opens at the merge request's own commit, in gunim's dock: drag tabs, split panes. Inline or

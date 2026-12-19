@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -396,14 +397,17 @@ func (c *Client) Versions(ctx context.Context, project, iid int) ([]Version, err
 
 // Event is something that happened in a project.
 type Event struct {
-	Action string    `json:"action_name"`
-	At     time.Time `json:"created_at"`
-	Author User      `json:"author"`
-	Type   string    `json:"target_type"`
-	IID    int       `json:"target_iid"`
-	Title  string    `json:"target_title"`
-	Push   *struct {
+	ID      int       `json:"id"`
+	Project int       `json:"project_id"`
+	Action  string    `json:"action_name"`
+	At      time.Time `json:"created_at"`
+	Author  User      `json:"author"`
+	Type    string    `json:"target_type"`
+	IID     int       `json:"target_iid"`
+	Title   string    `json:"target_title"`
+	Push    *struct {
 		Ref     string `json:"ref"`
+		To      string `json:"commit_to"`
 		Commits int    `json:"commit_count"`
 		Title   string `json:"commit_title"`
 	} `json:"push_data"`
@@ -417,6 +421,22 @@ type Event struct {
 // ProjectEvents are the newest things that happened in a project.
 func (c *Client) ProjectEvents(ctx context.Context, project int) (all []Event, err error) {
 	return all, c.get(ctx, fmt.Sprintf("projects/%d/events", project), url.Values{"per_page": {"50"}}, &all)
+}
+
+// Happened is what happened in a project from one time to another, the newest first, and at most most of it. With project 0
+// it is what the user did in any, though GitLab may leave out what they did to merge requests there.
+func (c *Client) Happened(ctx context.Context, project int, from, to time.Time, most int) ([]Event, error) {
+	path := "events"
+	if project != 0 {
+		path = fmt.Sprintf("projects/%d/events", project)
+	}
+	// GitLab takes whole days, leaves the two named out, and counts them in a time zone of its own.
+	q := url.Values{"after": {from.AddDate(0, 0, -2).Format(time.DateOnly)}, "before": {to.AddDate(0, 0, 2).Format(time.DateOnly)}}
+	all, err := pages[Event](ctx, c, path, q, most)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(e Event) bool { return e.At.Before(from) || !e.At.Before(to) }), nil
 }
 
 // Check asks for one page of something below a merge request, such as versions, notes or discussions, and tells how

@@ -238,6 +238,13 @@ func (d *Desk) Set(st DeskState, u *gunim.UI) {
 		}
 	}
 	if u != nil {
+		for _, id := range d.layout.Shown(d.win) {
+			if what, _, _ := ParseTab(id); what == homeui.TabActivity {
+				if a, ok := d.pane(id).(*homeui.Activity); ok {
+					a.Ask(d, u)
+				}
+			}
+		}
 		u.Invalidate()
 	}
 }
@@ -283,7 +290,8 @@ func (d *Desk) pane(id string) gunim.Node {
 		r.Set(d.state, nil)
 		n = r
 	case homeui.TabActivity:
-		a := homeui.NewActivity(project)
+		a := homeui.NewActivity(project, d.state)
+		a.OpenIssue = func(project string, iid int, u *gunim.UI) { d.open(IssueTab(project, iid), u) }
 		a.Set(d.state, nil)
 		n = a
 	case homeui.TabIssues:
@@ -432,6 +440,11 @@ func RegisterDesk(w *gunim.Window, win int) {
 	})
 	gunim.RegisterPatch(w, name, (*Desk).offer)
 	gunim.RegisterPatch(w, name, (*Desk).tell)
+	gunim.RegisterPatch(w, name, func(d *Desk, h homeui.Happened, u *gunim.UI) {
+		if a, ok := d.panes[Tab(homeui.TabActivity, h.Tab)].(*homeui.Activity); ok {
+			a.Hear(h, u)
+		}
+	})
 	gunim.RegisterPatch(w, name, func(d *Desk, b Board, u *gunim.UI) {
 		d.boards[b.Project] = b.State
 		if s, ok := d.panes[Tab(homeui.TabIssues, b.Project)].(*issuesui.Screen); ok {

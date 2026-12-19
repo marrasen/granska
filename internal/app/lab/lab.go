@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,8 +30,9 @@ type Lab struct {
 	Server string
 	Token  string
 
-	mu sync.Mutex
-	id int // the user's, once asked for
+	mu    sync.Mutex
+	id    int            // the user's, once asked for
+	paths map[int]string // projects' by their numbers, once asked for
 }
 
 // TokenFile is where the token for a server is kept, in dir. One given for https is never sent where all can read it,
@@ -173,13 +175,55 @@ func (l *Lab) Same(ctx context.Context, p model.Project, iid int, a, b string) (
 
 // Events implements [home.Server].
 func (l *Lab) Events(ctx context.Context, p model.Project) ([]model.Event, error) {
-	all, err := l.ProjectEvents(ctx, p.ID)
+	me, err := l.MyID(ctx)
 	if err != nil {
 		return nil, err
 	}
+	all, err := l.ProjectEvents(ctx, p.ID)
+	return l.events(all, me, func(int) string { return p.Path }), err
+}
+
+// Happened implements [home.Server].
+func (l *Lab) Happened(ctx context.Context, p model.Project, from, to time.Time, most int) ([]model.Event, bool, error) {
+	me, err := l.MyID(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	all, err := l.Client.Happened(ctx, p.ID, from, to, most)
+	path := func(int) string { return p.Path }
+	if p.ID == 0 {
+		path = func(id int) string { return l.path(ctx, id) }
+	}
+	return l.events(all, me, path), len(all) >= most, err
+}
+
+// path is a project's, by its number, or "" if it can't be read.
+func (l *Lab) path(ctx context.Context, id int) string {
+	l.mu.Lock()
+	path, ok := l.paths[id]
+	l.mu.Unlock()
+	if ok {
+		return path
+	}
+	p, err := l.Project(ctx, strconv.Itoa(id))
+	if e := (*gitlab.Error)(nil); err != nil && !errors.As(err, &e) {
+		return "" // the network's fault, so ask again the next time
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.paths == nil {
+		l.paths = map[int]string{}
+	}
+	l.paths[id] = p.Path
+	return p.Path
+}
+
+// events are GitLab's as granska holds them, without those it has nothing to say of. path is a project's, by its number.
+func (l *Lab) events(all []gitlab.Event, me int, path func(int) string) []model.Event {
 	var out []model.Event
 	for _, e := range all {
-		m := model.Event{At: e.At, Who: e.Author.Name, What: e.Action, Project: p.Path}
+		m := model.Event{ID: e.ID, At: e.At, Who: e.Author.Name, Mine: e.Author.ID == me, What: e.Action, Title: e.Title}
+		kind := e.Type
 		switch {
 		case e.Push != nil:
 			switch {
@@ -189,31 +233,38 @@ func (l *Lab) Events(ctx context.Context, p model.Project) ([]model.Event, error
 				m.What = "pushed a commit to " + e.Push.Ref
 			case e.Push.Commits > 0:
 				m.What = fmt.Sprintf("pushed %d commits to %s", e.Push.Commits, e.Push.Ref)
+			case e.Push.Ref == "": // of many branches at once
+				m.What = "pushed several branches"
 			default:
 				m.What = "created branch " + e.Push.Ref
 			}
-			m.Title = e.Push.Title
+			m.Title, kind = e.Push.Title, "push"
 		case e.Note != nil:
-			if e.Note.Type != "MergeRequest" {
-				continue
-			}
 			if _, ours := mark.Parse(e.Note.Body); ours {
 				m.What = "reviewed"
 			} else {
 				m.What = "commented on"
 			}
-			m.IID, m.Title = e.Note.IID, e.Title
-		case strings.EqualFold(e.Type, "MergeRequest"):
-			m.IID, m.Title = e.IID, e.Title
+			m.IID, kind = e.Note.IID, e.Note.Type
+		default:
+			m.IID = e.IID
 			if m.What == "accepted" {
 				m.What = "merged"
 			}
+		}
+		switch strings.ToLower(kind) {
+		case "push", "mergerequest":
+		case "issue", "workitem":
+			m.Issue = true
 		default:
 			continue
 		}
+		if m.Project = path(e.Project); e.Push != nil && e.Push.To != "" && m.Project != "" {
+			m.Link = l.Server + "/" + m.Project + "/-/commit/" + e.Push.To
+		}
 		out = append(out, m)
 	}
-	return out, nil
+	return out
 }
 
 // Write implements [home.Server].

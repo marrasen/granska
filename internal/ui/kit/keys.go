@@ -49,6 +49,14 @@ var keys = []struct {
 		{"/", "Filter, or paste a merge request URL"},
 		KeySync,
 	}},
+	{"Recent activity in a calendar", List, []Key{
+		{"v", "Switch between list, day, week and month"},
+		{"Page Up", "Earlier: the previous day, week or month"},
+		{"Page Down", "Later"},
+		{"Home", "Today"},
+		{"Arrows", "Move between the blocks, once one is selected"},
+		{"Enter", "List what the selected block holds (or click it)"},
+	}},
 	{"Issues", List, []Key{
 		{"Enter", "Open the selected issue in a tab (or double-click it or its card)"},
 		{"/", "Filter issues"},

@@ -4,6 +4,14 @@ On the left are the projects you follow, in folders for their GitLab groups. The
 
 The tabs are tables. Click a column heading to sort by it. Right-click a row to open it in GitLab or copy its link. Tabs from several projects can be open at once: drag a tab to the edge of another to see them side by side, or out of the window to open it in a window of its own.
 
+# Recent activity
+
+*Recent activity* on the left shows what happened in all your projects. Right-click a group or a project to see only that one's. The list has the newest. Switch to *Day*, *Week* or *Month* to look back in a calendar, as far as GitLab remembers, and use the arrows or pick a date to go to another time.
+
+Choose whose activity to show: everyone's, your own, or one person's. *Me* in all projects also includes projects you don't follow, though GitLab may leave out merge requests there. With *Everyone*, each person has a colour. With one person, each project has.
+
+In a day or a week, what someone did in a project without a longer break is one block. In a month, it's one line per day. Click it to see each thing with its time, and click one to open the merge request, the issue or the commit. Click a day's heading or number to see that day.
+
 # Reviewing a merge request
 
 Double-click one in a table, or select it and press `Enter`. It opens in a window of its own, so you can have several open at once. The first time you open a merge request from a project, granska clones the project, which may take a while. After that, opening is quick.

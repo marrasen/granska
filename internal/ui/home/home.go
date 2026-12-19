@@ -36,9 +36,23 @@ type (
 		Project string
 		Until   time.Time
 	}
+	// Look asks what happened from one time to another, for the activity tab of a project. It is answered with [Happened].
+	Look struct {
+		Tab string
+		home.Scope
+		From, To time.Time
+	}
+	// Arrange keeps the layout of what happened for the next time.
+	Arrange struct{ Layout home.Layout }
 	// Settings asks for the start screen, for another server, token or folder.
 	Settings struct{}
 )
+
+// Happened answers [Look].
+type Happened struct {
+	Look
+	home.Past
+}
 
 // Choices answers [Choose].
 type Choices struct {

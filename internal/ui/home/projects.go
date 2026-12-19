@@ -26,7 +26,8 @@ const (
 // review in each. A double click on a project opens its tabs; a right click offers them one by one.
 type Projects struct {
 	*kit.Pane
-	// Open opens a project's tab, TabRequests, TabActivity or TabIssues, or with project "", the merge requests of all.
+	// Open opens a project's tab, TabRequests, TabActivity or TabIssues, or with project "" that of all. The activity may
+	// be a group's.
 	Open func(project, what string, u *gunim.UI)
 
 	tree   *widget.Tree
@@ -39,11 +40,12 @@ type Projects struct {
 	acts   []func(u *gunim.UI) gunim.Intent // the menu's
 }
 
-// The tree's keys: the row for all projects, a group, a project.
+// The tree's keys: the rows for all projects, a group, a project.
 const (
-	allKey   = "all"
-	groupOf  = "g:"
-	project1 = "p:"
+	allKey    = "all"
+	eventsKey = "events"
+	groupOf   = "g:"
+	project1  = "p:"
 )
 
 // NewProjects makes an empty list.
@@ -93,7 +95,7 @@ func (p *Projects) fill(u *gunim.UI) {
 		paths[i] = pr.Path
 	}
 	slices.SortFunc(paths, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	rows := []widget.Key{allKey}
+	rows := []widget.Key{allKey, eventsKey}
 	seen := map[string]bool{}
 	for _, full := range paths {
 		parts := strings.Split(full, "/")
@@ -129,6 +131,8 @@ func (p *Projects) item(k widget.Key) widget.TreeItem {
 	switch {
 	case s == allKey:
 		return widget.TreeItem{Text: "To review", Icon: icon.Inbox, Detail: n(allKey), Face: widget.MediumFont}
+	case s == eventsKey:
+		return widget.TreeItem{Text: "Recent activity", Icon: icon.History, Face: widget.MediumFont}
 	case strings.HasPrefix(s, groupOf):
 		g := strings.TrimPrefix(s, groupOf)
 		ic := icon.FolderOpen
@@ -151,6 +155,8 @@ func (p *Projects) activate(k widget.Key, u *gunim.UI) gunim.Intent {
 	switch {
 	case s == allKey:
 		p.open("", TabRequests, u)
+	case s == eventsKey:
+		p.open("", TabActivity, u)
 	case strings.HasPrefix(s, groupOf):
 		g := strings.TrimPrefix(s, groupOf)
 		p.shut[g] = !p.shut[g]
@@ -184,6 +190,10 @@ func (p *Projects) offer(k widget.Key) bool {
 	switch {
 	case s == allKey:
 		add(widget.MenuItem{Label: "Open", Icon: icon.Inbox}, opens("", TabRequests))
+	case s == eventsKey:
+		add(widget.MenuItem{Label: "Open", Icon: icon.History}, opens("", TabActivity))
+	case strings.HasPrefix(s, groupOf):
+		add(widget.MenuItem{Label: "Open recent activity", Icon: icon.History}, opens(strings.TrimPrefix(s, groupOf), TabActivity))
 	case strings.HasPrefix(s, project1):
 		full := strings.TrimPrefix(s, project1)
 		add(widget.MenuItem{Label: "Open merge requests", Icon: icon.GitPullRequest}, opens(full, TabRequests))

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/calendar"
 	"github.com/marrasen/gunim/driver"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/theme"
@@ -75,7 +76,8 @@ type app struct {
 	desks   map[int]*deskWindow     // those, by their number in the layout; the main window is 0 and isn't here
 	boards  map[string]*board.Board // the issues of the projects whose tabs show them
 	threads map[string]issuesui.Thread
-	clients clients // of the windows with a desk, for the boards
+	looks   map[string]context.CancelFunc // ends finding what happened, by the activity tab that asked
+	clients clients                       // of the windows with a desk, for the boards
 
 	host    *change.Host
 	windows map[string]*change.Window // by the topic of their change
@@ -89,7 +91,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	a := &app{desk: keptDesk(store.Store{Dir: filepath.Join(dir, "granska")}), store: store.Store{Dir: filepath.Join(dir, "granska")}, later: make(chan func(), 16), stop: func() {}, o: o, windows: map[string]*change.Window{},
-		desks: map[int]*deskWindow{}, boards: map[string]*board.Board{}, threads: map[string]issuesui.Thread{}}
+		desks: map[int]*deskWindow{}, boards: map[string]*board.Board{}, threads: map[string]issuesui.Thread{}, looks: map[string]context.CancelFunc{}}
 	if a.settings, err = a.store.Settings(); err != nil {
 		return fmt.Errorf("reading the settings: %w", err)
 	}
@@ -120,7 +122,7 @@ func look(g *gunim.App) theme.Theme {
 	if err != nil {
 		return widget.Dark()
 	}
-	base := widget.Light().With(codeview.Light...).With(dock.Light...)
+	base := widget.Light().With(codeview.Light...).With(dock.Light...).With(calendar.Light...)
 	if l.Dark {
 		base = widget.Dark()
 	}

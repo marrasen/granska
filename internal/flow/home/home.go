@@ -43,7 +43,11 @@ type Server interface {
 	Mark(ctx context.Context, p model.Project, iid int) (*Noted, error)
 	// Same reports whether two heads of a merge request make the same change to their bases.
 	Same(ctx context.Context, p model.Project, iid int, a, b string) (bool, error)
+	// Events are the newest things that happened in a project. Happened are those from one time to another, at most most of
+	// them, and whether there were more; with the zero project it is what the user did in any, perhaps without what they
+	// did to merge requests.
 	Events(ctx context.Context, p model.Project) ([]model.Event, error)
+	Happened(ctx context.Context, p model.Project, from, to time.Time, most int) ([]model.Event, bool, error)
 
 	// Write writes the mark: in the comment note, or a new one if that is 0. It returns the comment's number.
 	Write(ctx context.Context, p model.Project, iid, note int, m mark.Mark) (int, error)
@@ -115,6 +119,7 @@ type kept struct {
 	Items    []Item        `json:"items"`
 	Left     []Left        `json:"left"`
 	Events   []model.Event `json:"events"`
+	Layout   Layout        `json:"layout,omitempty"`
 }
 
 // View is what the screen shows. It isn't changed once made.
@@ -124,6 +129,7 @@ type View struct {
 	Items    []Item // the one that something happened to last first
 	Left     []Left // the one read last first
 	Events   []model.Event
+	Layout   Layout    // of what happened, as the user chose it last
 	Synced   time.Time // when the server was last asked, or zero
 	Syncing  bool
 }
@@ -141,6 +147,7 @@ type Flow struct {
 	running bool
 	marked  map[place]bool // marked, or the mark taken back, since the server was last begun to be asked
 	aside   map[place]Item // those not in the list whose marks are known all the same
+	past    map[month]*stretch
 }
 
 // place is a merge request's, among all of a server's.
@@ -151,7 +158,7 @@ type place struct {
 
 // New reads what is known about a server's merge requests. now tells the time.
 func New(server string, from Server, keep Keeper, now func() time.Time) (*Flow, error) {
-	f := &Flow{server: server, from: from, keep: keep, now: now, marked: map[place]bool{}, aside: map[place]Item{}}
+	f := &Flow{server: server, from: from, keep: keep, now: now, marked: map[place]bool{}, aside: map[place]Item{}, past: map[month]*stretch{}}
 	if err := keep.Home(server, &f.kept); err != nil {
 		return nil, fmt.Errorf("reading the merge request list: %w", err)
 	}
@@ -163,7 +170,7 @@ func (f *Flow) View() View {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	v := View{Server: f.server, Projects: slices.Clone(f.kept.Projects), Items: slices.Clone(f.kept.Items), Left: slices.Clone(f.kept.Left),
-		Events: slices.Clone(f.kept.Events), Synced: f.synced, Syncing: f.running}
+		Events: slices.Clone(f.kept.Events), Layout: f.kept.Layout, Synced: f.synced, Syncing: f.running}
 	return v
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,9 +20,11 @@ type gitlab struct {
 	marks   map[int]*Noted
 	reacted []int
 	same    bool
-	during  func() // what happens while the marks are read
-	fail    error  // of everything that reads
-	refuse  error  // of reactions
+	during  func()                // what happens while the marks are read
+	fail    error                 // of everything that reads
+	refuse  error                 // of reactions
+	events  map[int][]model.Event // by project, and with 0 the user's own in any
+	asked   atomic.Int32          // times for events
 }
 
 func (g *gitlab) list(keep func(model.MR) bool) (out []Found, err error) {
@@ -56,6 +59,15 @@ func (g *gitlab) Same(context.Context, model.Project, int, string, string) (bool
 	return g.same, g.fail
 }
 func (g *gitlab) Events(context.Context, model.Project) ([]model.Event, error) { return nil, g.fail }
+func (g *gitlab) Happened(_ context.Context, p model.Project, from, to time.Time, _ int) (out []model.Event, _ bool, _ error) {
+	g.asked.Add(1)
+	for _, e := range g.events[p.ID] {
+		if !e.At.Before(from) && e.At.Before(to) {
+			out = append(out, e)
+		}
+	}
+	return out, false, g.fail
+}
 func (g *gitlab) Write(_ context.Context, _ model.Project, iid, note int, m mark.Mark) (int, error) {
 	if note == 0 {
 		note = 100 + iid

@@ -94,9 +94,13 @@ type Event struct {
 	At      time.Time
 	Who     string
 	What    string // such as "merged"
-	Project string
-	IID     int // of the merge request it is about, or 0
+	Project string // or nothing, for one of the user's own whose project can't be read
+	IID     int    // of the merge request it is about, or 0
 	Title   string
+	Issue   bool   // it is about an issue, and IID is that one's
+	Mine    bool   // the user did it
+	ID      int    // the server's, or 0
+	Link    string // where to read of it, for one about neither, or nothing
 }
 
 // Reply is a bit of what an assistant answers.

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"sync"
@@ -226,6 +227,25 @@ func (a *app) thread(project string, iid int) {
 	}()
 }
 
+// look finds what happened, for an activity tab. What the tab asked for before is given up.
+func (a *app) look(in homeui.Look) {
+	h := a.home
+	if h == nil {
+		return
+	}
+	if stop := a.looks[in.Tab]; stop != nil {
+		stop()
+	}
+	ctx, stop := context.WithCancel(a.ctx)
+	a.looks[in.Tab] = stop
+	go func() {
+		defer stop()
+		if p := h.Past(ctx, in.Scope, in.From, in.To); ctx.Err() == nil {
+			a.clients.patch(homeui.Happened{Look: in, Past: p})
+		}
+	}()
+}
+
 // dropTabs closes the tabs of a project no longer followed.
 func (a *app) dropTabs(path string) {
 	for _, id := range a.desk.Items() {
@@ -254,6 +274,12 @@ func (a *app) hearDesk(in gunim.Intent) bool {
 		}
 		a.desk = next
 		a.arranged()
+	case homeui.Look:
+		a.look(in)
+	case homeui.Arrange:
+		if a.home != nil {
+			a.unkept("the layout", a.home.Arrange(in.Layout))
+		}
 	case issuesui.Read:
 		a.thread(in.Project, in.IID)
 	case issuesui.Sync:
