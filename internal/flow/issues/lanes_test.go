@@ -88,4 +88,10 @@ func TestMove(t *testing.T) {
 	if lanes[0].Key != Open || !slices.ContainsFunc(lanes[0].Issues, func(is model.Issue) bool { return is.IID == 4 }) {
 		t.Errorf("a hidden lane's issue isn't in Open: %+v", lanes[0])
 	}
+	// A task stands in its issue, not on the board.
+	for _, l := range lay(nil, []model.Issue{{IID: 1}, {IID: 2, Task: true}}, []model.Issue{{IID: 3, Task: true}}, nil) {
+		if slices.ContainsFunc(l.Issues, func(is model.Issue) bool { return is.Task }) {
+			t.Errorf("%s has a task", l.Key)
+		}
+	}
 }

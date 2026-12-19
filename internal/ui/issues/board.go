@@ -2,6 +2,7 @@ package issues
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ type strip struct {
 	wide  float32      // all the lanes, at the last layout
 	box   geom.Size
 	lanes map[string]*lane
+	stay  string // the lane to keep in sight as the strip gets narrower, until the user scrolls
 }
 
 func newStrip() *strip {
@@ -92,8 +94,16 @@ func (s *strip) Layout(c gunim.Constraints, _ gunim.Frame, kids gunim.Children) 
 		x += laneWide
 	}
 	s.wide = x
-	if v := s.clamp(s.at.Value()); v != s.at.Value() {
+	v := s.at.Value()
+	if i := slices.IndexFunc(s.kids, func(k gunim.Node) bool { return k == gunim.Node(s.lanes[s.stay]) }); s.stay != "" && i >= 0 {
+		left := float32(i) * (laneWide + gap)
+		v = min(max(v, left+laneWide-c.Max.W), left)
+	}
+	if v = s.clamp(v); v != s.at.Value() {
 		s.at.Jump(v)
+		for i := range kids.Len() {
+			kids.At(i).Place(geom.Pt(float32(i)*(laneWide+gap)-v, 0))
+		}
 	}
 	return c.Max
 }
@@ -119,6 +129,7 @@ func (s *strip) ScrollBarTo(axis widget.Axis, to float32, m anim.Motion, u *guni
 	if axis != widget.Horizontal {
 		return
 	}
+	s.stay = ""
 	if to = s.clamp(to); m == nil {
 		s.at.Jump(to)
 	} else {
@@ -141,6 +152,7 @@ func (s *strip) Handle(e input.Event, u *gunim.UI) bool {
 		d = w.Delta.Y
 	}
 	if to := s.clamp(s.at.Target() - d); d != 0 && to != s.at.Target() {
+		s.stay = ""
 		s.at.Jump(to)
 		u.Invalidate()
 		return true
@@ -159,6 +171,7 @@ func (s *strip) EdgeScroll(p geom.Point, dt time.Duration, u *gunim.UI) geom.Poi
 	if to == from {
 		return geom.Point{}
 	}
+	s.stay = ""
 	s.at.Jump(to)
 	u.Invalidate()
 	return geom.Pt(from-to, 0)
@@ -324,7 +337,8 @@ func (l *lane) drop(d input.Drop, u *gunim.UI) gunim.Intent {
 	return l.sc.moved(c, l.key, index)
 }
 
-// card shows an issue. A double click opens it, and a drag moves it.
+// card shows an issue. A double click opens it beside the board, as does a click while another is open there, and a drag
+// moves it.
 func (s *Screen) card(is model.Issue, lane string, drags bool) gunim.Node {
 	title := widget.NewLabel(is.Title)
 	title.MaxLines = 3
@@ -353,24 +367,47 @@ func (s *Screen) card(is model.Issue, lane string, drags bool) gunim.Node {
 	parts = append(parts, row)
 	col := widget.Column(parts...)
 	col.Cross, col.Gap = widget.CrossStretch, theme.Fixed[float32](8)
-	card := widget.NewCard(col)
+	card := &marking{Card: widget.NewCard(col), s: s, iid: is.IID}
 	if !drags {
 		return card
+	}
+	aside := func(u *gunim.UI) {
+		s.strip.stay = lane
+		s.openAside(is, u)
 	}
 	d := &dragged{Draggable: widget.NewDraggable(card, carried{is.IID, lane})}
 	d.Ghost = func() gunim.Node {
 		return widget.NewDragGhost(widget.NewSized(s.card(is, lane, false), laneWide-16, 0), d.press)
 	}
 	d.OnClick = func(u *gunim.UI) gunim.Intent {
-		if d.clicks >= 2 {
-			s.open(is, u)
+		if d.clicks >= 2 || s.marked != 0 && s.marked != is.IID {
+			aside(u)
 		}
 		return nil
 	}
 	items, acts := s.offer(is)
+	items = slices.Insert(items, 1, widget.MenuItem{Label: "Open in new tab", Icon: icon.SquarePlus})
+	acts = slices.Insert(acts, 1, acts[0])
+	acts[0] = func(u *gunim.UI) gunim.Intent { aside(u); return nil }
 	menu := widget.NewContextMenu(d, items)
 	menu.OnPick = func(i int, u *gunim.UI) gunim.Intent { return acts[i](u) }
 	return menu
+}
+
+// marking is a card with a line round it while its issue is open beside the board.
+type marking struct {
+	*widget.Card
+	s   *Screen
+	iid int
+}
+
+// Paint implements [gunim.Node].
+func (m *marking) Paint(p *paint.Painter, f gunim.Frame, box geom.Size, kids gunim.Children) {
+	m.Edge, m.EdgeWidth = widget.CardEdge, widget.CardEdgeWidth
+	if m.s.marked == m.iid {
+		m.Edge, m.EdgeWidth = kit.Blue, theme.Fixed[float32](2)
+	}
+	m.Card.Paint(p, f, box, kids)
 }
 
 // dragged is a card that may be dragged, which knows where it was taken hold of, for its picture to be held there, and

@@ -58,7 +58,8 @@ var keys = []struct {
 		{"Enter", "List what the selected block holds (or click it)"},
 	}},
 	{"Issues", List, []Key{
-		{"Enter", "Open the selected issue in a tab (or double-click it or its card)"},
+		{"Enter", "Open the selected issue in a tab (or double-click it)"},
+		{"Double-click a card", "Open the issue beside the board"},
 		{"n", "Create an issue"},
 		{"e", "Edit the selected issue (or right-click it or its card)"},
 		{"/", "Filter issues"},

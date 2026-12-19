@@ -85,11 +85,13 @@ type DeskState struct {
 
 // What the desk asks of the application, besides what its tabs and the dock ask.
 type (
-	// OpenTab opens a tab, or brings it to the front, in window Win, by the tab Near, which the keys were in last.
+	// OpenTab opens a tab, or brings it to the front, in window Win, by the tab Near, which the keys were in last. With
+	// Aside it opens in a split to the right of Near, in place of the one that was opened there before.
 	OpenTab struct {
-		ID   string
-		Win  int
-		Near string
+		ID    string
+		Win   int
+		Near  string
+		Aside bool
 	}
 	// Board is a project's issues as they are now, for its tab.
 	Board struct {
@@ -111,6 +113,7 @@ type Desk struct {
 	boards  map[string]issuesui.State
 	threads map[string]issuesui.Thread
 	seen    map[string]model.Issue // the issues that tabs were opened for, by their tabs
+	from    map[string]string      // the tabs that tabs were opened from
 
 	forms    issuesui.Forms
 	projects *homeui.Projects
@@ -132,7 +135,7 @@ type filtering interface{ FocusFilter(u *gunim.UI) }
 // NewDesk makes the desk of window win, 0 being the main window.
 func NewDesk(win int, st DeskState) *Desk {
 	d := &Desk{win: win, dock: dock.NewDock(win), panes: map[string]gunim.Node{}, boards: map[string]issuesui.State{}, threads: map[string]issuesui.Thread{},
-		seen: map[string]model.Issue{}, projects: homeui.NewProjects(), status: widget.NewLabel(""), asking: kit.NewDoing(false), failed: widget.NewLabel(""),
+		seen: map[string]model.Issue{}, from: map[string]string{}, projects: homeui.NewProjects(), status: widget.NewLabel(""), asking: kit.NewDoing(false), failed: widget.NewLabel(""),
 		toasts: widget.NewToasts(), choices: widget.NewPalette()}
 	d.forms.On, d.forms.Tell = d, d.tell
 	d.status.Color, d.status.MaxLines = widget.Placeholder, 1
@@ -207,8 +210,9 @@ func (d *Desk) Set(st DeskState, u *gunim.UI) {
 			d.focus(d.want, u)
 			d.want = ""
 		} else if u != nil && pane != nil && !mine[on] {
-			d.back(pane.ID, u)
+			d.back(pane.ID, d.from[on], u)
 		}
+		d.mark(u)
 	}
 	h := st.Home
 	switch {
@@ -257,6 +261,11 @@ func (d *Desk) Set(st DeskState, u *gunim.UI) {
 
 // open opens a tab, or brings it to the front.
 func (d *Desk) open(id string, u *gunim.UI) {
+	d.ask(OpenTab{ID: id, Win: d.win, Near: d.dock.Active()}, u)
+}
+
+func (d *Desk) ask(in OpenTab, u *gunim.UI) {
+	id := in.ID
 	d.want = id
 	if d.layout.Node(id) != nil {
 		if w, ok := d.layout.Where(id); ok && w == d.win {
@@ -264,24 +273,71 @@ func (d *Desk) open(id string, u *gunim.UI) {
 			d.want = ""
 		}
 	}
-	u.Send(d, OpenTab{ID: id, Win: d.win, Near: d.dock.Active()})
+	if d.layout.Node(id) == nil {
+		d.from[id] = in.Near
+	}
+	u.Send(d, in)
 }
 
-// back puts the keys in the tab now in front of a pane, where the one they were in has gone, or else in another pane than
-// the projects if there is one.
-func (d *Desk) back(pane string, u *gunim.UI) {
-	to := ""
-	for _, id := range d.dock.Shown() {
-		if d.layout.GroupOf(id).ID == pane {
-			to = id
-			break
-		}
-		if to == "" || to == ProjectsTab {
-			to = id
+// openAside opens an issue beside tab by, as a board's, or brings it to the front.
+func (d *Desk) openAside(id, by string, u *gunim.UI) {
+	d.ask(OpenTab{ID: id, Win: d.win, Near: by, Aside: true}, u)
+}
+
+// openIssue opens an issue from tab by, in its place if that is beside a board.
+func (d *Desk) openIssue(project string, is model.Issue, by string, u *gunim.UI) {
+	id := IssueTab(project, is.IID)
+	if is.Title != "" {
+		d.seen[id] = is
+	}
+	if board := Tab(homeui.TabIssues, project); by != board {
+		if g := Aside(&d.layout, board); g != nil && g == d.layout.GroupOf(by) {
+			d.openAside(id, board, u)
+			return
 		}
 	}
-	if to != "" {
-		d.focus(to, u)
+	d.open(id, u)
+}
+
+// mark has the boards show which issue is open beside them.
+func (d *Desk) mark(u *gunim.UI) {
+	for id, n := range d.panes {
+		if s, ok := n.(*issuesui.Screen); ok {
+			s.Mark(d.beside(id), u)
+		}
+	}
+}
+
+// beside is the number of the issue that shows beside a board's tab, or 0.
+func (d *Desk) beside(id string) int {
+	g := Aside(&d.layout, id)
+	if g == nil {
+		return 0
+	}
+	_, mine, _ := ParseTab(id)
+	if _, project, iid := ParseTab(g.Front); project == mine {
+		return iid
+	}
+	return 0
+}
+
+// back puts the keys in the tab now in front of a pane, where the one they were in has gone, or else in the tab it was
+// opened from, or in another pane than the projects if there is one.
+func (d *Desk) back(pane, from string, u *gunim.UI) {
+	shown := d.dock.Shown()
+	rank := func(id string) int {
+		switch {
+		case d.layout.GroupOf(id).ID == pane:
+			return 0
+		case id == from:
+			return 1
+		case id != ProjectsTab:
+			return 2
+		}
+		return 3
+	}
+	if len(shown) > 0 {
+		d.focus(slices.MinFunc(shown, func(a, b string) int { return rank(a) - rank(b) }), u)
 	}
 }
 
@@ -326,10 +382,12 @@ func (d *Desk) pane(id string) gunim.Node {
 		}
 		s := issuesui.New(project, st)
 		s.Forms = &d.forms
-		s.Open = func(is model.Issue, u *gunim.UI) {
+		s.Open = func(is model.Issue, u *gunim.UI) { d.openIssue(project, is, id, u) }
+		s.OpenAside = func(is model.Issue, u *gunim.UI) {
 			d.seen[IssueTab(project, is.IID)] = is
-			d.open(IssueTab(project, is.IID), u)
+			d.openAside(IssueTab(project, is.IID), id, u)
 		}
+		s.Mark(d.beside(id), nil)
 		n = s
 	case issueTab:
 		is, ok := d.seen[id]
@@ -338,6 +396,7 @@ func (d *Desk) pane(id string) gunim.Node {
 		}
 		v := issuesui.NewDetail(project, is)
 		v.Tell, v.Forms = d.tell, &d.forms
+		v.Open = func(is model.Issue, u *gunim.UI) { d.openIssue(project, is, id, u) }
 		if t, ok := d.threads[id]; ok {
 			v.Set(t, nil)
 		}

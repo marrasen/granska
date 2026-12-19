@@ -16,6 +16,7 @@ import (
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/icon"
 	"github.com/marrasen/gunim/input"
+	"github.com/marrasen/gunim/paint"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
 )
@@ -58,6 +59,8 @@ type Screen struct {
 	*kit.Pane
 	// Open opens an issue in a tab of its own.
 	Open func(is model.Issue, u *gunim.UI)
+	// OpenAside opens one beside the board.
+	OpenAside func(is model.Issue, u *gunim.UI)
 	// Forms is where issues are written.
 	Forms *Forms
 
@@ -65,6 +68,7 @@ type Screen struct {
 	state   State
 	colour  map[string]string // of the labels, by name
 	shut    bool              // the closed ones, in the list
+	marked  int               // the issue open beside the board, or 0
 
 	filter  *widget.TextField
 	mode    *widget.Segmented
@@ -195,16 +199,49 @@ func New(project string, st State) *Screen {
 	create := widget.NewButton("New issue")
 	create.Icon, create.KeepFocus, create.Tooltip = icon.CirclePlus, true, "New issue (n)"
 	create.OnClick = func(u *gunim.UI) gunim.Intent { s.write(model.Issue{}, issues.Open, u); return nil }
-	filters := widget.Row(s.filter, s.mode, s.onBoard, create, s.status, s.asking, button(icon.RefreshCw, kit.KeySync.Tip(), func(*gunim.UI) gunim.Intent { return Sync{s.project} }))
-	filters.Grow(s.filter, 1)
-	filters.Cross = widget.CrossCenter
-	top := widget.Column(gap(filters, 10), s.failing)
+	what := gap(widget.Row(s.filter, s.mode, s.onBoard), 10)
+	what.Grow(s.filter, 1)
+	what.Cross = widget.CrossCenter
+	space := widget.NewSpacer()
+	tools := gap(widget.Row(create, space, s.status, s.asking, button(icon.RefreshCw, kit.KeySync.Tip(), func(*gunim.UI) gunim.Intent { return Sync{s.project} })), 10)
+	tools.Grow(space, 1)
+	tools.Cross = widget.CrossCenter
+	top := widget.Column(&bars{what, tools}, s.failing)
 	top.Cross = widget.CrossStretch
 	bar := widget.NewBox(gap(top, 6))
 	bar.Padding = theme.Fixed(geom.Insets{Left: 10, Right: 10, Top: 8, Bottom: 8})
 	s.Pane = kit.NewPane(s.pages, bar, s.keys)
 	s.Set(st, nil)
 	return s
+}
+
+// bars are the two halves of the bar over the issues, side by side, or one over the other where there is little room, as
+// with an issue beside the board.
+type bars struct{ left, right gunim.Node }
+
+// Children implements [gunim.Composite].
+func (b *bars) Children() []gunim.Node { return []gunim.Node{b.left, b.right} }
+
+// Layout implements [gunim.Node].
+func (b *bars) Layout(c gunim.Constraints, _ gunim.Frame, kids gunim.Children) geom.Size {
+	const gap, tools, least = 10, 400, 840
+	w := c.Max.W
+	row := func(i int, x, y, w float32) float32 {
+		h := kids.At(i).Layout(gunim.Constraints{Min: geom.Sz(w, 0), Max: geom.Sz(w, c.Max.H)}).H
+		kids.At(i).Place(geom.Pt(x, y))
+		return h
+	}
+	if w >= least {
+		return geom.Sz(w, max(row(0, 0, 0, w-tools-gap), row(1, w-tools, 0, tools)))
+	}
+	h := row(0, 0, 0, w) + 6
+	return geom.Sz(w, h+row(1, 0, h, w))
+}
+
+// Paint implements [gunim.Node].
+func (b *bars) Paint(p *paint.Painter, _ gunim.Frame, _ geom.Size, kids gunim.Children) {
+	kids.At(0).Paint(p)
+	kids.At(1).Paint(p)
 }
 
 // Project is the project whose issues show.
@@ -387,6 +424,9 @@ func (s *Screen) row(i int) (widget.GridRow, bool) {
 	}
 	cells := make([][]widget.GridSpan, colUpdated+1)
 	ic, ink := icon.CircleDot, kit.Green
+	if is.Task {
+		ic = icon.Square
+	}
 	if is.State == "closed" {
 		ic, ink = icon.CircleCheck, kit.Violet
 	}
@@ -426,6 +466,22 @@ func (s *Screen) activate(i int, u *gunim.UI) gunim.Intent {
 func (s *Screen) open(is model.Issue, u *gunim.UI) {
 	if s.Open != nil {
 		s.Open(is, u)
+	}
+}
+
+func (s *Screen) openAside(is model.Issue, u *gunim.UI) {
+	if s.OpenAside != nil {
+		s.OpenAside(is, u)
+	}
+}
+
+// Mark marks the issue that is open beside the board, or none for 0.
+func (s *Screen) Mark(iid int, u *gunim.UI) {
+	if iid != s.marked {
+		s.marked = iid
+		if u.Holds(s) {
+			u.Invalidate()
+		}
 	}
 }
 

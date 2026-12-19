@@ -118,3 +118,25 @@ func TestMoveIssue(t *testing.T) {
 		t.Errorf("sent\n%s\n%v", strings.Join(sent, "\n"), err)
 	}
 }
+
+// The hierarchy comes in pages, and has null for what the user may not see.
+func TestFamily(t *testing.T) {
+	page := func(more, kids string) string {
+		return `{"data":{"project":{"workItems":{"nodes":[{"widgets":[{"parent":{"iid":"9","title":"All","state":"OPEN","reference":"g/other#9","webUrl":"u"},` +
+			`"children":{"pageInfo":{"hasNextPage":` + more + `,"endCursor":"c"},"nodes":[` + kids + `]}}]}]}}}}`
+	}
+	c, _ := New("https://gitlab.example.com", "", answers(func(r *http.Request) (int, string, http.Header) {
+		if b, _ := io.ReadAll(r.Body); strings.Contains(string(b), `"after":"c"`) {
+			return 200, page("false", `{"iid":"3","state":"CLOSED"}`), nil
+		}
+		return 200, page("true", `{"iid":"2","state":"OPEN"},null`), nil
+	}))
+	parent, kids, err := c.Family(t.Context(), "g/p", 1)
+	if err != nil || parent == nil || parent.Reference != "g/other#9" || len(kids) != 2 || kids[0].IID != "2" || kids[1].State != "CLOSED" {
+		t.Errorf("%+v, %+v, %v", parent, kids, err)
+	}
+	c, _ = New("https://gitlab.example.com", "", answers(func(*http.Request) (int, string, http.Header) { return 200, `{"data":{"project":null}}`, nil }))
+	if _, _, err := c.Family(t.Context(), "g/p", 1); err == nil {
+		t.Error("no permission looks like no child items")
+	}
+}

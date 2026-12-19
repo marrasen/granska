@@ -3,6 +3,10 @@ package board
 import (
 	"context"
 	"errors"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -222,6 +226,46 @@ func reactions(all []gitlab.Reaction) (out []model.Reaction) {
 		out[i].Who = append(out[i].Who, person(r.User))
 	}
 	return out
+}
+
+func (o *one) Family(ctx context.Context) (model.Family, error) {
+	parent, kids, err := o.l.Load().Family(ctx, o.p.Path, o.iid)
+	if err != nil {
+		return model.Family{}, err
+	}
+	var f model.Family
+	here := url.Values{"per_page": {"100"}}
+	relative := func(r gitlab.Relative) model.Relative {
+		out := model.Relative{Issue: model.Issue{Title: r.Title, State: "opened", URL: r.URL}}
+		if r.State == "CLOSED" {
+			out.State = "closed"
+		}
+		out.IID, _ = strconv.Atoi(r.IID)
+		if r.Reference != o.p.Path+"#"+r.IID {
+			out.Elsewhere = r.Reference
+		}
+		return out
+	}
+	if parent != nil {
+		p := relative(*parent)
+		f.Parent = &p
+	}
+	for _, k := range kids {
+		r := relative(k)
+		if f.Kids = append(f.Kids, r); r.Elsewhere == "" {
+			here.Add("iids[]", k.IID)
+		}
+	}
+	if len(here["iids[]"]) > 0 { // for who has them, and their labels. Without it there is still what they are
+		all, _ := o.l.Load().Issues(ctx, o.p.ID, here, len(f.Kids))
+		for _, is := range issuesOf(all) {
+			if i := slices.IndexFunc(f.Kids, func(k model.Relative) bool { return k.Elsewhere == "" && k.IID == is.IID }); i >= 0 {
+				f.Kids[i].Issue = is
+			}
+		}
+	}
+	slices.SortStableFunc(f.Kids, func(a, b model.Relative) int { return strings.Compare(b.State, a.State) }) // the open ones first, as in GitLab
+	return f, nil
 }
 
 // Labels are the colours of the project's labels, by their names.

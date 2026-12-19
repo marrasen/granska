@@ -238,7 +238,7 @@ func issuesOf(all []gitlab.Issue) []model.Issue {
 	out := make([]model.Issue, len(all))
 	for i, is := range all {
 		o := model.Issue{ID: is.ID, IID: is.IID, Title: is.Title, State: is.State, Labels: is.Labels, Milestone: stone(is.Milestone),
-			Author: is.Author.Name, URL: is.URL, Description: is.Description, Updated: is.Updated}
+			Author: is.Author.Name, URL: is.URL, Description: is.Description, Updated: is.Updated, Task: is.Type == "task"}
 		for _, p := range is.Assignees {
 			o.Assignees = append(o.Assignees, person(p))
 		}

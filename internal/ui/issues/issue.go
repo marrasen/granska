@@ -49,6 +49,8 @@ type Detail struct {
 	Tell func(t kit.Told, u *gunim.UI)
 	// Forms is where issues are written.
 	Forms *Forms
+	// Open opens the issue's parent or a child item.
+	Open func(is model.Issue, u *gunim.UI)
 
 	project string
 	thread  Thread
@@ -59,6 +61,7 @@ type Detail struct {
 	state   *widget.Badge
 	about   *row
 	labels  *row
+	family  *family
 	asking  *kit.Doing
 	failed  *widget.Label
 	failing *widget.Fold
@@ -92,7 +95,16 @@ func NewDetail(project string, is model.Issue) *Detail {
 	line := gap(widget.Row(d.state, d.about), 8)
 	line.Cross = widget.CrossCenter
 	line.Grow(d.about, 1)
-	col := gap(widget.Column(head, line, d.labels, d.failing), 8)
+	d.family = newFamily(func(r model.Relative, u *gunim.UI) gunim.Intent {
+		if r.Elsewhere != "" {
+			return kit.Link{URL: r.URL, Sure: true}
+		}
+		if d.Open != nil {
+			d.Open(r.Issue, u)
+		}
+		return nil
+	})
+	col := gap(widget.Column(d.family.up, head, line, d.labels, d.failing, d.family), 8)
 	col.Cross, col.PartGaps = widget.CrossStretch, true
 	top := widget.NewBox(col)
 	top.Padding = theme.Fixed(geom.Insets{Left: 18, Right: 12, Top: 12, Bottom: 10})
@@ -320,6 +332,7 @@ func (d *Detail) show(u *gunim.UI) {
 		chips = append(chips, kit.Tag(name, d.thread.Colours[name]))
 	}
 	d.labels.set(chips, u)
+	d.family.set(d.thread.Family, d.thread.Colours, u)
 }
 
 // row lays nodes one after another, over as many lines as they take, and they may change. With none it takes no room.

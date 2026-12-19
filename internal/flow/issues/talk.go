@@ -17,6 +17,8 @@ import (
 type Server interface {
 	// Read is the issue as it is now, and what is said about it, the oldest first, with the description before it.
 	Read(ctx context.Context) (model.Issue, []model.Comment, error)
+	// Family is the issue's parent and child items.
+	Family(ctx context.Context) (model.Family, error)
 	// People are those who may be mentioned, and Labels the colours of the project's labels, by their names.
 	People(ctx context.Context) ([]model.Person, error)
 	Labels(ctx context.Context) (map[string]string, error)
@@ -44,6 +46,7 @@ type Said struct {
 // TalkView is what the screen shows of an issue and its comments.
 type TalkView struct {
 	Issue    model.Issue
+	Family   model.Family
 	Me       model.Person
 	Said     []Said
 	People   []model.Person
@@ -66,6 +69,7 @@ type Talk struct {
 
 	mu       sync.Mutex
 	issue    model.Issue
+	family   model.Family
 	said     []model.Comment
 	people   []model.Person
 	colours  map[string]string
@@ -120,7 +124,7 @@ func InTime(all []model.Comment) {
 func (t *Talk) View() TalkView {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	v := TalkView{Issue: t.issue, Me: t.me, People: slices.Clone(t.people), Colours: t.colours, Stones: t.stones, Replying: t.replying, Editing: t.editing, Draft: t.draft, Drafts: t.drafts,
+	v := TalkView{Issue: t.issue, Family: t.family, Me: t.me, People: slices.Clone(t.people), Colours: t.colours, Stones: t.stones, Replying: t.replying, Editing: t.editing, Draft: t.draft, Drafts: t.drafts,
 		Read: t.read, Failed: t.failed}
 	for _, c := range t.said {
 		s := Said{Key: t.key(c.ID), Comment: c, Mine: c.ID != 0 && c.Author.ID == t.me.ID}
@@ -172,7 +176,12 @@ func (t *Talk) Sync(ctx context.Context) error {
 		t.mu.Lock()
 		n := t.changes
 		t.mu.Unlock()
+		var fam model.Family
+		var unknown error
+		var both sync.WaitGroup
+		both.Go(func() { fam, unknown = t.from.Family(ctx) })
 		is, said, err := t.from.Read(ctx)
+		both.Wait()
 		t.mu.Lock()
 		if again := t.changes != n && err == nil && ctx.Err() == nil; again {
 			t.mu.Unlock()
@@ -183,6 +192,11 @@ func (t *Talk) Sync(ctx context.Context) error {
 		}
 		if err == nil && t.busy == 0 {
 			t.issue, t.said, t.read = is, said, true
+			if unknown == nil {
+				t.family = fam
+			} else { // what was known still shows
+				t.family.Failed = unknown.Error()
+			}
 			t.going = slices.DeleteFunc(t.going, func(g going) bool { return g.failed && t.lost(g, said) })
 		}
 		t.mu.Unlock()

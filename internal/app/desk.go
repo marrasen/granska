@@ -357,7 +357,9 @@ func (a *app) toBoard(project string, in gunim.Intent) {
 // openTab opens a tab by the one the keys were in, or brings it to the front where it is.
 func (a *app) openTab(in shell.OpenTab) {
 	l := &a.desk
-	if l.Node(in.ID) == nil {
+	if in.Aside && shell.PutAside(l, in.ID, in.Near, a.aside[in.Near]) {
+		a.aside[in.Near] = in.ID
+	} else if l.Node(in.ID) == nil {
 		to := dock.Target{At: in.Near, Index: -1}
 		if in.Near == "" || in.Near == shell.ProjectsTab || l.Node(in.Near) == nil {
 			to = a.tabSpot(in.Win)

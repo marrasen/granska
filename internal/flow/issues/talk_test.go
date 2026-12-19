@@ -36,6 +36,7 @@ func (s *server) Add(_ context.Context, _, body string) (int, error) {
 	return id, nil
 }
 
+func (*server) Family(context.Context) (model.Family, error)      { return model.Family{}, nil }
 func (*server) People(context.Context) ([]model.Person, error)    { return nil, nil }
 func (*server) Labels(context.Context) (map[string]string, error) { return nil, nil }
 func (*server) Milestones(context.Context) ([]model.Milestone, error) {

@@ -2,6 +2,7 @@ package gitlab
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -25,6 +26,7 @@ type Issue struct {
 	Created     time.Time  `json:"created_at"`
 	Updated     time.Time  `json:"updated_at"`
 	ClosedAt    *time.Time `json:"closed_at"`
+	Type        string     `json:"issue_type"` // issue, task, incident or ticket
 }
 
 // Milestone is a milestone.
@@ -67,6 +69,80 @@ func (c *Client) Issues(ctx context.Context, project int, query url.Values, most
 func (c *Client) OneIssue(ctx context.Context, project, iid int) (Issue, error) {
 	var is Issue
 	return is, c.get(ctx, fmt.Sprintf("projects/%d/issues/%d", project, iid), nil, &is)
+}
+
+// Relative is an issue's parent or child item, as the hierarchy has it.
+type Relative struct {
+	IID       string `json:"iid"`
+	Title     string `json:"title"`
+	State     string `json:"state"`     // OPEN or CLOSED
+	Reference string `json:"reference"` // in full, such as group/app#12
+	URL       string `json:"webUrl"`
+}
+
+// Family are an issue's parent, or nil, and its child items in their order. REST has them only behind a feature flag.
+func (c *Client) Family(ctx context.Context, project string, iid int) (parent *Relative, kids []Relative, err error) {
+	const query = `fragment one on WorkItem { iid title state reference(full: true) webUrl }
+	query($p: ID!, $i: String!, $after: String) { project(fullPath: $p) { workItems(iid: $i) { nodes { widgets(onlyTypes: [HIERARCHY]) {
+		... on WorkItemWidgetHierarchy { parent { ...one } children(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { ...one } } } } } } } }`
+	type widget struct {
+		Parent   *Relative `json:"parent"`
+		Children *struct {
+			Page struct {
+				More bool   `json:"hasNextPage"`
+				End  string `json:"endCursor"`
+			} `json:"pageInfo"`
+			Nodes []*Relative `json:"nodes"` // null for one the user may not see
+		} `json:"children"`
+	}
+	vars := map[string]any{"p": project, "i": strconv.Itoa(iid)}
+	for range 10 {
+		var out struct {
+			Data struct {
+				Project *struct {
+					Items struct {
+						Nodes []struct {
+							Widgets []widget `json:"widgets"`
+						} `json:"nodes"`
+					} `json:"workItems"`
+				} `json:"project"`
+			} `json:"data"`
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		}
+		if _, err := c.call(ctx, http.MethodPost, "graphql", nil, map[string]any{"query": query, "variables": vars}, &out); err != nil {
+			return nil, nil, err
+		}
+		if len(out.Errors) > 0 {
+			return nil, nil, errors.New(out.Errors[0].Message)
+		}
+		if out.Data.Project == nil || len(out.Data.Project.Items.Nodes) == 0 { // no permission says so without an error
+			return nil, nil, errors.New("GitLab returned nothing")
+		}
+		after := ""
+		for _, w := range out.Data.Project.Items.Nodes[0].Widgets {
+			if w.Parent != nil {
+				parent = w.Parent
+			}
+			if w.Children == nil {
+				continue
+			}
+			for _, k := range w.Children.Nodes {
+				if k != nil {
+					kids = append(kids, *k)
+				}
+			}
+			if w.Children.Page.More {
+				after = w.Children.Page.End
+			}
+		}
+		if after == "" {
+			break
+		}
+		vars["after"] = after
+	}
+	return parent, kids, nil
 }
 
 // Boards are a project's issue boards.

@@ -73,7 +73,9 @@ You can change the token in the settings (the gear at the top right). It's store
 # Issues and boards
 
 Double-click a project, or right-click it and choose *Open issues*. The issues are shown as a table, in the order of GitLab's
-boards, or press *b* to show them as a board. Double-click an issue, or press `Enter`, to read it and its comments in a tab of its own.
+boards, or press *b* to show them as a board. Double-click an issue to read it and its comments. From the board it opens in a split to the right, and while it's open there, a click on another card shows that one instead. To open it in a tab of its own, right-click the card and choose *Open in new tab*. From the table, issues always open in their own tab, also with `Enter`.
+
+An issue's child items are listed under its title. Double-click one to open it. The link above a child item's title goes back to its parent. Tasks aren't shown on the board, as in GitLab, but they are in the table.
 
 *New issue* above the issues, or `n`, creates an issue. On a board, the + on a list creates it in that list. To edit an issue, right-click it and choose *Edit…*, press `e` on its row in the table, or click the pencil in its tab. `Ctrl+Enter` saves. If you close the form without saving, what you wrote is there when you open it again, until you quit granska.
 

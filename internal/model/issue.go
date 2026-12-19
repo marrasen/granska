@@ -16,6 +16,20 @@ type Issue struct {
 	Description string
 	Updated     time.Time
 	Closed      time.Time // or zero
+	Task        bool      // a smaller piece of work, mostly a child item of an issue
+}
+
+// Relative is an issue's parent or child item.
+type Relative struct {
+	Issue
+	Elsewhere string // its full name, such as group/app#12, if it isn't in the same project
+}
+
+// Family is where an issue stands in the hierarchy.
+type Family struct {
+	Parent *Relative // or nil
+	Kids   []Relative
+	Failed string // why it isn't known
 }
 
 // Person is a user of the server.

@@ -112,8 +112,11 @@ func stoneLane(m model.Milestone) lane {
 }
 
 // lay puts the open issues, in the board's order, and the closed ones in their lanes. An issue that two lanes take
-// shows in both, as in GitLab, and one that no lane shown takes is in Open.
+// shows in both, as in GitLab, and one that no lane shown takes is in Open. Tasks aren't on boards, as in GitLab: they show
+// in the issue they are child items of.
 func lay(ls []lane, open, closed []model.Issue, hidden map[string]bool) []Lane {
+	task := func(i model.Issue) bool { return i.Task }
+	open, closed = slices.DeleteFunc(slices.Clone(open), task), slices.DeleteFunc(slices.Clone(closed), task)
 	out := []Lane{{Key: Open, Title: "Open"}}
 	for _, l := range ls {
 		if !hidden[l.key] {
