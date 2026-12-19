@@ -3,6 +3,7 @@ package issues
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -11,11 +12,12 @@ import (
 )
 
 // deaf has issues, and says yes to what it is told. While deaf is set it then does nothing, and while lose is set its
-// answer gets lost.
+// answer gets lost. It doesn't make the first drops moves.
 type deaf struct {
 	World
 	open       []model.Issue
 	deaf, lose bool
+	drops      int
 	sent       []Change
 }
 
@@ -33,7 +35,7 @@ func (d *deaf) One(context.Context, int) (model.Issue, error)       { return d.o
 func (d *deaf) Newest(context.Context) (model.Issue, error)         { return d.open[len(d.open)-1], nil }
 func (d *deaf) Change(_ context.Context, c Change) (model.Issue, error) {
 	d.sent = append(d.sent, c)
-	if !d.deaf {
+	if d.drops--; !d.deaf && d.drops < 0 {
 		d.open, _ = apply(c, d.open, nil, nil, nil)
 	}
 	if c.AddLabels == nil {
@@ -55,15 +57,44 @@ func TestAMoveThatDidntStickIsTold(t *testing.T) {
 		d := &deaf{deaf: is, open: []model.Issue{{ID: 101, IID: 1}, {ID: 102, IID: 2}}}
 		f, _ := New("a/b", d, d, time.Now)
 		_ = f.Sync(t.Context())
-		if err := f.Move(1, Open, Open, 1)(t.Context()); err != nil { // the order isn't in the answer
-			t.Fatal(err)
-		}
-		_ = f.Sync(t.Context())
-		if err := f.Undone(); (err != nil) != is {
+		if err := f.Move(1, Open, Open, 1)(t.Context()); (err != nil) != is { // the order isn't in the answer
 			t.Errorf("the order, with GitLab deaf %v: %v", is, err)
 		}
 		if err := f.Move(1, Open, "l:todo", 0)(t.Context()); (err != nil) != is {
 			t.Errorf("the label, with GitLab deaf %v: %v", is, err)
+		}
+	}
+}
+
+// GitLab 19.7 drops a move now and then, depending on which neighbours it is asked to put the issue between.
+func TestADroppedMoveIsAskedForBetweenOthers(t *testing.T) {
+	for _, c := range []struct {
+		iid, index, drops int
+		want              []Change
+		order             []int
+	}{
+		{4, 2, 2, []Change{{IID: 4, Above: 102, Below: 103}}, []int{1, 2, 3, 4, 5}}, // no others between them, so it is told
+		{4, 0, 0, []Change{{IID: 4, Below: 101}}, []int{4, 1, 2, 3, 5}},
+		{1, 4, 1, []Change{{IID: 1, Above: 105}}, []int{1, 2, 3, 4, 5}},
+		{5, 1, 2, []Change{{IID: 5, Above: 101, Below: 104}, {IID: 5, Above: 103, Below: 104}, {IID: 5, Above: 102, Below: 104}}, []int{1, 2, 3, 5, 4}},
+	} {
+		d := &deaf{drops: c.drops}
+		for i := range 5 {
+			is := model.Issue{ID: 101 + i, IID: 1 + i}
+			if c.iid == 5 && (i == 1 || i == 2) { // in another lane
+				is.Labels = []string{"todo"}
+			}
+			d.open = append(d.open, is)
+		}
+		f, _ := New("a/b", d, d, time.Now)
+		_ = f.Sync(t.Context())
+		err := f.Move(c.iid, Open, Open, c.index)(t.Context())
+		var order []int
+		for _, is := range d.open {
+			order = append(order, is.IID)
+		}
+		if told := slices.Equal(order, []int{1, 2, 3, 4, 5}); !reflect.DeepEqual(d.sent, c.want) || !slices.Equal(order, c.order) || (err != nil) != told {
+			t.Errorf("#%d to %d: sent %+v, order %v, %v", c.iid, c.index, d.sent, order, err)
 		}
 	}
 }
