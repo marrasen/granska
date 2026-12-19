@@ -11,6 +11,7 @@ import (
 	"github.com/marrasen/gunim/widget/dock"
 
 	"github.com/marrasen/granska/internal/app/board"
+	"github.com/marrasen/granska/internal/flow/issues"
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/store"
 	homeui "github.com/marrasen/granska/internal/ui/home"
@@ -110,17 +111,14 @@ func (a *app) arranged() {
 		what, project, iid := shell.ParseTab(id)
 		switch {
 		case iid > 0:
-			if _, ok := a.threads[id]; !ok {
-				a.threads[id] = issuesui.Thread{Project: project, IID: iid}
-				a.thread(project, iid)
-			}
+			a.talk(id, project, iid)
 		case what == homeui.TabIssues:
 			want[project] = true
 		}
 	}
-	for id := range a.threads {
+	for id, t := range a.talks {
 		if a.desk.Node(id) == nil {
-			delete(a.threads, id)
+			a.hush(id, t)
 		}
 	}
 	for p, b := range a.boards {
@@ -173,7 +171,9 @@ func (a *app) leaveDesk() {
 		b.Stop()
 		delete(a.boards, p)
 	}
-	clear(a.threads) // the next desk asks for them again
+	for id, t := range a.talks {
+		a.hush(id, t)
+	}
 	for wid, w := range a.desks {
 		delete(a.desks, wid)
 		a.unwindow(wid)
@@ -207,24 +207,41 @@ func (a *app) tabSpot(win int) dock.Target {
 	return dock.Target{Win: win, Index: -1}
 }
 
-// thread asks GitLab for an issue and its comments, for its tab.
-func (a *app) thread(project string, iid int) {
+// talk has GitLab asked for an issue and its comments while its tab is open.
+func (a *app) talk(id, project string, iid int) {
+	t := a.talks[id]
+	if t != nil && t.Shown {
+		return
+	}
 	p, ok := a.project(project)
 	l := a.lab
 	if !ok || l == nil {
-		a.clients.patch(issuesui.Thread{Project: project, IID: iid, Failed: "The project isn't followed any more."})
+		if a.screen == "desk" {
+			a.clients.patch(issuesui.Thread{Project: project, IID: iid, TalkView: issues.TalkView{Failed: "The project isn't followed any more."}})
+		}
 		return
 	}
-	go func() {
-		t := board.Thread(a.ctx, l.Client, p, iid)
-		a.do(func() {
-			id := shell.IssueTab(project, iid)
-			if _, ok := a.threads[id]; ok {
-				a.threads[id] = t
-				a.clients.patch(t)
-			}
-		})
-	}()
+	if t != nil && !t.Use(l) {
+		t.End()
+		t = nil
+	}
+	if t == nil {
+		t = board.NewTalk(l, p, iid)
+		a.talks[id] = t
+	}
+	t.Shown = true
+	t.Start(a.ctx, func(st issuesui.Thread) { a.clients.patch(st) }, func(told kit.Told) { a.clients.patch(told) })
+}
+
+// hush ends the asking for an issue whose tab closed. One with words that aren't in GitLab yet is kept, for when it opens
+// again.
+func (a *app) hush(id string, t *board.Talk) {
+	t.Stop()
+	t.Shown = false
+	if !t.Unsent() {
+		t.End()
+		delete(a.talks, id)
+	}
 }
 
 // look finds what happened, for an activity tab. What the tab asked for before is given up.
@@ -281,7 +298,9 @@ func (a *app) hearDesk(in gunim.Intent) bool {
 			a.unkept("the layout", a.home.Arrange(in.Layout))
 		}
 	case issuesui.Read:
-		a.thread(in.Project, in.IID)
+		a.toTalk(in.Project, in.IID, in)
+	case issuesui.Talk:
+		a.toTalk(in.Project, in.IID, in.In)
 	case issuesui.Sync:
 		a.toBoard(in.Project, in)
 	case issuesui.Show:
@@ -296,6 +315,12 @@ func (a *app) hearDesk(in gunim.Intent) bool {
 		return false
 	}
 	return true
+}
+
+func (a *app) toTalk(project string, iid int, in gunim.Intent) {
+	if t := a.talks[shell.IssueTab(project, iid)]; t != nil {
+		t.Hear(in)
+	}
 }
 
 func (a *app) toBoard(project string, in gunim.Intent) {
@@ -369,9 +394,9 @@ func (a *app) detach(in dock.Detach) {
 	for _, b := range a.boards {
 		b.Again()
 	}
-	for _, t := range a.threads {
-		if t.Issue.IID != 0 || t.Failed != "" {
-			_ = d.client.Patch("desk", t)
+	for _, t := range a.talks {
+		if t.Shown {
+			t.Again()
 		}
 	}
 }

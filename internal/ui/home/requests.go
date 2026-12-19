@@ -3,13 +3,13 @@ package home
 import (
 	"cmp"
 	"fmt"
+	"image/color"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/marrasen/granska/internal/codeview"
 	"github.com/marrasen/granska/internal/flow/home"
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/ui/kit"
@@ -105,6 +105,7 @@ func NewRequests(project string) *Requests {
 		}
 		return nil
 	}
+	kit.Keep(r.grid)
 	r.grid.Copy = func(i int) string {
 		if a := r.address(i); a != "" {
 			return a
@@ -323,44 +324,50 @@ func (r *Requests) row(i int) (widget.GridRow, bool) {
 		if r.shut[q.head] {
 			ic = icon.ChevronRight
 		}
-		return widget.GridRow{Span: true, Cells: [][]widget.GridSpan{{{Icon: ic, Text: q.head, Face: widget.MediumFont}, {Text: "  " + strconv.Itoa(q.count), Faint: true}}}}, true
+		ink := map[string]theme.Token[color.NRGBA]{goOn: kit.Blue, review: kit.Amber, done: kit.Green}[q.head]
+		return widget.GridRow{Span: true, Cells: [][]widget.GridSpan{{{Icon: ic, Ink: ink}, {Text: " " + q.head, Face: widget.MediumFont}, {Text: "  " + strconv.Itoa(q.count), Faint: true}}}}, true
 	}
 	mr, it := q.item.MR, q.item
 	cells := make([][]widget.GridSpan, colWhen+1)
-	ink := codeview.AddInk
+	ink := kit.Green
 	ic := icon.GitPullRequest
 	if mr.State == "merged" {
-		ic, ink = icon.GitMerge, widget.Accent
+		ic, ink = icon.GitMerge, kit.Violet
 	}
-	look := "Not reviewed"
+	look, sign, shade := "Not reviewed", icon.Circle, kit.Blue
 	switch it.State() {
 	case home.Changed:
-		ic, ink, look = icon.RefreshCw, widget.SyntaxNumber, "Changed since"
+		look, sign, shade = "Changed since", icon.RefreshCw, kit.Amber
 	case home.Reviewed:
-		ic, ink, look = icon.CircleCheck, widget.Placeholder, "Reviewed"
+		look, sign, shade = "Reviewed", icon.CircleCheck, kit.Green
 		if it.Mark != nil && it.Mark.Tested {
-			look = "Tested"
+			look, sign = "Tested", icon.FlaskConical
 		}
 	}
 	if q.left != nil {
-		ic, ink = icon.BookOpen, widget.Accent
+		sign, shade = icon.BookOpen, kit.Blue
 		look = fmt.Sprintf("%d of %d files", q.left.Viewed, q.left.Files)
 	}
 	cells[colMR] = []widget.GridSpan{{Icon: ic, Ink: ink, Text: "!" + strconv.Itoa(mr.IID)}}
 	title := []widget.GridSpan{{Text: mr.Title, Faint: mr.Draft}}
 	if mr.Conflicts {
-		title = append(title, widget.GridSpan{Text: "  conflicts", Ink: widget.FieldError})
+		title = append(title, widget.GridSpan{Text: "  "}, widget.GridSpan{Icon: icon.TriangleAlert, Text: "conflicts", Ink: kit.Red})
 	}
 	cells[colTitle] = title
 	cells[colProject] = []widget.GridSpan{{Text: path.Base(mr.Project), Faint: true}}
-	cells[colAuthor] = []widget.GridSpan{{Text: mr.Author}}
+	cells[colAuthor] = kit.PersonSpan(mr.Author)
 	cells[colBranch] = []widget.GridSpan{{Text: mr.Source, Faint: true}}
-	cells[colLabels] = []widget.GridSpan{{Text: strings.Join(mr.Labels, ", ")}}
+	cells[colLabels] = kit.TagSpans(mr.Labels, mr.Colours)
 	if mr.Comments > 0 {
-		cells[colComments] = []widget.GridSpan{{Text: strconv.Itoa(mr.Comments)}}
+		cells[colComments] = []widget.GridSpan{{Icon: icon.MessageSquareText, Ink: kit.Teal}, {Text: " " + strconv.Itoa(mr.Comments)}}
 	}
-	cells[colReviewers] = []widget.GridSpan{{Text: strings.Join(mr.Reviewers, ", "), Faint: true}}
-	cells[colReview] = []widget.GridSpan{{Text: look, Faint: it.State() == home.Reviewed}}
+	for n, name := range mr.Reviewers {
+		if n > 0 {
+			cells[colReviewers] = append(cells[colReviewers], widget.GridSpan{Text: "  "})
+		}
+		cells[colReviewers] = append(cells[colReviewers], kit.PersonSpan(name)...)
+	}
+	cells[colReview] = []widget.GridSpan{{Icon: sign, Ink: shade}, {Text: " " + look}}
 	t := when(mr)
 	if q.left != nil {
 		t = q.left.When

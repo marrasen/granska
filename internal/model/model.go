@@ -25,6 +25,7 @@ type MR struct {
 	Created time.Time
 	// What the list of merge requests shows besides. A single one asked for has them too.
 	Labels    []string
+	Colours   map[string]string `json:",omitempty"` // of the labels, such as #6699cc, as far as they are known
 	Comments  int
 	Reviewers []string
 	Conflicts bool

@@ -1,6 +1,7 @@
 package home
 
 import (
+	"image/color"
 	"path"
 	"slices"
 	"strconv"
@@ -88,6 +89,7 @@ func NewActivity(project string, st State) *Activity {
 	}
 	a.grid = widget.NewDataGrid(cols...)
 	a.grid.Row, a.grid.OnActivate = a.row, a.activate
+	kit.Keep(a.grid)
 	a.grid.Copy = func(i int) string {
 		if i < 0 || i >= len(a.rows) {
 			return ""
@@ -339,7 +341,7 @@ func (a *Activity) row(i int) (widget.GridRow, bool) {
 		return widget.GridRow{}, false
 	}
 	e := a.rows[i]
-	cells := [][]widget.GridSpan{{{Text: ago(a.state.Now.Sub(e.At)), Faint: true}}, {{Text: e.Who}}, {{Icon: sign(e), Text: e.What}},
+	cells := [][]widget.GridSpan{{{Text: ago(a.state.Now.Sub(e.At)), Faint: true}}, kit.PersonSpan(e.Who), {{Icon: sign(e), Ink: shade(e)}, {Text: " " + e.What}},
 		{{Text: ref(e)}}, {{Text: e.Title}}, {{Text: path.Base(e.Project), Faint: true}}}
 	if a.one {
 		cells = cells[:5]
@@ -356,6 +358,23 @@ func sign(e model.Event) *icon.Icon {
 		return icon.GitPullRequest
 	}
 	return icon.GitCommitHorizontal
+}
+
+// shade is the colour of what was done.
+func shade(e model.Event) theme.Token[color.NRGBA] {
+	switch what, _, _ := strings.Cut(e.What, " "); what {
+	case "opened", "created", "approved", "reopened":
+		return kit.Green
+	case "merged":
+		return kit.Violet
+	case "closed", "deleted", "unapproved":
+		return kit.Red
+	case "commented", "reviewed":
+		return kit.Teal
+	case "pushed":
+		return kit.Blue
+	}
+	return widget.Placeholder
 }
 
 func ref(e model.Event) string {

@@ -313,28 +313,3 @@ func (w *world) AddList(ctx context.Context, board, label int) error {
 func (w *world) DropList(ctx context.Context, board, list int) error {
 	return w.c.DropList(ctx, w.id, board, list)
 }
-
-// Thread is an issue as GitLab has it now, with its comments.
-func Thread(ctx context.Context, c *gitlab.Client, p model.Project, iid int) issuesui.Thread {
-	t := issuesui.Thread{Project: p.Path, IID: iid}
-	var is gitlab.Issue
-	var notes []gitlab.Note
-	var failed [2]error
-	var wg sync.WaitGroup
-	wg.Go(func() { is, failed[0] = c.OneIssue(ctx, p.ID, iid) })
-	wg.Go(func() { notes, failed[1] = c.IssueNotes(ctx, p.ID, iid) })
-	wg.Wait()
-	if err := errors.Join(failed[:]...); err != nil {
-		t.Failed = "Couldn't load the issue. " + kit.Shorten(err.Error(), 300)
-	}
-	if is.IID != 0 {
-		t.Issue = issuesOf([]gitlab.Issue{is})[0]
-	}
-	for _, n := range notes {
-		if !n.System {
-			t.Notes = append(t.Notes, model.Note{Author: n.Author.Name, At: n.Created, Body: n.Body})
-		}
-	}
-	t.Now = time.Now()
-	return t
-}

@@ -2,7 +2,7 @@
 
 On the left are the projects you follow, in folders for their GitLab groups. The + at the top follows another project. Double-click a project to open its merge requests, recent activity and issues in tabs. Right-click it to open just one of them, or to stop following it. *To review* shows the merge requests of all projects.
 
-The tabs are tables. Click a column heading to sort by it. Right-click a row to open it in GitLab or copy its link. Tabs from several projects can be open at once: drag a tab to the edge of another to see them side by side, or out of the window to open it in a window of its own.
+The tabs are tables. Click a column heading to sort by it. Right-click a row to open it in GitLab or copy its link. Tabs from several projects can be open at once: drag a tab to the edge of another to see them side by side, or out of the window to open it in a window of its own. Right-click a tab to close it, the others, or all of them.
 
 # Recent activity
 
@@ -36,7 +36,7 @@ When granska can only match by name, it says the result is a guess. Lookup works
 
 # Files and tabs
 
-Every file you open gets a tab. Drag a tab to the edge of a pane to split it, or press `s` to move the tab to the side. Right-click a tab to close it, the other tabs, or the tabs to one side of it. The project's files are in the *Project* tab on the left.
+Every file you open gets a tab. Drag a tab to the edge of a pane to split it, or press `s` to move the tab to the side. Right-click a tab to close it, the other tabs, the tabs to one side of it, or all of them. The project's files are in the *Project* tab on the left.
 
 The next time you open the merge request, the tabs are as you left them.
 
@@ -64,7 +64,7 @@ For any other chat, select lines and press `y`. This copies the lines, their loc
 
 Create a *Fine-grained token* in GitLab. For the projects you review, it needs *Read* for Project, Merge request, Commit, Event and Work item, and *Code: Download*. For your user, it needs *User: Read* and *Event: Read*. That's enough for reading.
 
-To mark merge requests as reviewed, it also needs *Work item: Create, Update and Delete*. To comment and reply, it needs *Merge request: Create*, and *Merge request: Update* to resolve threads. To approve, it needs *Merge request: Approve*. For issue boards, it needs *Label: Read* and *Member: Read*, and *Work item: Update* to move issues. It can't push or merge.
+To mark merge requests as reviewed, and to comment on issues, it also needs *Work item: Create, Update and Delete*. To comment and reply in merge requests, it needs *Merge request: Create*, and *Merge request: Update* to resolve threads. To approve, it needs *Merge request: Approve*. For issue boards, it needs *Label: Read* and *Member: Read*, and *Work item: Update* to move issues. It can't push or merge.
 
 When you paste a token, granska shows which permissions are missing. When the token expires within two weeks, granska warns you, and *Create new token* opens GitLab's page with the same permissions already selected. Paste the new token in the settings (the gear at the top right).
 
@@ -74,6 +74,8 @@ You can change the token in the settings (the gear at the top right). It's store
 
 Double-click a project, or right-click it and choose *Open issues*. The issues are shown as a table, in the order of GitLab's
 boards, or press *b* to show them as a board. Double-click an issue, or press `Enter`, to read it and its comments in a tab of its own.
+
+Write a comment at the bottom of the issue, and press `Ctrl+Enter` to send it. Markdown works, and `@` suggests people to mention. Point at a comment to reply to it or react to it, or to edit or delete it if it's yours. New comments from others show up within a minute. A comment that couldn't be sent stays, marked in red, until you send it again or delete it.
 
 A board can be one of the project's boards in GitLab, with a list for each of its labels, or a board by assignee or by
 milestone. Drag a card to another list to give it that label, assignee or milestone, to *Closed* to close it, or up and

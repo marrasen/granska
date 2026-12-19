@@ -190,11 +190,11 @@ func New(st State) *Shell {
 	s.story.Tell = s.tell
 
 	s.dock.Content, s.dock.Face, s.dock.OnChange = s.pane, s.face, s.changed
-	s.dock.Keys, s.dock.Maximize = true, true
+	s.dock.Keys, s.dock.Maximize, s.dock.TabMenu, s.dock.CloseKey = true, true, true, "Ctrl+W"
 	s.layout = arranged(st)
 	s.dock.SetLayout(s.layout, nil)
 
-	ground := widget.NewBox(s.tabMenu())
+	ground := widget.NewBox(s.dock)
 	ground.Padding = theme.Fixed(geom.Insets{Left: 6, Right: 6, Top: 6, Bottom: 6})
 	over := widget.NewOverlay(ground)
 	over.Add(s.toasts, widget.AtBottomRight, geom.Pt(-16, -16))
@@ -310,29 +310,30 @@ func (s *Shell) file(id string) *code.Pane {
 func (s *Shell) face(n *dock.Node) dock.Face {
 	switch n.ID {
 	case diffPane:
-		return dock.Face{Title: "Diff", Icon: icon.FileDiff}
+		return dock.Face{Title: "Diff", Icon: icon.FileDiff, IconInk: &kit.Blue}
 	case listPane:
-		return dock.Face{Title: "Changed files", Icon: icon.GitCompare, Closable: true}
+		return dock.Face{Title: "Changed files", Icon: icon.GitCompare, IconInk: &kit.Amber, Closable: true}
 	case projectPane:
-		return dock.Face{Title: "Project", Icon: icon.FolderTree, Closable: true}
+		return dock.Face{Title: "Project", Icon: icon.FolderTree, IconInk: &kit.Amber, Closable: true}
 	case usesPane:
-		return dock.Face{Title: "Usages", Icon: icon.ListTree, Closable: true}
+		return dock.Face{Title: "Usages", Icon: icon.ListTree, IconInk: &kit.Violet, Closable: true}
 	}
 	switch n.ID {
 	case searchPane:
-		return dock.Face{Title: "Search", Icon: icon.TextSearch, Closable: true}
+		return dock.Face{Title: "Search", Icon: icon.TextSearch, IconInk: &kit.Blue, Closable: true}
 	case aboutPane:
-		return dock.Face{Title: "Overview", Icon: icon.ScrollText, Closable: true}
+		return dock.Face{Title: "Overview", Icon: icon.ScrollText, IconInk: &kit.Teal, Closable: true}
 	case askPane:
-		return dock.Face{Title: "Ask", Icon: icon.MessageSquare, Closable: true}
+		return dock.Face{Title: "Ask", Icon: icon.MessageSquare, IconInk: &kit.Pink, Closable: true}
 	case historyPane:
-		return dock.Face{Title: "History", Icon: icon.History, Closable: true}
+		return dock.Face{Title: "History", Icon: icon.History, IconInk: &kit.Teal, Closable: true}
 	case previewPane:
-		return dock.Face{Title: "Preview", Icon: icon.BookOpen, Closable: true}
+		return dock.Face{Title: "Preview", Icon: icon.BookOpen, IconInk: &kit.Green, Closable: true}
 	}
 	at, _ := fileOf(n.ID)
 	name := code.Name(at)
-	f := dock.Face{Title: path.Base(name), Icon: kit.FileIcon(name), Closable: true}
+	ink := kit.FileInk(name)
+	f := dock.Face{Title: path.Base(name), Icon: kit.FileIcon(name), IconInk: &ink, Closable: true}
 	for _, other := range s.layout.Items() { // as much of the folders as tells two of one name apart
 		if o, ok := fileOf(other); ok && o.Path != at.Path {
 			if more := apart(name, code.Name(o)); len(more) > len(f.More) {

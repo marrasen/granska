@@ -153,6 +153,7 @@ func New(project string, st State) *Screen {
 		}
 		return nil
 	}
+	kit.Keep(s.grid)
 	s.grid.Copy = func(i int) string {
 		if i >= 0 && i < len(s.rows) {
 			return s.rows[i].URL
@@ -377,31 +378,23 @@ func (s *Screen) row(i int) (widget.GridRow, bool) {
 		return widget.GridRow{Span: true, Cells: [][]widget.GridSpan{{{Icon: ic, Text: is.Title, Face: widget.MediumFont}}}}, true
 	}
 	cells := make([][]widget.GridSpan, colUpdated+1)
-	ic, ink := icon.CircleDot, widget.SyntaxString
+	ic, ink := icon.CircleDot, kit.Green
 	if is.State == "closed" {
-		ic, ink = icon.CircleCheck, widget.Accent
+		ic, ink = icon.CircleCheck, kit.Violet
 	}
 	cells[colIID] = []widget.GridSpan{{Icon: ic, Ink: ink, Text: "#" + strconv.Itoa(is.IID)}}
 	cells[colTitle] = []widget.GridSpan{{Text: is.Title}}
-	for n, name := range is.Labels {
-		sp := widget.GridSpan{Text: name}
-		if c, ok := hex(s.colour[name]); ok {
-			sp.Ink = theme.Fixed(c)
-		}
+	cells[colLabels] = kit.TagSpans(is.Labels, s.colour)
+	for n, p := range is.Assignees {
 		if n > 0 {
-			cells[colLabels] = append(cells[colLabels], widget.GridSpan{Text: ", ", Faint: true})
+			cells[colAssignees] = append(cells[colAssignees], widget.GridSpan{Text: "  "})
 		}
-		cells[colLabels] = append(cells[colLabels], sp)
+		cells[colAssignees] = append(cells[colAssignees], kit.PersonSpan(p.Name)...)
 	}
-	var who []string
-	for _, p := range is.Assignees {
-		who = append(who, p.Name)
-	}
-	cells[colAssignees] = []widget.GridSpan{{Text: strings.Join(who, ", ")}}
 	if is.Milestone != nil {
-		cells[colMilestone] = []widget.GridSpan{{Text: is.Milestone.Title, Faint: true}}
+		cells[colMilestone] = []widget.GridSpan{{Icon: icon.Milestone, Ink: kit.Teal}, {Text: " " + is.Milestone.Title}}
 	}
-	cells[colAuthor] = []widget.GridSpan{{Text: is.Author, Faint: true}}
+	cells[colAuthor] = kit.PersonSpan(is.Author)
 	if !is.Updated.IsZero() {
 		cells[colUpdated] = []widget.GridSpan{{Text: kit.Ago(s.state.Now.Sub(is.Updated)), Faint: true}}
 	}

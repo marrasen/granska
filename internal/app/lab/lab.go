@@ -31,7 +31,7 @@ type Lab struct {
 	Token  string
 
 	mu    sync.Mutex
-	id    int            // the user's, once asked for
+	me    gitlab.User    // the user, once asked for
 	paths map[int]string // projects' by their numbers, once asked for
 }
 
@@ -55,16 +55,22 @@ func New(server, token string) (*Lab, error) {
 
 // MyID is the user's number.
 func (l *Lab) MyID(ctx context.Context) (int, error) {
+	me, err := l.Myself(ctx)
+	return me.ID, err
+}
+
+// Myself is the user.
+func (l *Lab) Myself(ctx context.Context) (gitlab.User, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.id == 0 {
+	if l.me.ID == 0 {
 		u, err := l.Me(ctx)
 		if err != nil {
-			return 0, fmt.Errorf("getting your GitLab user: %w", err)
+			return gitlab.User{}, fmt.Errorf("getting your GitLab user: %w", err)
 		}
-		l.id = u.ID
+		l.me = u
 	}
-	return l.id, nil
+	return l.me, nil
 }
 
 // Model is a merge request of project as granska holds it.
@@ -77,7 +83,16 @@ func (l *Lab) Model(project string, m gitlab.MR) model.MR {
 	if m.MergedAt != nil {
 		out.Merged = *m.MergedAt
 	}
-	out.Created, out.Labels, out.Comments, out.Conflicts = m.Created, m.Labels, m.Comments, m.Conflicts
+	out.Created, out.Comments, out.Conflicts = m.Created, m.Comments, m.Conflicts
+	for _, b := range m.Labels {
+		out.Labels = append(out.Labels, b.Name)
+		if b.Color != "" {
+			if out.Colours == nil {
+				out.Colours = map[string]string{}
+			}
+			out.Colours[b.Name] = b.Color
+		}
+	}
 	for _, r := range m.Reviewers {
 		out.Reviewers = append(out.Reviewers, r.Name)
 	}
@@ -102,6 +117,7 @@ func (l *Lab) find(ctx context.Context, p model.Project, query url.Values) ([]ho
 	if err != nil {
 		return nil, err
 	}
+	query.Set("with_labels_details", "true")
 	all, err := l.MRs(ctx, p.ID, query, most)
 	if err != nil {
 		return nil, err

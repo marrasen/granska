@@ -19,6 +19,7 @@ import (
 
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/calendar"
+	"github.com/marrasen/gunim/chat"
 	"github.com/marrasen/gunim/driver"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/theme"
@@ -35,7 +36,6 @@ import (
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/store"
 	homeui "github.com/marrasen/granska/internal/ui/home"
-	issuesui "github.com/marrasen/granska/internal/ui/issues"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/granska/internal/ui/shell"
 	"github.com/marrasen/granska/internal/ui/start"
@@ -72,10 +72,10 @@ type app struct {
 	syncing bool
 	resync  bool // once more, as a project came meanwhile
 
-	desk    dock.Layout             // the tabs of the main window and of those dragged out of it
-	desks   map[int]*deskWindow     // those, by their number in the layout; the main window is 0 and isn't here
-	boards  map[string]*board.Board // the issues of the projects whose tabs show them
-	threads map[string]issuesui.Thread
+	desk    dock.Layout                   // the tabs of the main window and of those dragged out of it
+	desks   map[int]*deskWindow           // those, by their number in the layout; the main window is 0 and isn't here
+	boards  map[string]*board.Board       // the issues of the projects whose tabs show them
+	talks   map[string]*board.Talk        // the issues in tabs, and those closed with something still to send
 	looks   map[string]context.CancelFunc // ends finding what happened, by the activity tab that asked
 	clients clients                       // of the windows with a desk, for the boards
 
@@ -91,7 +91,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	a := &app{desk: keptDesk(store.Store{Dir: filepath.Join(dir, "granska")}), store: store.Store{Dir: filepath.Join(dir, "granska")}, later: make(chan func(), 16), stop: func() {}, o: o, windows: map[string]*change.Window{},
-		desks: map[int]*deskWindow{}, boards: map[string]*board.Board{}, threads: map[string]issuesui.Thread{}, looks: map[string]context.CancelFunc{}}
+		desks: map[int]*deskWindow{}, boards: map[string]*board.Board{}, talks: map[string]*board.Talk{}, looks: map[string]context.CancelFunc{}}
 	if a.settings, err = a.store.Settings(); err != nil {
 		return fmt.Errorf("reading the settings: %w", err)
 	}
@@ -122,7 +122,7 @@ func look(g *gunim.App) theme.Theme {
 	if err != nil {
 		return widget.Dark()
 	}
-	base := widget.Light().With(codeview.Light...).With(dock.Light...).With(calendar.Light...)
+	base := widget.Light().With(codeview.Light...).With(dock.Light...).With(calendar.Light...).With(chat.Light...).With(kit.Light...)
 	if l.Dark {
 		base = widget.Dark()
 	}

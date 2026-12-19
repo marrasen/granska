@@ -205,6 +205,7 @@ var needs = []struct{ For, Name, Words string }{
 	{"mark as reviewed", "create_work_item", "Work item: Create"},
 	{"mark as reviewed", "update_work_item", "Work item: Update"},
 	{"mark as reviewed", "delete_work_item", "Work item: Delete"},
+	{"comment on issues", "create_work_item", "Work item: Create"},
 	{"comment", "create_merge_request", "Merge request: Create"},
 	{"resolve threads", "update_merge_request", "Merge request: Update"},
 	{"approve", "approve_merge_request", "Merge request: Approve"},
@@ -276,7 +277,7 @@ type MR struct {
 	MergedAt  *time.Time `json:"merged_at"`
 	Created   time.Time  `json:"created_at"`
 	SHA       string     `json:"sha"` // the head
-	Labels    []string   `json:"labels"`
+	Labels    Labels     `json:"labels"`
 	Comments  int        `json:"user_notes_count"`
 	Reviewers []User     `json:"reviewers"`
 	Conflicts bool       `json:"has_conflicts"`
@@ -285,6 +286,23 @@ type MR struct {
 		Start string `json:"start_sha"`
 		Head  string `json:"head_sha"`
 	} `json:"diff_refs"` // only when a single merge request is asked for
+}
+
+// Labels are a merge request's. A list of merge requests gives them with their colours, if it is asked to, and else they
+// come as names.
+type Labels []Label
+
+// UnmarshalJSON implements [json.Unmarshaler].
+func (l *Labels) UnmarshalJSON(b []byte) error {
+	var names []string
+	if json.Unmarshal(b, &names) != nil {
+		return json.Unmarshal(b, (*[]Label)(l))
+	}
+	*l = make(Labels, len(names))
+	for i, n := range names {
+		(*l)[i].Name = n
+	}
+	return nil
 }
 
 // Version is the server's version.

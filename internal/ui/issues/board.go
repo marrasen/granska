@@ -2,13 +2,13 @@ package issues
 
 import (
 	"fmt"
-	"image/color"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/marrasen/granska/internal/flow/issues"
 	"github.com/marrasen/granska/internal/model"
+	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/anim"
 	"github.com/marrasen/gunim/geom"
@@ -235,7 +235,7 @@ func (l *lane) set(it issues.Lane, u *gunim.UI) {
 	l.title.Text = it.Title
 	l.count.Text = strconv.Itoa(len(it.Issues))
 	l.dot.Ink = widget.Placeholder
-	if c, ok := hex(it.Color); ok {
+	if c, ok := kit.Hex(it.Color); ok {
 		l.dot.Ink = theme.Fixed(c)
 	}
 	l.shown = it.Issues
@@ -326,11 +326,7 @@ func (s *Screen) card(is model.Issue, lane string, drags bool) gunim.Node {
 	if len(is.Labels) > 0 {
 		var chips []gunim.Node
 		for _, name := range is.Labels {
-			b := widget.NewBadge(name)
-			if c, ok := hex(s.colour[name]); ok {
-				b.Ink = theme.Fixed(c)
-			}
-			chips = append(chips, b)
+			chips = append(chips, kit.Tag(name, s.colour[name]))
 		}
 		parts = append(parts, widget.NewWrap(chips...))
 	}
@@ -343,7 +339,7 @@ func (s *Screen) card(is model.Issue, lane string, drags bool) gunim.Node {
 	space := widget.NewSpacer()
 	foot = append(foot, space)
 	for _, p := range is.Assignees {
-		foot = append(foot, widget.NewAvatar(p.Name))
+		foot = append(foot, kit.Avatar(p.Name))
 	}
 	row := widget.Row(foot...)
 	row.Grow(space, 1)
@@ -382,13 +378,4 @@ func (d *dragged) Handle(e input.Event, u *gunim.UI) bool {
 		d.press, d.clicks = p.Pos, p.Clicks
 	}
 	return d.Draggable.Handle(e, u)
-}
-
-// hex reads a colour as GitLab writes it, as #1f75cb.
-func hex(s string) (color.NRGBA, bool) {
-	v, err := strconv.ParseUint(strings.TrimPrefix(s, "#"), 16, 32)
-	if err != nil || len(s) != 7 || s[0] != '#' {
-		return color.NRGBA{}, false
-	}
-	return color.NRGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 255}, true
 }

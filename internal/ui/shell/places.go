@@ -9,7 +9,6 @@ import (
 	"github.com/marrasen/granska/internal/ui/code"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
-	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
 	"github.com/marrasen/gunim/widget/dock"
@@ -413,52 +412,4 @@ func (s *Shell) arrows() {
 	if s.at+1 < len(s.way) {
 		s.forward.Ink = theme.Token[color.NRGBA]{}
 	}
-}
-
-// tabMenu offers to close the tab clicked with the second button, and others of its bar.
-func (s *Shell) tabMenu() *widget.ContextMenu {
-	m := widget.NewContextMenu(s.dock, nil)
-	var on string // the tab clicked
-	tabs := func() (ids []string, at int) {
-		if g := s.layout.GroupOf(on); g != nil {
-			for _, k := range g.Kids {
-				ids = append(ids, k.ID)
-			}
-		}
-		return ids, slices.Index(ids, on)
-	}
-	shut := func(ids []string) bool {
-		return slices.ContainsFunc(ids, func(id string) bool { return id != diffPane })
-	}
-	m.Prepare = func(at geom.Point, u *gunim.UI) bool {
-		on = ""
-		for _, id := range s.layout.Items() {
-			if r, ok := s.dock.TabRect(id); ok && r.Contains(at) {
-				on = id
-			}
-		}
-		ids, i := tabs()
-		if i < 0 {
-			return false
-		}
-		others := slices.Delete(slices.Clone(ids), i, i+1)
-		m.SetItems([]widget.MenuItem{{Label: "Close", Hint: "Ctrl+W", Disabled: on == diffPane},
-			{Label: "Close others", Disabled: !shut(others)},
-			{Label: "Close to the left", Disabled: !shut(ids[:i])},
-			{Label: "Close to the right", Disabled: !shut(ids[i+1:])},
-			{Label: "Close all", Disabled: !shut(ids), Break: true}})
-		return true
-	}
-	m.OnPick = func(pick int, u *gunim.UI) gunim.Intent {
-		ids, i := tabs()
-		if i < 0 {
-			return nil
-		}
-		gone := [][]string{{on}, slices.Delete(slices.Clone(ids), i, i+1), ids[:i], ids[i+1:], ids}[pick]
-		for _, id := range gone {
-			s.close(id, u)
-		}
-		return nil
-	}
-	return m
 }

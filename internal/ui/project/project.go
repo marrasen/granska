@@ -148,7 +148,11 @@ func (p *Pane) item(k widget.Key) widget.TreeItem {
 	ink := func(t theme.Token[color.NRGBA]) { it.IconInk = &t }
 	switch p.changed[string(k)] {
 	case 0:
-		ink(widget.Placeholder)
+		if it.Branch {
+			ink(widget.Placeholder)
+		} else {
+			ink(kit.FileInk(name))
+		}
 	case 'A':
 		ink(codeview.AddInk)
 		it.Detail = "new"

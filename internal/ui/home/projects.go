@@ -128,21 +128,22 @@ func (p *Projects) item(k widget.Key) widget.TreeItem {
 		}
 		return ""
 	}
+	amber, teal, green := kit.Amber, kit.Teal, kit.Green
 	switch {
 	case s == allKey:
-		return widget.TreeItem{Text: "To review", Icon: icon.Inbox, Detail: n(allKey), Face: widget.MediumFont}
+		return widget.TreeItem{Text: "To review", Icon: icon.Inbox, IconInk: &amber, Detail: n(allKey), Face: widget.MediumFont}
 	case s == eventsKey:
-		return widget.TreeItem{Text: "Recent activity", Icon: icon.History, Face: widget.MediumFont}
+		return widget.TreeItem{Text: "Recent activity", Icon: icon.History, IconInk: &teal, Face: widget.MediumFont}
 	case strings.HasPrefix(s, groupOf):
 		g := strings.TrimPrefix(s, groupOf)
 		ic := icon.FolderOpen
 		if p.shut[g] {
 			ic = icon.Folder
 		}
-		return widget.TreeItem{Text: path.Base(g), Depth: strings.Count(g, "/"), Branch: true, Open: !p.shut[g], Icon: ic, Detail: n(g)}
+		return widget.TreeItem{Text: path.Base(g), Depth: strings.Count(g, "/"), Branch: true, Open: !p.shut[g], Icon: ic, IconInk: &amber, Detail: n(g)}
 	}
 	full := strings.TrimPrefix(s, project1)
-	it := widget.TreeItem{Text: path.Base(full), Depth: strings.Count(full, "/"), Icon: icon.GitPullRequest, Detail: n(full)}
+	it := widget.TreeItem{Text: path.Base(full), Depth: strings.Count(full, "/"), Icon: icon.GitPullRequest, IconInk: &green, Detail: n(full)}
 	if p.failed[full] {
 		ink := widget.FieldError
 		it.IconInk, it.Detail = &ink, "couldn't load"

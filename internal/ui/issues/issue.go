@@ -1,16 +1,21 @@
 package issues
 
 import (
+	"image/color"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/marrasen/granska/internal/flow/issues"
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
+	"github.com/marrasen/gunim/chat"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/icon"
 	"github.com/marrasen/gunim/input"
+	"github.com/marrasen/gunim/markdown"
 	"github.com/marrasen/gunim/paint"
 	"github.com/marrasen/gunim/theme"
 	"github.com/marrasen/gunim/widget"
@@ -22,58 +27,76 @@ type Read struct {
 	IID     int
 }
 
-// Thread answers [Read].
+// Talk is something the user did in an issue's conversation: one of package chat's intents.
+type Talk struct {
+	Project string
+	IID     int
+	In      gunim.Intent
+}
+
+// Thread is an issue and what is said about it.
 type Thread struct {
 	Project string
 	IID     int
-	Issue   model.Issue
-	Notes   []model.Note // the oldest first, without what GitLab notes by itself
-	Failed  string
-	Now     time.Time
+	issues.TalkView
+	Now time.Time
 }
 
-// Detail shows an issue and its comments.
+// Detail shows an issue, and the comments on it as a conversation, with its description first.
 type Detail struct {
 	*kit.Pane
-	project string
-	issue   model.Issue
-	now     time.Time
+	// Tell shows a notice over the window.
+	Tell func(t kit.Told, u *gunim.UI)
 
-	title  *widget.Label
-	about  *widget.Label
-	labels *stack
-	body   *kit.Text
-	notes  *stack
-	count  *widget.Label
-	asking *kit.Doing
-	failed *widget.Label
-	scroll *widget.Scroll
+	project string
+	thread  Thread
+	chat    *chat.View
+	shown   bool // the conversation shows thread
+
+	title   *widget.Label
+	state   *widget.Badge
+	about   *row
+	labels  *row
+	asking  *kit.Doing
+	failed  *widget.Label
+	failing *widget.Fold
 }
 
 // NewDetail makes the tab of an issue, which shows what is known of it until [Detail.Set].
 func NewDetail(project string, is model.Issue) *Detail {
-	d := &Detail{project: project, issue: is, title: widget.NewLabel(""), about: label("", true), labels: &stack{}, body: kit.Markdown("", kit.Prose{}),
-		notes: &stack{gap: 14}, count: label("", false), asking: kit.NewDoing(false), failed: label("", false)}
+	d := &Detail{project: project, title: widget.NewLabel(""), state: widget.NewBadge(""), about: newRow(), labels: newRow(),
+		asking: kit.NewDoing(false), failed: label("", false)}
+	d.thread.Issue = is
 	d.title.Face, d.title.MaxLines, d.title.Selectable = widget.MediumFont, 3, true
-	d.failed.Color, d.failed.MaxLines = widget.FieldError, 3
-	d.count.Face = widget.MediumFont
+	d.title.Size = theme.Fixed[float32](17)
+	d.state.Dot = true
+	d.failed.Color, d.failed.MaxLines, d.failed.Selectable = widget.FieldError, 3, true
+	d.failing = widget.NewFold(d.failed, false)
 	button := func(ic *icon.Icon, tip string, do func(u *gunim.UI) gunim.Intent) *widget.IconButton {
 		b := widget.NewIconButton(ic, tip)
 		b.KeepFocus, b.OnClick = true, do
 		return b
 	}
-	tools := widget.Row(d.asking, button(icon.RefreshCw, kit.KeySync.Tip(), func(*gunim.UI) gunim.Intent { return Read{d.project, d.issue.IID} }),
-		button(icon.ExternalLink, "Open in GitLab", func(*gunim.UI) gunim.Intent { return kit.Link{URL: d.issue.URL, Sure: true} }))
-	head := widget.Row(d.title, tools)
+	tools := widget.Row(d.asking, button(icon.RefreshCw, kit.KeySync.Tip(), func(u *gunim.UI) gunim.Intent { return d.read(u) }),
+		button(icon.ExternalLink, "Open in GitLab", func(*gunim.UI) gunim.Intent { return kit.Link{URL: d.thread.Issue.URL, Sure: true} }))
+	head := gap(widget.Row(d.title, tools), 8)
 	head.Grow(d.title, 1)
-	col := widget.Column(head, d.about, d.labels, d.failed, widget.NewDivider(), d.body, widget.NewDivider(), d.count, d.notes)
-	col.Cross, col.Gap = widget.CrossStretch, theme.Fixed[float32](10)
-	box := widget.NewBox(col)
-	box.Padding = theme.Fixed(geom.Insets{Left: 24, Right: 24, Top: 18, Bottom: 24})
-	d.scroll = widget.NewScroll(box)
-	d.Pane = kit.NewPane(d.scroll, nil, func(e input.KeyPress, u *gunim.UI) bool {
+	line := gap(widget.Row(d.state, d.about), 8)
+	line.Cross = widget.CrossCenter
+	line.Grow(d.about, 1)
+	col := gap(widget.Column(head, line, d.labels, d.failing), 8)
+	col.Cross, col.PartGaps = widget.CrossStretch, true
+	top := widget.NewBox(col)
+	top.Padding = theme.Fixed(geom.Insets{Left: 18, Right: 12, Top: 12, Bottom: 10})
+	top.Edge, top.Sides = widget.DividerInk, widget.EdgeBottom
+
+	d.chat = chat.NewView(chat.Options{Placeholder: "Write a comment", Hints: []string{"Ctrl+Enter sends. Markdown works", "@ mentions someone, and : finds an emoji"},
+		FromStart: true, SendCtrlEnter: true, JoinLines: true, WithdrawLabel: "Delete", Complete: d.mention,
+		Tint:   func(name string) (color.NRGBA, bool) { return kit.Tint(name), true },
+		Reacts: func(e string) bool { return issues.EmojiName(e) != "" }})
+	d.Pane = kit.NewPane(d.chat, top, func(e input.KeyPress, u *gunim.UI) bool {
 		if e.Key == input.KeyF5 && e.Mods == 0 {
-			u.Send(d, Read{d.project, d.issue.IID})
+			u.Send(d, d.read(u))
 			return true
 		}
 		return false
@@ -83,83 +106,220 @@ func NewDetail(project string, is model.Issue) *Detail {
 	return d
 }
 
+func (d *Detail) read(u *gunim.UI) gunim.Intent {
+	d.asking.Set("Updating", u)
+	return Read{d.project, d.thread.Issue.IID}
+}
+
 // Focus is what takes the keyboard as the tab shows.
-func (d *Detail) Focus() gunim.Node { return d.scroll }
+func (d *Detail) Focus() gunim.Node { return d.chat }
 
 // Key is the tab's: the project and the issue's number.
-func (d *Detail) Key() (string, int) { return d.project, d.issue.IID }
+func (d *Detail) Key() (string, int) { return d.project, d.thread.Issue.IID }
 
-// Set shows the issue as GitLab has it now.
+// mention finds who may be mentioned, by their name or username, as GitLab knows them by the latter.
+func (d *Detail) mention(trigger rune, query string) (out []widget.Completion) {
+	if trigger != '@' {
+		return nil
+	}
+	q := strings.ToLower(query)
+	for _, p := range d.thread.People {
+		if strings.HasPrefix(strings.ToLower(p.Username), q) || strings.Contains(" "+strings.ToLower(p.Name), " "+q) {
+			out = append(out, widget.Completion{Text: "@" + p.Username, Label: p.Name + "  @" + p.Username, Swatch: kit.Tint(p.Name)})
+		}
+	}
+	return out
+}
+
+// MapIntent implements [gunim.IntentMapper]: what the user does in the conversation says which issue it is about.
+func (d *Detail) MapIntent(in gunim.Intent, u *gunim.UI) gunim.Intent {
+	switch in := in.(type) {
+	case chat.Submitted, chat.Drafted, chat.ReactionToggled, chat.ReplyAsked, chat.EditAsked, chat.RetryAsked, chat.Cancelled:
+		return d.said(in)
+	case chat.WithdrawAsked:
+		d.sure(in, u)
+		return nil
+	case chat.ImagePasted:
+		d.Tell(kit.Told{Title: "Pictures can't be pasted here yet", Body: "Add the picture in GitLab instead.", Kind: widget.ToastInfo}, u)
+		return nil
+	case chat.OlderAsked: // all of them are here
+		return nil
+	case markdown.Link:
+		return kit.Link{URL: d.address(in.URL)}
+	}
+	return in
+}
+
+func (d *Detail) said(in gunim.Intent) gunim.Intent { return Talk{d.project, d.thread.Issue.IID, in} }
+
+// sure asks before a comment is deleted, as GitLab can't bring it back. One that never got there goes at once.
+func (d *Detail) sure(in chat.WithdrawAsked, u *gunim.UI) {
+	for _, s := range d.thread.Said {
+		if s.Key == in.ID && s.ID == 0 {
+			u.Send(d, d.said(in))
+			return
+		}
+	}
+	box := widget.NewDialog("Delete this comment?")
+	words := label("It will be deleted in GitLab for everyone. This can't be undone.", false)
+	words.MaxLines = 3
+	box.Body, box.Danger = words, true
+	box.SetButtons("Delete", "Cancel")
+	box.OnAccept = func(*gunim.UI) gunim.Intent { return d.said(in) }
+	u.Insert(d, box)
+}
+
+// address is where a link in what is said goes, as GitLab shortens those to itself.
+func (d *Detail) address(to string) string {
+	base, err := url.Parse(d.thread.Issue.URL)
+	if err != nil {
+		return to
+	}
+	if strings.HasPrefix(to, "/uploads/") {
+		project, _, _ := strings.Cut(d.thread.Issue.URL, "/-/")
+		return project + to
+	}
+	if at, err := base.Parse(to); err == nil {
+		return at.String()
+	}
+	return to
+}
+
+// Set shows the issue and its conversation as they are now.
 func (d *Detail) Set(t Thread, u *gunim.UI) {
+	if t.Issue.Title == "" { // not read yet
+		t.Issue = d.thread.Issue
+	}
+	d.thread, d.shown = t, false
 	u = kit.In(d, u)
-	if t.Issue.IID != 0 {
-		d.issue = t.Issue
+	failed := ""
+	if t.Failed != "" {
+		failed = "Couldn't load the issue. " + kit.Shorten(t.Failed, 300)
+		d.failed.Text = failed
 	}
-	d.now = t.Now
-	d.failed.Text = t.Failed
-	d.asking.Set("", u)
+	d.failing.SetOpen(failed != "", u)
+	if t.Read || failed != "" {
+		d.asking.Set("", u)
+	}
 	d.show(u)
-	var kids []gunim.Node
-	for _, n := range t.Notes {
-		who := label(n.Author+" · "+kit.Ago(t.Now.Sub(n.At)), true)
-		who.Face = widget.BadgeFont
-		c := widget.Column(who, kit.Markdown(n.Body, kit.Prose{}))
-		c.Cross, c.Gap = widget.CrossStretch, theme.Fixed[float32](4)
-		box := widget.NewBox(c)
-		box.Padding = theme.Fixed(geom.Insets{Left: 12, Right: 12, Top: 8, Bottom: 10})
-		box.Fill, box.Edge = widget.PanelFill, widget.DividerInk
-		kids = append(kids, box)
+	if u != nil {
+		d.converse(u)
 	}
-	d.count.Text = kit.Count(len(t.Notes), "comment")
-	if len(t.Notes) == 0 && t.Failed == "" {
-		d.count.Text = "No comments"
+}
+
+// Transition implements [gunim.Transitioner]: as the tab comes into the window, the conversation gets what came before.
+func (d *Detail) Transition(p gunim.Presence, f gunim.Frame) bool {
+	if p == gunim.Entering && !d.shown {
+		d.shown = true
+		f.UI().After(0, func(u *gunim.UI) {
+			if u.Holds(d) {
+				d.converse(u)
+			}
+		})
 	}
-	d.notes.set(kids, u)
+	return true
+}
+
+// converse shows the conversation.
+func (d *Detail) converse(u *gunim.UI) {
+	t := d.thread
+	if !t.Read && len(t.Said) == 0 {
+		return
+	}
+	d.shown = true
+	c := chat.Conversation{ID: d.project + "#" + strconv.Itoa(t.IID), Title: t.Issue.Title, Editing: t.Editing, Draft: chat.Draft{Text: t.Draft, Seq: t.Drafts}}
+	msgs := make([]chat.Message, len(t.Said))
+	for i, s := range t.Said {
+		m := chat.Message{ID: s.Key, Author: s.Author.Name, Mine: s.Mine, At: s.At.Local(), Body: s.Body, Edited: s.Edited}
+		switch {
+		case s.Sending:
+			m.State = chat.Pending
+		case s.Failed:
+			m.State = chat.Failed
+		}
+		if i == 0 && strings.TrimSpace(s.Body) == "" {
+			m.Body = "*No description*"
+		}
+		if s.To != "" {
+			m.Reply = d.quote(s.To)
+		}
+		for _, r := range s.Reactions {
+			m.Reactions = append(m.Reactions, reaction(r, t.Me))
+		}
+		msgs[i] = m
+	}
+	if t.Replying != "" {
+		c.Replying = d.quote(t.Replying)
+	}
+	c.Items = chat.Timeline(msgs, t.Now, "")
+	d.chat.Set(c, u)
+}
+
+// quote is the comment of a key as an answer to it shows it.
+func (d *Detail) quote(key string) chat.Quote {
+	for _, s := range d.thread.Said {
+		if s.Key == key {
+			return chat.Quote{ID: key, Author: s.Author.Name, Text: s.Body}
+		}
+	}
+	return chat.Quote{ID: key, Gone: true}
+}
+
+func reaction(r model.Reaction, me model.Person) chat.Reaction {
+	out := chat.Reaction{Emoji: issues.Emoji(r.Name), Count: len(r.Who)}
+	var who []string
+	for _, p := range r.Who {
+		if p.Username == me.Username {
+			out.Mine = true
+			who = append([]string{"You"}, who...)
+		} else {
+			who = append(who, p.Name)
+		}
+	}
+	out.Who = strings.Join(who, ", ")
+	return out
 }
 
 // show shows what is known of the issue itself.
 func (d *Detail) show(u *gunim.UI) {
-	is := d.issue
-	d.title.Text = is.Title + "  #" + strconv.Itoa(is.IID)
-	state := "Open"
+	is, now := d.thread.Issue, d.thread.Now
+	d.title.Text = is.Title
+	d.state.Text, d.state.Ink = "Open", kit.Green
 	if is.State == "closed" {
-		state = "Closed"
+		d.state.Text, d.state.Ink = "Closed", kit.Violet
 	}
-	about := []string{state, "opened by " + is.Author}
-	var who []string
-	for _, p := range is.Assignees {
-		who = append(who, p.Name)
+	about := []gunim.Node{label("#"+strconv.Itoa(is.IID), true)}
+	if is.Author != "" {
+		about = append(about, label("opened by", true), kit.Avatar(is.Author), label(is.Author, false))
 	}
-	if len(who) > 0 {
-		about = append(about, "assigned to "+strings.Join(who, ", "))
+	if len(is.Assignees) > 0 {
+		about = append(about, label("· assigned to", true))
+		for _, p := range is.Assignees {
+			about = append(about, kit.Avatar(p.Name), label(p.Name, false))
+		}
 	}
 	if is.Milestone != nil {
-		about = append(about, "milestone "+is.Milestone.Title)
+		m := widget.NewIcon(icon.Milestone, "Milestone")
+		m.Color = kit.Teal
+		about = append(about, label("·", true), m, label(is.Milestone.Title, false))
 	}
-	if !is.Updated.IsZero() && !d.now.IsZero() {
-		about = append(about, "updated "+kit.Ago(d.now.Sub(is.Updated)))
+	if !is.Updated.IsZero() && !now.IsZero() {
+		about = append(about, label("· updated "+kit.Ago(now.Sub(is.Updated)), true))
 	}
-	d.about.Text = strings.Join(about, " · ")
-	d.about.MaxLines = 2
+	d.about.set(about, u)
 	var chips []gunim.Node
 	for _, name := range is.Labels {
-		chips = append(chips, widget.NewBadge(name))
+		chips = append(chips, kit.Tag(name, d.thread.Colours[name]))
 	}
-	d.labels.set([]gunim.Node{widget.NewWrap(chips...)}, u)
-	words := is.Description
-	if strings.TrimSpace(words) == "" {
-		words = "*No description*"
-	}
-	d.body.Set(words, u)
+	d.labels.set(chips, u)
 }
 
-// stack lays nodes one under another, and they may change.
-type stack struct {
-	kids []gunim.Node
-	gap  float32
-}
+// row lays nodes one after another, over as many lines as they take, and they may change. With none it takes no room.
+type row struct{ kids []gunim.Node }
 
-func (s *stack) set(kids []gunim.Node, u *gunim.UI) {
+func newRow() *row { return &row{} }
+
+func (s *row) set(kids []gunim.Node, u *gunim.UI) {
 	u = kit.In(s, u)
 	if u != nil {
 		for _, k := range s.kids {
@@ -176,23 +336,35 @@ func (s *stack) set(kids []gunim.Node, u *gunim.UI) {
 }
 
 // Children implements [gunim.Composite].
-func (s *stack) Children() []gunim.Node { return s.kids }
+func (s *row) Children() []gunim.Node { return s.kids }
 
 // Layout implements [gunim.Node].
-func (s *stack) Layout(c gunim.Constraints, _ gunim.Frame, kids gunim.Children) geom.Size {
-	var y float32
-	for i := range kids.Len() {
-		if i > 0 {
-			y += s.gap
+func (s *row) Layout(c gunim.Constraints, _ gunim.Frame, kids gunim.Children) geom.Size {
+	const space = 6
+	var x, y, high float32
+	line := 0 // the first of the line
+	size := make([]geom.Size, kids.Len())
+	at := make([]geom.Point, kids.Len())
+	level := func(to int) { // each stands in the middle of its line
+		for i := line; i < to; i++ {
+			kids.At(i).Place(geom.Pt(at[i].X, y+(high-size[i].H)/2))
 		}
-		kids.At(i).Place(geom.Pt(0, y))
-		y += kids.At(i).Layout(gunim.Constraints{Min: geom.Sz(c.Max.W, 0), Max: c.Max}).H
 	}
-	return geom.Sz(c.Max.W, y)
+	for i := range kids.Len() {
+		size[i] = kids.At(i).Layout(gunim.Loose(c.Max))
+		if x > 0 && x+size[i].W > c.Max.W {
+			level(i)
+			x, y, high, line = 0, y+high+space, 0, i
+		}
+		at[i].X = x
+		x, high = x+size[i].W+space, max(high, size[i].H)
+	}
+	level(kids.Len())
+	return geom.Sz(c.Max.W, y+high)
 }
 
 // Paint implements [gunim.Node].
-func (s *stack) Paint(p *paint.Painter, _ gunim.Frame, _ geom.Size, kids gunim.Children) {
+func (s *row) Paint(p *paint.Painter, _ gunim.Frame, _ geom.Size, kids gunim.Children) {
 	for i := range kids.Len() {
 		kids.At(i).Paint(p)
 	}

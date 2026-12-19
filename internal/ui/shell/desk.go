@@ -140,7 +140,7 @@ func NewDesk(win int, st DeskState) *Desk {
 	d.choices.Placeholder = "Search projects to follow"
 	d.choices.OnPick = func(i int, _ *gunim.UI) gunim.Intent { return homeui.Add{Project: d.offered[i]} }
 
-	d.dock.Content, d.dock.Face, d.dock.Keys = d.pane, d.face, true
+	d.dock.Content, d.dock.Face, d.dock.Keys, d.dock.TabMenu, d.dock.CloseKey = d.pane, d.face, true, true, "Ctrl+W"
 	d.dock.OnChange = func(c dock.Change, u *gunim.UI) gunim.Intent {
 		switch c := c.(type) {
 		case dock.Show:
@@ -311,6 +311,7 @@ func (d *Desk) pane(id string) gunim.Node {
 			is = model.Issue{IID: iid}
 		}
 		v := issuesui.NewDetail(project, is)
+		v.Tell = d.tell
 		if t, ok := d.threads[id]; ok {
 			v.Set(t, nil)
 		}
@@ -325,30 +326,33 @@ func (d *Desk) pane(id string) gunim.Node {
 // face is how a tab looks.
 func (d *Desk) face(n *dock.Node) dock.Face {
 	if n.ID == ProjectsTab {
-		return dock.Face{Title: "Projects", Icon: icon.FolderTree}
+		return dock.Face{Title: "Projects", Icon: icon.FolderTree, IconInk: &kit.Amber}
 	}
 	what, project, iid := ParseTab(n.ID)
 	name := path.Base(project)
 	switch what {
 	case homeui.TabRequests:
 		if project == "" {
-			return dock.Face{Title: "To review", Icon: icon.Inbox, Closable: true}
+			return dock.Face{Title: "To review", Icon: icon.Inbox, IconInk: &kit.Amber, Closable: true}
 		}
-		return dock.Face{Title: name, More: "merge requests", Icon: icon.GitPullRequest, Closable: true}
+		return dock.Face{Title: name, More: "merge requests", Icon: icon.GitPullRequest, IconInk: &kit.Green, Closable: true}
 	case homeui.TabActivity:
 		if project == "" {
-			return dock.Face{Title: "Recent activity", Icon: icon.History, Closable: true}
+			return dock.Face{Title: "Recent activity", Icon: icon.History, IconInk: &kit.Teal, Closable: true}
 		}
-		return dock.Face{Title: name, More: "activity", Icon: icon.History, Closable: true}
+		return dock.Face{Title: name, More: "activity", Icon: icon.History, IconInk: &kit.Teal, Closable: true}
 	case homeui.TabIssues:
-		return dock.Face{Title: name, More: "issues", Icon: icon.Kanban, Closable: true}
+		return dock.Face{Title: name, More: "issues", Icon: icon.Kanban, IconInk: &kit.Blue, Closable: true}
 	case issueTab:
-		f := dock.Face{Title: "#" + strconv.Itoa(iid), More: name, Icon: icon.CircleDot, Closable: true}
+		f := dock.Face{Title: "#" + strconv.Itoa(iid), More: name, Icon: icon.CircleDot, IconInk: &kit.Green, Closable: true}
 		if is, ok := d.seen[n.ID]; ok && is.Title != "" {
 			f.Title += " " + kit.Shorten(is.Title, 30)
 		}
 		if t, ok := d.threads[n.ID]; ok && t.Issue.Title != "" {
 			f.Title = "#" + strconv.Itoa(iid) + " " + kit.Shorten(t.Issue.Title, 30)
+			if t.Issue.State == "closed" {
+				f.Icon, f.IconInk = icon.CircleCheck, &kit.Violet
+			}
 		}
 		return f
 	}

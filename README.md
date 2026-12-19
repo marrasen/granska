@@ -18,6 +18,7 @@ mark a merge request as reviewed by hand, also after it has merged. Built in Go 
 - **Files in tabs.** Every file opens at the merge request's own commit, in gunim's dock: drag tabs, split panes. Inline or
   side by side diff. Who changed each line, a file's history, and Markdown shown as it reads.
 - **Comments, answers, resolving and approving,** without leaving the diff.
+- **Talk in issues.** Comment, reply, mention and react as in a chat, in the issue's tab.
 - **Ask Claude** about selected lines, or put the question as a draft in the T3 Code thread that made the change.
 - **Light.** It is made for a laptop where a full IDE is too heavy.
 
@@ -49,7 +50,8 @@ Event and Work item, and *Code: Download*. For yourself it needs *User: Read* an
 | To | It also needs |
 | --- | --- |
 | mark as reviewed | Work Item: Create, Update and Delete |
-| comment and answer | Merge Request: Create |
+| comment on issues, edit and delete those comments, and react | Work Item: Create, Update and Delete |
+| comment and answer on merge requests | Merge Request: Create |
 | resolve threads | Merge Request: Update |
 | approve | Merge Request: Approve |
 | show the issue boards | Label: Read and Member: Read |

@@ -22,6 +22,7 @@ type Issue struct {
 	Author      User       `json:"author"`
 	URL         string     `json:"web_url"`
 	Description string     `json:"description"`
+	Created     time.Time  `json:"created_at"`
 	Updated     time.Time  `json:"updated_at"`
 	ClosedAt    *time.Time `json:"closed_at"`
 }
@@ -66,11 +67,6 @@ func (c *Client) Issues(ctx context.Context, project int, query url.Values, most
 func (c *Client) OneIssue(ctx context.Context, project, iid int) (Issue, error) {
 	var is Issue
 	return is, c.get(ctx, fmt.Sprintf("projects/%d/issues/%d", project, iid), nil, &is)
-}
-
-// IssueNotes are an issue's comments, the oldest first.
-func (c *Client) IssueNotes(ctx context.Context, project, iid int) ([]Note, error) {
-	return pages[Note](ctx, c, fmt.Sprintf("projects/%d/issues/%d/notes", project, iid), url.Values{"sort": {"asc"}, "order_by": {"created_at"}}, 1000)
 }
 
 // Boards are a project's issue boards.

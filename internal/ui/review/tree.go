@@ -116,8 +116,8 @@ func (s *Diff) item(k widget.Key) widget.TreeItem {
 		it.Icon = icon.FileSymlink
 		ink(widget.Placeholder)
 	default:
-		it.Icon = icon.File
-		ink(widget.Placeholder)
+		it.Icon = kit.FileIcon(f.Name)
+		ink(kit.FileInk(f.Name))
 	}
 	if f.Ticked {
 		it.Icon = icon.Check
