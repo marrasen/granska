@@ -72,7 +72,8 @@ type app struct {
 	syncing bool
 	resync  bool // once more, as a project came meanwhile
 
-	desk    dock.Layout                   // the tabs of the main window and of those dragged out of it
+	desk    dock.Layout // the tabs of the main window and of those dragged out of it
+	trail   shell.Trail
 	desks   map[int]*deskWindow           // those, by their number in the layout; the main window is 0 and isn't here
 	boards  map[string]*board.Board       // the issues of the projects whose tabs show them
 	talks   map[string]*board.Talk        // the issues in tabs, and those closed with something still to send

@@ -186,6 +186,8 @@ func NewDesk(win int, st DeskState) *Desk {
 func (d *Desk) Set(st DeskState, u *gunim.UI) {
 	d.state = st.Home
 	if now := marshal(st.Layout); now != d.shown {
+		on := d.dock.Active()
+		pane := d.layout.GroupOf(on)
 		d.shown, d.layout = now, st.Layout
 		d.dock.SetLayout(st.Layout, u)
 		mine := map[string]bool{}
@@ -202,6 +204,8 @@ func (d *Desk) Set(st DeskState, u *gunim.UI) {
 		if d.want != "" && mine[d.want] {
 			d.focus(d.want, u)
 			d.want = ""
+		} else if u != nil && pane != nil && !mine[on] {
+			d.back(pane.ID, u)
 		}
 	}
 	h := st.Home
@@ -254,7 +258,6 @@ func (d *Desk) open(id string, u *gunim.UI) {
 	d.want = id
 	if d.layout.Node(id) != nil {
 		if w, ok := d.layout.Where(id); ok && w == d.win {
-			d.dock.SetActive(id, u)
 			d.focus(id, u)
 			d.want = ""
 		}
@@ -262,13 +265,33 @@ func (d *Desk) open(id string, u *gunim.UI) {
 	u.Send(d, OpenTab{ID: id, Win: d.win, Near: d.dock.Active()})
 }
 
+// back puts the keys in the tab now in front of a pane, where the one they were in has gone, or else in another pane than
+// the projects if there is one.
+func (d *Desk) back(pane string, u *gunim.UI) {
+	to := ""
+	for _, id := range d.dock.Shown() {
+		if d.layout.GroupOf(id).ID == pane {
+			to = id
+			break
+		}
+		if to == "" || to == ProjectsTab {
+			to = id
+		}
+	}
+	if to != "" {
+		d.focus(to, u)
+	}
+}
+
 // focus puts the keys in a tab.
 func (d *Desk) focus(id string, u *gunim.UI) {
+	d.dock.SetActive(id, u)
 	n := d.pane(id)
 	if f, ok := n.(focusing); ok {
 		n = f.Focus()
 	}
 	if !u.HasFocus(n) {
+		u.Insert(d.dock, d.pane(id)) // it may be new, and is laid out only with the next frame
 		u.FocusFirstLaidOut(n)
 	}
 }

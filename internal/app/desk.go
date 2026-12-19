@@ -106,6 +106,7 @@ func (a *app) publish() error {
 
 // arranged does what the tabs open now need, keeps the layout and shows it.
 func (a *app) arranged() {
+	a.trail.Note(&a.desk)
 	want := map[string]bool{}
 	for _, id := range a.desk.Items() {
 		what, project, iid := shell.ParseTab(id)
@@ -267,6 +268,7 @@ func (a *app) look(in homeui.Look) {
 func (a *app) dropTabs(path string) {
 	for _, id := range a.desk.Items() {
 		if _, project, _ := shell.ParseTab(id); project == path {
+			a.trail.Leave(&a.desk, id)
 			a.desk.Remove(id)
 		}
 	}
@@ -282,6 +284,9 @@ func (a *app) hearDesk(in gunim.Intent) bool {
 		a.detach(in)
 	case dock.Change:
 		next := a.desk.Clone()
+		if c, ok := in.(dock.Close); ok {
+			a.trail.Leave(&next, c.ID)
+		}
 		if !next.Apply(in) {
 			break
 		}
@@ -357,6 +362,7 @@ func (a *app) detach(in dock.Detach) {
 		from = w.window
 	}
 	next := a.desk.Clone()
+	a.trail.Leave(&next, in.ID)
 	wid, ok := next.ToWindow(in.ID, nil)
 	if !ok || from == nil || !a.shown {
 		_ = a.publish() // the tab goes back

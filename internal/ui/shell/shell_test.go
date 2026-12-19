@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/marrasen/granska/internal/model"
+	homeui "github.com/marrasen/granska/internal/ui/home"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/gunimtest"
+	"github.com/marrasen/gunim/widget/dock"
 )
 
 // Files open in tabs, side by side if wanted, the way back opens again what was closed, and another change starts with the
@@ -36,6 +38,31 @@ func TestPlaces(t *testing.T) {
 	if mine, other := arranged(State{Layout: []byte(kept), Mine: true}), arranged(State{Layout: []byte(kept)}); !slices.Equal(mine.Items(), s.layout.Items()) ||
 		!slices.Equal(other.Items(), []string{listPane, aboutPane, diffPane}) {
 		t.Errorf("the next time come %q, and for another change %q", mine.Items(), other.Items())
+	}
+}
+
+// Closing an issue once led to the last tab of the row, or to the projects, rather than back to the board.
+func TestBackToBoard(t *testing.T) {
+	board, other, issue := Tab(homeui.TabIssues, "a/b"), Tab(homeui.TabActivity, ""), IssueTab("a/b", 1)
+	st, trail := DeskState{Layout: DeskLayout()}, Trail{}
+	for _, id := range []string{board, other, board, issue} {
+		if at := (dock.Target{At: Tab(homeui.TabRequests, ""), Index: -1}); st.Layout.Node(id) == nil {
+			st.Layout.Add(id, at)
+		}
+		st.Layout.Show(id)
+		trail.Note(&st.Layout)
+	}
+	d := NewDesk(0, st)
+	w, u := gunimtest.Show(t, geom.Sz(1200, 700), d)
+	d.focus(issue, u)
+	w.Frame(time.Second / 60)
+	st.Layout = st.Layout.Clone()
+	trail.Leave(&st.Layout, issue)
+	st.Layout.Remove(issue)
+	d.Set(st, u)
+	w.Frame(time.Second / 60)
+	if got := d.dock.Active(); got != board || !u.HasFocus(d.pane(board)) {
+		t.Errorf("closing the issue led to %q, with the keyboard there: %v", got, u.HasFocus(d.pane(board)))
 	}
 }
 

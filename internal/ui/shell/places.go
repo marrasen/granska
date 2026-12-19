@@ -66,6 +66,7 @@ func split(l *dock.Layout, pane string) string {
 
 // arrange shows the layout as it is now, has the files in sight read, and tells the application.
 func (s *Shell) arrange(u *gunim.UI) {
+	s.trail.Note(&s.layout)
 	s.dock.SetLayout(s.layout, u)
 	for _, id := range s.dock.Shown() {
 		if _, ok := fileOf(id); ok {
@@ -277,6 +278,7 @@ func (s *Shell) close(pane string, u *gunim.UI) {
 	if !reads(pane) {
 		s.homes[pane] = homeOf(l, pane)
 	}
+	s.trail.Leave(l, pane)
 	l.Remove(pane)
 	next := s.last
 	if pane == s.last {

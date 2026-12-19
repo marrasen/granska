@@ -127,6 +127,7 @@ type Shell struct {
 	md    *code.Preview // a Markdown file as it reads
 	files map[string]*code.Pane
 	homes map[string]home // where panes put away stood
+	trail Trail
 
 	last string  // the pane read in last
 	way  []place // read before and after the place at hand
@@ -192,6 +193,7 @@ func New(st State) *Shell {
 	s.dock.Content, s.dock.Face, s.dock.OnChange = s.pane, s.face, s.changed
 	s.dock.Keys, s.dock.Maximize, s.dock.TabMenu, s.dock.CloseKey = true, true, true, "Ctrl+W"
 	s.layout = arranged(st)
+	s.trail.Note(&s.layout)
 	s.dock.SetLayout(s.layout, nil)
 
 	ground := widget.NewBox(s.dock)
