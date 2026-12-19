@@ -3,7 +3,7 @@ module github.com/marrasen/granska
 go 1.27.5
 
 require (
-	github.com/marrasen/gunim v0.0.0-20261218203920-39205e6af9de
+	github.com/marrasen/gunim v0.0.0-20261219100035-6cabb2d2cac4
 	golang.org/x/sys v0.48.0
 )
 
