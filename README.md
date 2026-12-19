@@ -16,7 +16,7 @@ mark a merge request as reviewed by hand, also after it has merged. Built in Go 
 - **Go into the code from the diff.** Go to definition, usages, callers, implementations and hover, for Go, TypeScript,
   JavaScript and PHP. `Alt+Left` takes you back.
 - **Files in tabs.** Every file opens at the merge request's own commit, in gunim's dock: drag tabs, split panes. Inline or
-  side by side diff. Who changed each line, a file's history, and Markdown shown as it reads.
+  side by side diff. Who changed each line, a file's history, and a Markdown preview that looks like GitHub's.
 - **Comments, answers, resolving and approving,** without leaving the diff.
 - **Talk in issues.** Comment, reply, mention and react as in a chat, in the issue's tab.
 - **Ask Claude** about selected lines, or put the question as a draft in the T3 Code thread that made the change.

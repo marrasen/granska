@@ -4,6 +4,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/marrasen/granska/internal/tsx"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/gunim"
 	"github.com/marrasen/gunim/geom"
@@ -32,6 +33,7 @@ type Preview struct {
 func NewPreview() *Preview {
 	p := &Preview{name: label("Press m in a Markdown file to preview it here", true), view: markdown.New(""), left: map[string]float32{}}
 	p.name.MaxLines = 2
+	p.view.Density, p.view.Highlight = markdown.Document, tsx.ForLang
 	p.view.OnLink = func(url string) gunim.Intent {
 		if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") {
 			return kit.Link{URL: url} // the file is somebody else's, so the user is asked first
@@ -39,8 +41,10 @@ func NewPreview() *Preview {
 		p.Follow(url, p.u)
 		return nil
 	}
-	body := widget.NewBox(p.view)
-	body.Padding = theme.Fixed(geom.Insets{Left: 18, Right: 18, Top: 10, Bottom: 18})
+	middle := widget.Column(widget.NewSized(p.view, 860, 0)) // wider lines are hard to read
+	middle.Cross = widget.CrossCenter
+	body := widget.NewBox(middle)
+	body.Padding = theme.Fixed(geom.Insets{Left: 28, Right: 28, Top: 16, Bottom: 40})
 	top := widget.NewBox(p.name)
 	top.Padding = theme.Fixed(geom.Insets{Left: 14, Right: 12, Top: 8, Bottom: 6})
 	p.scroll = widget.NewScroll(body)

@@ -542,3 +542,14 @@ func ForName(name string) syntax.Highlighter {
 	}
 	return syntax.ForName(name)
 }
+
+// ForLang is the highlighter for a block of code in Markdown, by the language its fence names.
+func ForLang(lang string) syntax.Highlighter {
+	switch lang, _, _ = strings.Cut(strings.ToLower(lang), " "); lang {
+	case "typescript", "javascript":
+		return TSX
+	case "ts", "tsx", "js", "jsx", "mjs", "cjs":
+		return ForName("." + lang)
+	}
+	return syntax.ForLang(lang)
+}
