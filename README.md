@@ -19,7 +19,7 @@ mark a merge request as reviewed by hand, also after it has merged. Built in Go 
   side by side diff. Who changed each line, a file's history, and a Markdown preview that looks like GitHub's.
 - **Comments, answers, resolving and approving,** without leaving the diff.
 - **Read issues beside the board.** An issue opens in a split to the right, with its child items under its title.
-- **Write issues.** Create and edit them, with labels, assignee and milestone, from the board or the table.
+- **Write issues.** Create and edit them in place, beside the board or in their tab, with labels, assignee and milestone.
 - **Talk in issues.** Comment, reply, mention and react as in a chat, in the issue's tab.
 - **Ask Claude** about selected lines, or put the question as a draft in the T3 Code thread that made the change.
 - **Light.** It is made for a laptop where a full IDE is too heavy.

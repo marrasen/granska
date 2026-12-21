@@ -55,48 +55,109 @@ type written struct {
 	going    bool // on its way
 }
 
-// Forms is the dialog where issues are written in a window, and what is written there and not saved.
-type Forms struct {
-	On   gunim.Node // the window's page, as a tab has no place for a dialog
+// Drafts are what is written of issues in a window and not saved, until granska closes. An issue is written in its own
+// tab, and a new one in a tab of its own.
+type Drafts struct {
+	On   gunim.Node // the window's page, for asking
 	Tell func(t kit.Told, u *gunim.UI)
+	// Made shows an issue just made, in place of the tab it was written in.
+	Made func(project string, iid int, u *gunim.UI)
 
 	kept map[key]*written
-	key  key
-	box  *widget.Dialog // or nil
+	open map[key]*editor // where each is written now
+}
+
+// has reports whether there is something written of an issue.
+func (d *Drafts) has(k key) bool { return d.kept[k] != nil }
+
+// keep keeps what is written while it differs from what there was.
+func (d *Drafts) keep(k key, w *written) {
+	if d.kept == nil {
+		d.kept = map[key]*written{}
+	}
+	if same(w.was, w.now) && !w.going {
+		delete(d.kept, k)
+	} else {
+		d.kept[k] = w
+	}
+}
+
+func same(a, b issues.Fields) bool {
+	return a.Title == b.Title && a.Description == b.Description && slices.Equal(a.Labels, b.Labels) && slices.Equal(a.Assignees, b.Assignees) && a.Milestone == b.Milestone
+}
+
+// Saved tells how it went, where it was written if that still shows.
+func (d *Drafts) Saved(s Saved, u *gunim.UI) {
+	k := key{s.Project, s.IID}
+	w := d.kept[k]
+	if w == nil || !w.going {
+		return
+	}
+	w.going = false
+	e := d.open[k]
+	here := e != nil && e.w == w && u.Holds(e)
+	if s.Failed == "" { // a new one stays busy until its tab shows the issue made
+		delete(d.kept, k)
+		switch name := "#" + strconv.Itoa(s.Made); {
+		case s.Partly != "":
+			d.Tell(kit.Told{Title: "Saved, but not all of it", Body: s.Partly, Kind: widget.ToastWarning}, u)
+		case s.Made != 0:
+			d.Tell(kit.Told{Title: "Issue " + name + " created", Kind: widget.ToastInfo}, u)
+		}
+		switch {
+		case s.Made != 0 && d.Made != nil:
+			delete(d.open, k)
+			d.Made(s.Project, s.Made, u)
+		case here:
+			e.leave(u)
+		}
+		return
+	}
+	if s.Theirs != nil {
+		w.was.Description = *s.Theirs
+	}
+	if here {
+		e.busy(false, u)
+		e.wrong.Text = s.Failed
+		e.failed.SetOpen(true, u)
+		u.Invalidate()
+		return
+	}
+	d.Tell(kit.Told{Title: "Couldn't save the issue", Body: s.Failed + ". Your text is kept: open the issue to edit it again", Kind: widget.ToastError}, u)
+}
+
+// editor is where an issue is written, in its tab: one that is there, or with no IID a new one. What was written before and
+// not saved is there again. Ctrl+Enter in it saves, and Escape leaves it while nothing is changed.
+type editor struct {
+	*widget.Scroll
+	drafts *Drafts
+	key    key
+	w      *written
+	left   func(u *gunim.UI) // shows the issue again, or closes the tab of a new one
 
 	title  *widget.TextField
 	words  *widget.TextArea
 	labels *labels
 	person *widget.Dropdown
 	stone  *widget.Dropdown
+	save   *widget.Button
+	cancel *widget.Button
 	wrong  *widget.Label
 	failed *widget.Fold
 	doing  *kit.Doing
 }
 
-// Open has the user write an issue, in a dialog: one that is there, or with no IID a new one. What they wrote before and
-// didn't save is there again.
-func (f *Forms) Open(project string, iid int, was issues.Fields, c Choices, u *gunim.UI) {
-	if f.box != nil {
-		return
-	}
-	if f.kept == nil {
-		f.kept = map[key]*written{}
-	}
-	f.key = key{project, iid}
-	w, again := f.kept[f.key]
-	if !again {
+func newEditor(d *Drafts, project string, iid int, was issues.Fields, c Choices, left func(u *gunim.UI)) *editor {
+	e := &editor{drafts: d, key: key{project, iid}, left: left}
+	w := d.kept[e.key]
+	if w == nil {
 		w = &written{was: was, now: was}
 	}
-	name, ok := "New issue", "Create"
-	if iid != 0 {
-		name, ok = "Edit #"+strconv.Itoa(iid), "Save"
-	}
-	f.box = widget.NewDialog(name)
-	f.title, f.words = widget.NewTextField(), widget.NewTextArea()
-	f.title.Placeholder = "Title"
-	f.words.Rows, f.words.MaxRows, f.words.Placeholder = 8, 16, "Description. Markdown is supported"
-	f.labels = newLabels(c.Colours, func(now []string) { w.now.Labels = now; f.keep(w) })
+	e.w = w
+	e.title, e.words = widget.NewTextField(), widget.NewTextArea()
+	e.title.Placeholder = "Title"
+	e.words.Rows, e.words.MaxRows, e.words.Placeholder = 12, 40, "Description. Markdown is supported"
+	e.labels = newLabels(c.Colours, func(now []string) { w.now.Labels = now; e.keep() })
 
 	people := []widget.MenuItem{{Label: "Unassigned", Swatch: color.NRGBA{R: 0x80, G: 0x80, B: 0x80, A: 0xff}}}
 	who := [][]int{nil}
@@ -136,159 +197,131 @@ func (f *Forms) Open(project string, iid int, was issues.Fields, c Choices, u *g
 	person(w.was.Assignees)
 	stone(w.was.Milestone)
 	p, s := person(w.now.Assignees), stone(w.now.Milestone)
-	f.person, f.stone = widget.NewDropdown(people), widget.NewDropdown(stones)
-	f.person.TypeToFind, f.stone.TypeToFind, f.person.MaxWidth, f.stone.MaxWidth = true, true, 320, 320
-	f.person.SetSelected(p, nil)
-	f.stone.SetSelected(s, nil)
-	fill := func(x issues.Fields, u *gunim.UI) {
-		f.title.SetText(x.Title, u)
-		f.words.SetText(x.Description, u)
-		f.labels.set(x.Labels, u)
-	}
-	fill(w.now, nil)
+	e.person, e.stone = widget.NewDropdown(people), widget.NewDropdown(stones)
+	e.person.TypeToFind, e.stone.TypeToFind, e.person.MaxWidth, e.stone.MaxWidth = true, true, 320, 320
+	e.person.SetSelected(p, nil)
+	e.stone.SetSelected(s, nil)
+	e.title.SetText(w.now.Title, nil)
+	e.words.SetText(w.now.Description, nil)
+	e.labels.set(w.now.Labels, nil)
 
-	f.title.OnChange = func(t string, _ *gunim.UI) gunim.Intent { w.now.Title = t; f.title.Problem = ""; f.keep(w); return nil }
-	f.words.OnChange = func(t string, _ *gunim.UI) gunim.Intent { w.now.Description = t; f.keep(w); return nil }
-	f.person.OnChange = func(i int, _ *gunim.UI) gunim.Intent { w.now.Assignees = who[i]; f.keep(w); return nil }
-	f.stone.OnChange = func(i int, _ *gunim.UI) gunim.Intent { w.now.Milestone = which[i]; f.keep(w); return nil }
+	e.title.OnChange = func(t string, _ *gunim.UI) gunim.Intent { w.now.Title = t; e.title.Problem = ""; e.keep(); return nil }
+	e.words.OnChange = func(t string, _ *gunim.UI) gunim.Intent { w.now.Description = t; e.keep(); return nil }
+	e.person.OnChange = func(i int, _ *gunim.UI) gunim.Intent { w.now.Assignees = who[i]; e.keep(); return nil }
+	e.stone.OnChange = func(i int, _ *gunim.UI) gunim.Intent { w.now.Milestone = which[i]; e.keep(); return nil }
 
-	f.wrong = label("", false)
-	f.wrong.Color, f.wrong.MaxLines, f.wrong.Selectable = widget.FieldError, 8, true
-	f.failed, f.doing = widget.NewFold(f.wrong, false), kit.NewDoing(false)
-	rows := widget.NewForm().Add("Title", f.title).Add("Description", f.words).Add("Labels", f.labels).Add("Assignee", f.person).Add("Milestone", f.stone)
-	col := widget.Column(rows, f.failed, f.doing)
-	col.Cross, col.Gap, col.PartGaps = widget.CrossStretch, theme.Fixed[float32](10), true
-	send := func(u *gunim.UI) gunim.Intent { return f.send(w, u) }
-	f.box.Body = &sends{col, func() []gunim.Node {
-		return []gunim.Node{f.title, f.words, f.labels.add, f.person, f.stone}
-	}, func(u *gunim.UI) {
-		if in := send(u); in != nil {
-			u.Send(f.On, in)
-		}
-	}}
-	f.box.Width, f.box.StayOpen, f.box.GrowDown = 720, true, true
-	f.box.SetButtons(ok, "Cancel")
-	if again && !w.going {
-		f.box.AddAction("Discard draft", func(u *gunim.UI) gunim.Intent {
-			w.was, w.now = was, was
-			fill(was, u)
-			f.person.SetSelected(slices.IndexFunc(who, func(o []int) bool { return slices.Equal(o, was.Assignees) }), u)
-			f.stone.SetSelected(max(0, slices.Index(which, was.Milestone)), u)
-			delete(f.kept, f.key)
-			f.failed.SetOpen(false, u)
-			return nil
-		})
+	e.wrong = label("", false)
+	e.wrong.Color, e.wrong.MaxLines, e.wrong.Selectable = widget.FieldError, 8, true
+	e.failed, e.doing = widget.NewFold(e.wrong, false), kit.NewDoing(false)
+	ok := "Create issue"
+	if iid != 0 {
+		ok = "Save changes"
 	}
-	f.busy(w.going, nil)
-	f.box.OnAccept = send
-	f.box.OnDismiss = func(*gunim.UI) gunim.Intent { f.box = nil; return nil }
-	u.Insert(f.On, f.box)
-	u.FocusFirstLaidOut(f.title)
+	e.save, e.cancel = widget.NewButton(ok), widget.NewButton("Cancel")
+	e.save.Kind, e.save.Tooltip = widget.ButtonPrimary, "Ctrl+Enter"
+	e.save.OnClick = e.send
+	e.cancel.OnClick = func(u *gunim.UI) gunim.Intent { e.quit(u); return nil }
+	buttons := gap(widget.Row(e.save, e.cancel, e.doing), 8)
+	buttons.Cross = widget.CrossCenter
+	rows := widget.NewForm().Add("Title", e.title).Add("Description", e.words).Add("Labels", e.labels).Add("Assignee", e.person).Add("Milestone", e.stone)
+	col := widget.Column(rows, e.failed, buttons)
+	col.Cross, col.Gap, col.PartGaps = widget.CrossStretch, theme.Fixed[float32](12), true
+	box := widget.NewBox(col)
+	box.Padding = theme.Fixed(geom.Insets{Left: 18, Right: 18, Top: 14, Bottom: 18})
+	e.Scroll = widget.NewScroll(box)
+	if d.open == nil {
+		d.open = map[key]*editor{}
+	}
+	d.open[e.key] = e
+	e.busy(w.going, nil)
+	return e
 }
 
-// keep keeps what is written while it differs from what there was.
-func (f *Forms) keep(w *written) {
-	if same(w.was, w.now) {
-		delete(f.kept, f.key)
-	} else {
-		f.kept[f.key] = w
-	}
-}
+// Focus is the field the keyboard goes to.
+func (e *editor) Focus() gunim.Node { return e.title }
 
-func same(a, b issues.Fields) bool {
-	return a.Title == b.Title && a.Description == b.Description && slices.Equal(a.Labels, b.Labels) && slices.Equal(a.Assignees, b.Assignees) && a.Milestone == b.Milestone
-}
+func (e *editor) keep() { e.drafts.keep(e.key, e.w) }
 
 // busy has nothing more written while it is on its way.
-func (f *Forms) busy(on bool, u *gunim.UI) {
+func (e *editor) busy(on bool, u *gunim.UI) {
 	words := ""
 	if on {
 		words = "Saving in GitLab"
 	}
-	f.title.Disabled, f.words.Disabled, f.labels.add.Disabled, f.person.Disabled, f.stone.Disabled = on, on, on, on, on
-	f.box.OK().Disabled = on
-	f.doing.Set(words, u)
+	e.title.Disabled, e.words.Disabled, e.labels.add.Disabled, e.person.Disabled, e.stone.Disabled = on, on, on, on, on
+	e.save.Disabled, e.cancel.Disabled = on, on
+	e.doing.Set(words, u)
 }
 
-func (f *Forms) send(w *written, u *gunim.UI) gunim.Intent {
-	if f.box == nil || w.going {
+func (e *editor) send(u *gunim.UI) gunim.Intent {
+	w := e.w
+	if w.going {
 		return nil
 	}
 	if strings.TrimSpace(w.now.Title) == "" {
-		f.title.Problem = "Enter a title"
-		u.Focus(f.title)
+		e.title.Problem = "Enter a title"
+		u.Focus(e.title)
 		u.Invalidate()
 		return nil
 	}
-	if same(w.was, w.now) && f.key.iid != 0 { // nothing to save
-		f.close(u)
+	if same(w.was, w.now) && e.key.iid != 0 { // nothing to save
+		e.leave(u)
 		return nil
 	}
-	w.going, f.kept[f.key] = true, w
-	f.failed.SetOpen(false, u)
-	f.busy(true, u)
-	return Save{f.key.project, f.key.iid, w.was, w.now}
+	w.going = true
+	e.keep()
+	e.failed.SetOpen(false, u)
+	e.busy(true, u)
+	return Save{e.key.project, e.key.iid, w.was, w.now}
 }
 
-func (f *Forms) close(u *gunim.UI) {
-	f.box.Close(u)
-	f.box = nil
-}
-
-// Saved tells how it went, in the window where it was written.
-func (f *Forms) Saved(s Saved, u *gunim.UI) {
-	k := key{s.Project, s.IID}
-	w := f.kept[k]
-	if w == nil || !w.going {
+// quit leaves the editor and forgets what was written, after asking if anything was.
+func (e *editor) quit(u *gunim.UI) {
+	if e.w.going {
 		return
 	}
-	w.going = false
-	here := f.box != nil && f.key == k
-	if here {
-		f.busy(false, u)
+	if !e.drafts.has(e.key) {
+		e.leave(u)
+		return
 	}
-	if s.Failed == "" {
-		delete(f.kept, k)
-		if here {
-			f.close(u)
+	box := widget.NewDialog("Discard your changes?")
+	words := label("What you wrote here will be lost.", false)
+	words.MaxLines = 3
+	box.Body, box.Danger = words, true
+	box.SetButtons("Discard", "Keep editing")
+	box.OnAccept = func(u *gunim.UI) gunim.Intent {
+		if !e.w.going {
+			delete(e.drafts.kept, e.key)
+			e.leave(u)
 		}
-		switch name := "#" + strconv.Itoa(s.Made); {
-		case s.Partly != "":
-			f.Tell(kit.Told{Title: "Saved, but not all of it", Body: s.Partly, Kind: widget.ToastWarning}, u)
-		case s.Made != 0:
-			f.Tell(kit.Told{Title: "Issue " + name + " created", Kind: widget.ToastInfo}, u)
-		}
-		return
+		return nil
 	}
-	if s.Theirs != nil {
-		w.was.Description = *s.Theirs
-	}
-	if here {
-		f.wrong.Text = s.Failed
-		f.failed.SetOpen(true, u)
-		u.Invalidate()
-		return
-	}
-	f.Tell(kit.Told{Title: "Couldn't save the issue", Body: s.Failed + ". Your text is kept: open the form again", Kind: widget.ToastError}, u)
+	u.Insert(e.drafts.On, box)
 }
 
-// sends is the dialog's body. Ctrl+Enter in it saves.
-type sends struct {
-	*widget.Flex
-	fields func() []gunim.Node
-	send   func(u *gunim.UI)
+// leave shows what is written no more.
+func (e *editor) leave(u *gunim.UI) {
+	if e.drafts.open[e.key] == e {
+		delete(e.drafts.open, e.key)
+	}
+	e.left(u)
 }
-
-// Focusables are what Tab goes through, before the dialog's buttons.
-func (s *sends) Focusables() []gunim.Node { return s.fields() }
 
 // KeyFirst implements [gunim.KeyFirst].
-func (s *sends) KeyFirst(e input.KeyPress, u *gunim.UI) bool {
-	enter := (e.Key == input.KeyEnter || e.Key == input.KeyKPEnter) && (e.Mods.Has(input.ModControl) || e.Mods.Has(input.ModSuper))
-	if enter && !e.Repeat {
-		s.send(u)
+func (e *editor) KeyFirst(k input.KeyPress, u *gunim.UI) bool {
+	switch {
+	case (k.Key == input.KeyEnter || k.Key == input.KeyKPEnter) && (k.Mods.Has(input.ModControl) || k.Mods.Has(input.ModSuper)):
+		if !k.Repeat {
+			if in := e.send(u); in != nil {
+				u.Send(e, in)
+			}
+		}
+	case k.Key == input.KeyEscape && k.Mods == 0 && !e.drafts.has(e.key) && !e.w.going:
+		e.leave(u)
+	default:
+		return false
 	}
-	return enter
+	return true
 }
 
 // labels are the ones an issue has, each with a cross that takes it off, and a button that lists them all.

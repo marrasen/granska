@@ -61,8 +61,9 @@ type Screen struct {
 	Open func(is model.Issue, u *gunim.UI)
 	// OpenAside opens one beside the board.
 	OpenAside func(is model.Issue, u *gunim.UI)
-	// Forms is where issues are written.
-	Forms *Forms
+	// Edit opens an issue to be written, beside the board or in a tab of its own, or with no IID a new one, which begins
+	// as s says.
+	Edit func(is model.Issue, s Start, aside bool, u *gunim.UI)
 
 	project string
 	state   State
@@ -485,16 +486,16 @@ func (s *Screen) Mark(iid int, u *gunim.UI) {
 	}
 }
 
-// write opens the form for an issue, or with none for a new one in a lane.
+// write opens an issue to be written, or with none a new one in a lane.
 func (s *Screen) write(is model.Issue, lane string, u *gunim.UI) {
-	if s.Forms == nil || s.state.Synced.IsZero() { // what an issue may be given isn't known yet
+	if s.Edit == nil || s.state.Synced.IsZero() { // what an issue may be given isn't known yet
 		return
 	}
-	was := issues.FieldsOf(is)
+	start := Start{c: Choices{s.colour, s.state.People, s.state.Stones}}
 	if is.IID == 0 {
-		was = issues.In(lane)
+		start.was = issues.In(lane)
 	}
-	s.Forms.Open(s.project, is.IID, was, Choices{s.colour, s.state.People, s.state.Stones}, u)
+	s.Edit(is, start, s.state.AsBoard, u)
 }
 
 // offer is the menu for an issue, and what its items do.
@@ -509,7 +510,7 @@ func (s *Screen) offer(is model.Issue) ([]widget.MenuItem, []func(u *gunim.UI) g
 			return nil
 		},
 	}
-	return []widget.MenuItem{{Label: "Open", Icon: icon.CircleDot}, {Label: "Edit…", Icon: icon.Pencil}, {Label: "Open in GitLab", Icon: icon.ExternalLink},
+	return []widget.MenuItem{{Label: "Open", Icon: icon.CircleDot}, {Label: "Edit", Icon: icon.Pencil}, {Label: "Open in GitLab", Icon: icon.ExternalLink},
 		{Label: "Copy link", Icon: icon.Link, Break: true}, {Label: "Copy number and title", Icon: icon.Copy}}, acts
 }
 

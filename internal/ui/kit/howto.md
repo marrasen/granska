@@ -77,7 +77,7 @@ boards, or press *b* to show them as a board. Double-click an issue to read it a
 
 An issue's child items are listed under its title. Double-click one to open it. The link above a child item's title goes back to its parent. Tasks aren't shown on the board, as in GitLab, but they are in the table.
 
-*New issue* above the issues, or `n`, creates an issue. On a board, the + on a list creates it in that list. To edit an issue, right-click it and choose *Edit…*, press `e` on its row in the table, or click the pencil in its tab. `Ctrl+Enter` saves. If you close the form without saving, what you wrote is there when you open it again, until you quit granska.
+*New issue* above the issues, or `n`, creates an issue. It opens beside the board, or in a tab from the table, and once it's created the issue takes its place. On a board, the + on a list creates it in that list. To edit an issue, click the pencil in it, right-click it and choose *Edit*, or press `e` on its row in the table. It is edited where it shows, in place of its comments. `Ctrl+Enter` saves, and *Cancel* or `Escape` goes back without saving. If you close the tab without saving, what you wrote is still there when you open the issue again, until you quit granska.
 
 If a moved issue goes back, granska tells you what GitLab didn't save. GitLab ignores label, assignee and milestone changes from people who have the *Guest* role in the project.
 
