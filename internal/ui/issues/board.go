@@ -35,31 +35,19 @@ func held(n gunim.Node, u *gunim.UI) *gunim.UI {
 // card held near its edge.
 type strip struct {
 	anim.Group
-	kids   []gunim.Node // the lanes, in order
-	at     *anim.Float  // how far it is scrolled
-	wide   float32      // all the lanes, at the last layout
-	box    geom.Size
-	lanes  map[string]*lane
-	stay   string    // the lane to keep in sight as the strip gets narrower, until the user scrolls
-	side   bool      // the swipe going on is sideways
-	swiped time.Time // the last turn of the wheel
+	kids  []gunim.Node // the lanes, in order
+	at    *anim.Float  // how far it is scrolled
+	wide  float32      // all the lanes, at the last layout
+	box   geom.Size
+	lanes map[string]*lane
+	stay  string // the lane to keep in sight as the strip gets narrower, until the user scrolls
 }
 
-// swipeGap is how long the wheel rests between two swipes on a touchpad.
-const swipeGap = 150 * time.Millisecond
-
 // across reports whether a turn of the wheel scrolls the lanes, rather than the cards in one: with Shift held, or
-// when the swipe it is part of began more sideways than up or down. No finger swipes straight, and a swipe that
-// changed its mind halfway would jerk the cards up and down as the lanes go by.
+// when it goes more sideways than up or down. Each turn on its own: Windows and X11 send a swipe's sideways and
+// its up and down apart, so the first of them says nothing of the rest.
 func (s *strip) across(w input.Scroll) bool {
-	if w.Mods&input.ModShift != 0 {
-		return true
-	}
-	if w.Time.IsZero() || w.Time.Sub(s.swiped) > swipeGap {
-		s.side = abs(w.Delta.X) > abs(w.Delta.Y)
-	}
-	s.swiped = w.Time
-	return s.side
+	return w.Mods&input.ModShift != 0 || abs(w.Delta.X) > abs(w.Delta.Y)
 }
 
 func abs(f float32) float32 { return max(f, -f) }
