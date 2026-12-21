@@ -164,7 +164,6 @@ func refused(c Change, is model.Issue) error {
 
 // undone says what of a move that GitLab has answered isn't so in what it says afterwards.
 func undone(c Change, open, closed []model.Issue) error {
-	place := func(id int) int { return slices.IndexFunc(open, func(i model.Issue) bool { return i.ID == id }) }
 	for _, is := range slices.Concat(open, closed) {
 		if is.IID != c.IID {
 			continue
@@ -172,12 +171,54 @@ func undone(c Change, open, closed []model.Issue) error {
 		if err := refused(c, is); err != nil {
 			return fmt.Errorf("#%d was changed back in GitLab, by another user or an automation", c.IID)
 		}
-		at, above, below := place(is.ID), place(c.Above), place(c.Below)
-		if at >= 0 && (above > at || below >= 0 && below < at) {
-			return fmt.Errorf("GitLab said yes but left #%d where it was. It does that when issues have no saved order yet", c.IID)
-		}
+	}
+	return misplaced(c, open)
+}
+
+// misplaced says that a moved issue isn't between those it was to come between.
+func misplaced(c Change, open []model.Issue) error {
+	at := slices.IndexFunc(open, func(i model.Issue) bool { return i.IID == c.IID })
+	above, below := place(open, c.Above), place(open, c.Below)
+	if at >= 0 && (above > at || below >= 0 && below < at) {
+		return fmt.Errorf("GitLab said yes but left #%d where it was. Try another place in the list", c.IID)
 	}
 	return nil
+}
+
+// place is where in the board's order the issue with an ID is, or -1.
+func place(open []model.Issue, id int) int {
+	return slices.IndexFunc(open, func(i model.Issue) bool { return i.ID == id })
+}
+
+// settle sees to it that GitLab keeps the order a move asked for. GitLab 19.7 works out a number between those of the two
+// neighbours, and says yes but saves nothing if an old column, which it no longer reads, happens to have that number. It
+// is then asked for the same place in the lane between other neighbours, which makes another number.
+func settle(ctx context.Context, from World, c Change) error {
+	if c.Above == 0 && c.Below == 0 {
+		return nil
+	}
+	for tried := 1; ; tried++ {
+		open, err := from.Open(ctx)
+		if err != nil {
+			return nil // the move itself went well, and the next sync looks at it again
+		}
+		lost := misplaced(c, open)
+		if lost == nil {
+			return nil
+		}
+		others := slices.DeleteFunc(slices.Clone(open), func(i model.Issue) bool { return i.IID == c.IID })
+		above, below := place(others, c.Above), place(others, c.Below)
+		lo, hi := below-tried, below // one further up each time, as far as the one it goes below
+		if below < 0 {
+			lo, hi = above, above+tried
+		}
+		if tried > 3 || lo < 0 || hi >= len(others) || below >= 0 && lo <= above {
+			return lost
+		}
+		if _, err := from.Change(ctx, Change{IID: c.IID, Above: others[lo].ID, Below: others[hi].ID}); err != nil {
+			return err
+		}
+	}
 }
 
 // Undone is what became of a move that GitLab took and didn't keep, once.

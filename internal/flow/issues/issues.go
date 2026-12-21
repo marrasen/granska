@@ -255,6 +255,9 @@ func (f *Flow) Move(iid int, from, to string, index int) func(context.Context) e
 		if err == nil {
 			err = refused(c, is)
 		}
+		if err == nil {
+			err = settle(ctx, f.from, c)
+		}
 		f.mu.Lock()
 		if i := slices.IndexFunc(f.moving, func(m moving) bool { return m.id == id }); i >= 0 {
 			if f.moving[i].after = f.syncs; err != nil {
