@@ -191,8 +191,10 @@ func (b *Board) Hear(in gunim.Intent) bool {
 			b.tell("Couldn't save the view settings", err)
 		}
 	case issuesui.Move:
-		if send := b.flow.Move(in.IID, in.From, in.To, in.Index); send != nil {
-			b.push()
+		// Shown also for a move that changes nothing, as the board waits for the lanes to settle a drop.
+		send := b.flow.Move(in.IID, in.From, in.To, in.Index)
+		b.push()
+		if send != nil {
 			b.queue(job{send, "Couldn't move the issue"})
 		}
 	case issuesui.AddLane:
