@@ -41,41 +41,7 @@ type strip struct {
 	box   geom.Size
 	lanes map[string]*lane
 	stay  string // the lane to keep in sight as the strip gets narrower, until the user scrolls
-	swipe swipe
 }
-
-// swipeGap is how long the wheel rests before its next turn starts a new swipe.
-const swipeGap = 250 * time.Millisecond
-
-// swipe follows the wheel through a swipe, a run of turns each within swipeGap of the last. Two fingers on a
-// touchpad never move quite straight, and on Windows and X11 each turn is up and down or sideways alone, never both:
-// taken one turn at a time, a sideways swipe's drift scrolls the cards in a lane, and its first turn says nothing of
-// the rest.
-type swipe struct {
-	last input.Scroll // the turn last taken in, which the lane and then the strip both ask about, each where it is
-	x, y float32      // how far the swipe has gone sideways and up and down
-}
-
-// across reports whether a turn of the wheel scrolls the lanes, rather than the cards in one: with Shift held, or
-// when the swipe it is part of has gone further sideways than up and down so far. A turn with no time is a swipe of
-// its own.
-func (s *strip) across(w input.Scroll) bool {
-	if w.Mods&input.ModShift != 0 {
-		return true
-	}
-	sw := &s.swipe
-	if w.Pos = sw.last.Pos; w != sw.last {
-		if w.Time.IsZero() || w.Time.Before(sw.last.Time) || w.Time.Sub(sw.last.Time) > swipeGap {
-			sw.x, sw.y = 0, 0
-		}
-		sw.last = w
-		sw.x += abs(w.Delta.X)
-		sw.y += abs(w.Delta.Y)
-	}
-	return sw.x > sw.y
-}
-
-func abs(f float32) float32 { return max(f, -f) }
 
 func newStrip() *strip {
 	s := &strip{at: anim.NewFloat(0), lanes: map[string]*lane{}}
@@ -175,26 +141,29 @@ func (s *strip) ScrollBarTo(axis widget.Axis, to float32, m anim.Motion, u *guni
 // ScrollsAlong implements [gunim.WheelScroller].
 func (s *strip) ScrollsAlong(delta geom.Point) bool { return delta.X != 0 && s.wide > s.box.W }
 
-// Handle implements [gunim.Handler]: the wheel.
+// Handle implements [gunim.Handler]: the wheel, sideways or with Shift.
 func (s *strip) Handle(e input.Event, u *gunim.UI) bool {
 	w, ok := e.(input.Scroll)
-	if !ok || !s.across(w) {
+	if !ok {
 		return false
 	}
 	d := w.Delta.X
 	if d == 0 && w.Mods&input.ModShift != 0 {
 		d = w.Delta.Y
 	}
-	if d == 0 {
-		return true // a sideways swipe's drift up or down
+	return d != 0 && s.scrollBy(d, u)
+}
+
+// scrollBy scrolls the lanes by d, as the wheel turned it, and reports whether they moved.
+func (s *strip) scrollBy(d float32, u *gunim.UI) bool {
+	to := s.clamp(s.at.Target() - d)
+	if to == s.at.Target() {
+		return false
 	}
-	if to := s.clamp(s.at.Target() - d); to != s.at.Target() {
-		s.stay = ""
-		s.at.Jump(to)
-		u.Invalidate()
-		return true
-	}
-	return false
+	s.stay = ""
+	s.at.Jump(to)
+	u.Invalidate()
+	return true
 }
 
 // EdgeScroll implements [gunim.EdgeScroller]: a card held near the left or the right edge scrolls the lanes.
@@ -214,7 +183,8 @@ func (s *strip) EdgeScroll(p geom.Point, dt time.Duration, u *gunim.UI) geom.Poi
 	return geom.Pt(from-to, 0)
 }
 
-// sideways is a lane's scroll, which leaves a swipe sideways, or Shift and the wheel, to the strip.
+// sideways is a lane's scroll, which scrolls the lanes by a turn of the wheel sideways and its cards by a turn up or
+// down, each on its own axis, so a diagonal swipe does both. With Shift it leaves the wheel to the strip.
 type sideways struct {
 	*widget.Scroll
 	strip *strip
@@ -222,10 +192,18 @@ type sideways struct {
 
 // Handle implements [gunim.Handler].
 func (s *sideways) Handle(e input.Event, u *gunim.UI) bool {
-	if w, ok := e.(input.Scroll); ok && s.strip.across(w) {
+	w, ok := e.(input.Scroll)
+	if !ok {
+		return s.Scroll.Handle(e, u)
+	}
+	if w.Mods&input.ModShift != 0 {
 		return false
 	}
-	return s.Scroll.Handle(e, u)
+	took := w.Delta.X != 0 && s.strip.scrollBy(w.Delta.X, u)
+	if w.Delta.Y == 0 {
+		return took
+	}
+	return s.Scroll.Handle(e, u) || took
 }
 
 // carried is what a card carries as it is dragged, and, from when it was taken hold of, where on the card that was and

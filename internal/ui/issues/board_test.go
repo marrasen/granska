@@ -14,21 +14,11 @@ import (
 	"github.com/marrasen/gunim/input"
 )
 
-// No swipe on a touchpad is level. Over a lane's cards, one going sideways went to the cards, which took the bit of it
-// that went down, and the lanes didn't move.
+// Over a lane's cards, a swipe scrolls the lanes by its turns sideways and the cards by its turns up and down, so a
+// diagonal one scrolls both: as Windows sends it, a turn on one axis at a time, or as macOS does, turns of both.
 func TestSwipeOverCards(t *testing.T) {
 	s, w, u := board(t)
 	at, p, step := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC), geom.Pt(150, 250), 10*time.Millisecond
-	swipe := func(d geom.Point) {
-		for range 10 {
-			at = at.Add(step)
-			w.Input(input.Scroll{Pos: p, Delta: d, Time: at})
-			w.Frame(step)
-		}
-		for range 30 {
-			w.Frame(step)
-		}
-	}
 	tops := func() (y []float32) {
 		for _, ln := range s.strip.kids {
 			b, _ := u.Bounds(ln.(*lane).list)
@@ -36,29 +26,27 @@ func TestSwipeOverCards(t *testing.T) {
 		}
 		return y
 	}
-	was := tops()
-	if swipe(geom.Pt(-12, -4)); s.strip.at.Value() == 0 || !equal(tops(), was) {
-		t.Fatalf("sideways: lanes at %v, cards %v, were %v", s.strip.at.Value(), tops(), was)
-	}
-	at = at.Add(time.Second)
-	x := s.strip.at.Value()
-	for i := range 10 { // as Windows sends a swipe: its sideways and its up and down apart, here down first
-		if at = at.Add(step); i == 1 {
-			for range 30 {
-				w.Frame(step)
-			}
-			was = tops()
+	for _, c := range []struct {
+		name  string
+		turns []geom.Point
+	}{
+		{"sideways", []geom.Point{{X: -6}}},
+		{"down", []geom.Point{{Y: -6}}},
+		{"diagonal, one axis a turn", []geom.Point{{X: -6}, {Y: -6}}},
+		{"diagonal, both in a turn", []geom.Point{{X: -6, Y: -6}}},
+	} {
+		x, was := s.strip.at.Value(), tops()
+		side, down := false, false
+		for i := range 10 {
+			d := c.turns[i%len(c.turns)]
+			side, down = side || d.X != 0, down || d.Y != 0
+			at = at.Add(step)
+			w.Input(input.Scroll{Pos: p, Delta: d, Time: at})
+			w.Frame(step)
 		}
-		w.Input(input.Scroll{Pos: p, Delta: geom.Pt(-12*float32(i%2), -2*float32(1-i%2)), Time: at})
-		w.Frame(step)
-	}
-	if s.strip.at.Value() == x || !equal(tops(), was) {
-		t.Fatalf("down first: lanes from %v to %v, cards from %v to %v", x, s.strip.at.Value(), was, tops())
-	}
-	at = at.Add(time.Second)
-	x = s.strip.at.Value()
-	if swipe(geom.Pt(4, -12)); s.strip.at.Value() != x || equal(tops(), was) {
-		t.Fatalf("down: lanes from %v to %v, cards still at %v", x, s.strip.at.Value(), tops())
+		if moved, scrolled := s.strip.at.Value() != x, !equal(tops(), was); moved != side || scrolled != down {
+			t.Errorf("%s: lanes from %v to %v, cards from %v to %v", c.name, x, s.strip.at.Value(), was, tops())
+		}
 	}
 }
 
