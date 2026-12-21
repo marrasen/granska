@@ -41,13 +41,38 @@ type strip struct {
 	box   geom.Size
 	lanes map[string]*lane
 	stay  string // the lane to keep in sight as the strip gets narrower, until the user scrolls
+	swipe swipe
+}
+
+// swipeGap is how long the wheel rests before its next turn starts a new swipe.
+const swipeGap = 250 * time.Millisecond
+
+// swipe follows the wheel through a swipe, a run of turns each within swipeGap of the last. Two fingers on a
+// touchpad never move quite straight, and on Windows and X11 each turn is up and down or sideways alone, never both:
+// taken one turn at a time, a sideways swipe's drift scrolls the cards in a lane, and its first turn says nothing of
+// the rest.
+type swipe struct {
+	last input.Scroll // the turn last taken in, which the lane and then the strip both ask about, each where it is
+	x, y float32      // how far the swipe has gone sideways and up and down
 }
 
 // across reports whether a turn of the wheel scrolls the lanes, rather than the cards in one: with Shift held, or
-// when it goes more sideways than up or down. Each turn on its own: Windows and X11 send a swipe's sideways and
-// its up and down apart, so the first of them says nothing of the rest.
+// when the swipe it is part of has gone further sideways than up and down so far. A turn with no time is a swipe of
+// its own.
 func (s *strip) across(w input.Scroll) bool {
-	return w.Mods&input.ModShift != 0 || abs(w.Delta.X) > abs(w.Delta.Y)
+	if w.Mods&input.ModShift != 0 {
+		return true
+	}
+	sw := &s.swipe
+	if w.Pos = sw.last.Pos; w != sw.last {
+		if w.Time.IsZero() || w.Time.Before(sw.last.Time) || w.Time.Sub(sw.last.Time) > swipeGap {
+			sw.x, sw.y = 0, 0
+		}
+		sw.last = w
+		sw.x += abs(w.Delta.X)
+		sw.y += abs(w.Delta.Y)
+	}
+	return sw.x > sw.y
 }
 
 func abs(f float32) float32 { return max(f, -f) }
@@ -160,7 +185,10 @@ func (s *strip) Handle(e input.Event, u *gunim.UI) bool {
 	if d == 0 && w.Mods&input.ModShift != 0 {
 		d = w.Delta.Y
 	}
-	if to := s.clamp(s.at.Target() - d); d != 0 && to != s.at.Target() {
+	if d == 0 {
+		return true // a sideways swipe's drift up or down
+	}
+	if to := s.clamp(s.at.Target() - d); to != s.at.Target() {
 		s.stay = ""
 		s.at.Jump(to)
 		u.Invalidate()

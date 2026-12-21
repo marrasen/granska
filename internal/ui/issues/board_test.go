@@ -40,8 +40,8 @@ func TestSwipeOverCards(t *testing.T) {
 		}
 	}
 	tops := func() (y []float32) {
-		for _, ln := range s.strip.lanes {
-			b, _ := u.Bounds(ln.list)
+		for _, ln := range s.strip.kids {
+			b, _ := u.Bounds(ln.(*lane).list)
 			y = append(y, b.Min.Y)
 		}
 		return y
@@ -53,14 +53,18 @@ func TestSwipeOverCards(t *testing.T) {
 	at = at.Add(time.Second)
 	x := s.strip.at.Value()
 	for i := range 10 { // as Windows sends a swipe: its sideways and its up and down apart, here down first
-		at = at.Add(step)
+		if at = at.Add(step); i == 1 {
+			for range 30 {
+				w.Frame(step)
+			}
+			was = tops()
+		}
 		w.Input(input.Scroll{Pos: p, Delta: geom.Pt(-12*float32(i%2), -2*float32(1-i%2)), Time: at})
 		w.Frame(step)
 	}
-	if s.strip.at.Value() == x {
-		t.Fatal("a swipe begun with a turn down left the lanes still")
+	if s.strip.at.Value() == x || !equal(tops(), was) {
+		t.Fatalf("down first: lanes from %v to %v, cards from %v to %v", x, s.strip.at.Value(), was, tops())
 	}
-	was = tops()
 	at = at.Add(time.Second)
 	x = s.strip.at.Value()
 	if swipe(geom.Pt(4, -12)); s.strip.at.Value() != x || equal(tops(), was) {
