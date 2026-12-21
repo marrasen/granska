@@ -35,13 +35,34 @@ func held(n gunim.Node, u *gunim.UI) *gunim.UI {
 // card held near its edge.
 type strip struct {
 	anim.Group
-	kids  []gunim.Node // the lanes, in order
-	at    *anim.Float  // how far it is scrolled
-	wide  float32      // all the lanes, at the last layout
-	box   geom.Size
-	lanes map[string]*lane
-	stay  string // the lane to keep in sight as the strip gets narrower, until the user scrolls
+	kids   []gunim.Node // the lanes, in order
+	at     *anim.Float  // how far it is scrolled
+	wide   float32      // all the lanes, at the last layout
+	box    geom.Size
+	lanes  map[string]*lane
+	stay   string    // the lane to keep in sight as the strip gets narrower, until the user scrolls
+	side   bool      // the swipe going on is sideways
+	swiped time.Time // the last turn of the wheel
 }
+
+// swipeGap is how long the wheel rests between two swipes on a touchpad.
+const swipeGap = 150 * time.Millisecond
+
+// across reports whether a turn of the wheel scrolls the lanes, rather than the cards in one: with Shift held, or
+// when the swipe it is part of began more sideways than up or down. No finger swipes straight, and a swipe that
+// changed its mind halfway would jerk the cards up and down as the lanes go by.
+func (s *strip) across(w input.Scroll) bool {
+	if w.Mods&input.ModShift != 0 {
+		return true
+	}
+	if w.Time.IsZero() || w.Time.Sub(s.swiped) > swipeGap {
+		s.side = abs(w.Delta.X) > abs(w.Delta.Y)
+	}
+	s.swiped = w.Time
+	return s.side
+}
+
+func abs(f float32) float32 { return max(f, -f) }
 
 func newStrip() *strip {
 	s := &strip{at: anim.NewFloat(0), lanes: map[string]*lane{}}
@@ -144,7 +165,7 @@ func (s *strip) ScrollsAlong(delta geom.Point) bool { return delta.X != 0 && s.w
 // Handle implements [gunim.Handler]: the wheel.
 func (s *strip) Handle(e input.Event, u *gunim.UI) bool {
 	w, ok := e.(input.Scroll)
-	if !ok {
+	if !ok || !s.across(w) {
 		return false
 	}
 	d := w.Delta.X
@@ -177,12 +198,15 @@ func (s *strip) EdgeScroll(p geom.Point, dt time.Duration, u *gunim.UI) geom.Poi
 	return geom.Pt(from-to, 0)
 }
 
-// sideways is a lane's scroll, which leaves Shift and the wheel to the strip, to scroll the lanes sideways.
-type sideways struct{ *widget.Scroll }
+// sideways is a lane's scroll, which leaves a swipe sideways, or Shift and the wheel, to the strip.
+type sideways struct {
+	*widget.Scroll
+	strip *strip
+}
 
 // Handle implements [gunim.Handler].
 func (s *sideways) Handle(e input.Event, u *gunim.UI) bool {
-	if w, ok := e.(input.Scroll); ok && w.Mods&input.ModShift != 0 {
+	if w, ok := e.(input.Scroll); ok && s.strip.across(w) {
 		return false
 	}
 	return s.Scroll.Handle(e, u)
@@ -232,7 +256,7 @@ func newLane(sc *Screen, key string) *lane {
 	head.Cross = widget.CrossCenter
 	head.Gap = theme.Fixed[float32](8)
 	l.list.NoHover = true
-	cards := &sideways{widget.NewScroll(l.list)}
+	cards := &sideways{widget.NewScroll(l.list), sc.strip}
 	cards.Padding = theme.Fixed(geom.Insets{Bottom: 8})
 	l.target = widget.NewDropTarget(cards)
 	l.target.Accept = func(data any, _ []string) bool { _, ok := data.(carried); return ok }
