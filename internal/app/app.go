@@ -36,6 +36,7 @@ import (
 	"github.com/marrasen/granska/internal/model"
 	"github.com/marrasen/granska/internal/store"
 	homeui "github.com/marrasen/granska/internal/ui/home"
+	issuesui "github.com/marrasen/granska/internal/ui/issues"
 	"github.com/marrasen/granska/internal/ui/kit"
 	"github.com/marrasen/granska/internal/ui/shell"
 	"github.com/marrasen/granska/internal/ui/start"
@@ -75,6 +76,7 @@ type app struct {
 	desk    dock.Layout // the tabs of the main window and of those dragged out of it
 	trail   shell.Trail
 	aside   map[string]string             // the issue opened beside each board last, by their tabs
+	kept    issuesui.Kept                 // what is written of issues and not saved, in every window
 	desks   map[int]*deskWindow           // those, by their number in the layout; the main window is 0 and isn't here
 	boards  map[string]*board.Board       // the issues of the projects whose tabs show them
 	talks   map[string]*board.Talk        // the issues in tabs, and those closed with something still to send
@@ -178,7 +180,7 @@ func (a *app) openMain() error {
 		return err
 	}
 	start.Register(w)
-	shell.RegisterDesk(w, 0)
+	shell.RegisterDesk(w, 0, &a.kept)
 	a.client, a.window, a.shown, a.id, a.screen = w.Client(), w, true, "", ""
 	return nil
 }
