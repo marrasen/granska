@@ -7,6 +7,7 @@ import (
 
 	"github.com/marrasen/granska/internal/model"
 	homeui "github.com/marrasen/granska/internal/ui/home"
+	issuesui "github.com/marrasen/granska/internal/ui/issues"
 	"github.com/marrasen/gunim/geom"
 	"github.com/marrasen/gunim/gunimtest"
 	"github.com/marrasen/gunim/widget/dock"
@@ -52,7 +53,7 @@ func TestBackToBoard(t *testing.T) {
 		st.Layout.Show(id)
 		trail.Note(&st.Layout)
 	}
-	d := NewDesk(0, st)
+	d := NewDesk(0, st, &issuesui.Kept{})
 	w, u := gunimtest.Show(t, geom.Sz(1200, 700), d)
 	d.focus(issue, u)
 	w.Frame(time.Second / 60)

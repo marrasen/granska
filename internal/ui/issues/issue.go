@@ -150,8 +150,8 @@ func (d *Detail) Edit(s Start, u *gunim.UI) {
 		d.write(s.was, s.c, u)
 	case t.Read:
 		d.write(issues.FieldsOf(t.Issue), Choices{t.Colours, t.People, t.Stones}, u)
-	default:
-		d.wants = true
+	default: // once it is read, unless that failed
+		d.wants = t.Failed == ""
 		return
 	}
 	if u != nil {
@@ -170,7 +170,7 @@ func (d *Detail) write(was issues.Fields, c Choices, u *gunim.UI) {
 func (d *Detail) left(u *gunim.UI) {
 	d.ed = nil
 	if d.thread.Issue.IID == 0 {
-		if d.Close != nil {
+		if d.Close != nil && u != nil {
 			d.Close(u)
 		}
 		return
@@ -284,6 +284,9 @@ func (d *Detail) Set(t Thread, u *gunim.UI) {
 		d.asking.Set("", u)
 	}
 	d.show(u)
+	if t.Failed != "" {
+		d.wants = false
+	}
 	if d.ed == nil && t.Read && (d.wants || d.Drafts.has(key{d.project, t.IID})) { // what was written before shows again
 		d.write(issues.FieldsOf(t.Issue), Choices{t.Colours, t.People, t.Stones}, u)
 	}

@@ -122,6 +122,7 @@ func (a *app) arranged() {
 			a.hush(id, t)
 		}
 	}
+	a.kept.Prune(func(project string, iid int) bool { return a.desk.Node(shell.IssueTab(project, iid)) != nil })
 	for p, b := range a.boards {
 		if !want[p] {
 			b.Stop()
@@ -329,17 +330,26 @@ func (a *app) save(in issuesui.Save) {
 	p, ok := a.project(in.Project)
 	l := a.lab
 	if !ok || l == nil {
-		a.clients.patch(issuesui.Saved{Project: in.Project, IID: in.IID, Failed: "The project isn't followed any more"})
+		a.saved(issuesui.Saved{Project: in.Project, IID: in.IID, Failed: "The project isn't followed any more"})
 		return
 	}
 	a.apart(a.ctx, func() func() {
 		out := board.Save(a.ctx, l.Client, p, in)
 		return func() {
-			a.clients.patch(out)
+			a.saved(out)
 			a.toBoard(in.Project, issuesui.Sync{Project: in.Project})
 			a.toTalk(in.Project, in.IID, issuesui.Read{Project: in.Project, IID: in.IID})
 		}
 	})
+}
+
+// saved notes how a save went, and tells the window whose tab it was written in.
+func (a *app) saved(s issuesui.Saved) {
+	a.kept.Settle(s)
+	if w, ok := a.desk.Where(shell.IssueTab(s.Project, s.IID)); ok {
+		s.Win = w
+	}
+	a.clients.patch(s)
 }
 
 func (a *app) toTalk(project string, iid int, in gunim.Intent) {
@@ -378,6 +388,9 @@ func (a *app) openTab(in shell.OpenTab) {
 	if in.Instead { // if it couldn't take its place
 		l.Remove(in.Near)
 	}
+	if _, project, iid := shell.ParseTab(in.ID); in.Edit != nil {
+		a.kept.Ask(project, iid, *in.Edit)
+	}
 	win, _ := l.Show(in.ID)
 	a.arranged()
 	if w := a.desks[win]; w != nil && win != in.Win {
@@ -409,7 +422,7 @@ func (a *app) detach(in dock.Detach) {
 		a.arranged()
 		return
 	}
-	shell.RegisterDesk(w, wid)
+	shell.RegisterDesk(w, wid, &a.kept)
 	d := &deskWindow{client: w.Client(), window: w, id: gunim.ID("desk" + strconv.Itoa(wid))}
 	if err := d.client.Mount(gunim.Root, d.id, "desk", a.list(), "desk"); err != nil {
 		d.client.Close()

@@ -87,12 +87,13 @@ type DeskState struct {
 type (
 	// OpenTab opens a tab, or brings it to the front, in window Win, by the tab Near, which the keys were in last. With
 	// Aside it opens in a split to the right of Near, in place of the one that was opened there before, and with Instead
-	// in the place of Near, which closes.
+	// in the place of Near, which closes. With Edit, an issue's is written as it shows.
 	OpenTab struct {
 		ID             string
 		Win            int
 		Near           string
 		Aside, Instead bool
+		Edit           *issuesui.Start
 	}
 	// Board is a project's issues as they are now, for its tab.
 	Board struct {
@@ -113,9 +114,8 @@ type Desk struct {
 	panes   map[string]gunim.Node
 	boards  map[string]issuesui.State
 	threads map[string]issuesui.Thread
-	seen    map[string]model.Issue    // the issues that tabs were opened for, by their tabs
-	from    map[string]string         // the tabs that tabs were opened from
-	edit    map[string]issuesui.Start // the issues to be written as their tabs open, and the new ones'
+	seen    map[string]model.Issue // the issues that tabs were opened for, by their tabs
+	from    map[string]string      // the tabs that tabs were opened from
 
 	drafts   issuesui.Drafts
 	projects *homeui.Projects
@@ -134,12 +134,12 @@ type focusing interface{ Focus() gunim.Node }
 // filtering is a tab with a filter.
 type filtering interface{ FocusFilter(u *gunim.UI) }
 
-// NewDesk makes the desk of window win, 0 being the main window.
-func NewDesk(win int, st DeskState) *Desk {
+// NewDesk makes the desk of window win, 0 being the main window, with what is written of issues in every window.
+func NewDesk(win int, st DeskState, kept *issuesui.Kept) *Desk {
 	d := &Desk{win: win, dock: dock.NewDock(win), panes: map[string]gunim.Node{}, boards: map[string]issuesui.State{}, threads: map[string]issuesui.Thread{},
-		seen: map[string]model.Issue{}, from: map[string]string{}, edit: map[string]issuesui.Start{}, projects: homeui.NewProjects(), status: widget.NewLabel(""), asking: kit.NewDoing(false), failed: widget.NewLabel(""),
+		seen: map[string]model.Issue{}, from: map[string]string{}, projects: homeui.NewProjects(), status: widget.NewLabel(""), asking: kit.NewDoing(false), failed: widget.NewLabel(""),
 		toasts: widget.NewToasts(), choices: widget.NewPalette()}
-	d.drafts.On, d.drafts.Tell, d.drafts.Made = d, d.tell, d.made
+	d.drafts.Kept, d.drafts.Win, d.drafts.On, d.drafts.Tell, d.drafts.Made = kept, win, d, d.tell, d.made
 	d.status.Color, d.status.MaxLines = widget.Placeholder, 1
 	d.failed.Color, d.failed.MaxLines, d.failed.Selectable = widget.FieldError, 4, true
 	d.failing = widget.NewFold(d.failed, false)
@@ -215,6 +215,13 @@ func (d *Desk) Set(st DeskState, u *gunim.UI) {
 			d.back(pane.ID, d.from[on], u)
 		}
 		d.mark(u)
+	}
+	for _, n := range d.panes {
+		if v, ok := n.(*issuesui.Detail); ok {
+			if s, ok := d.drafts.Take(v.Key()); ok {
+				v.Edit(s, kit.In(v, u))
+			}
+		}
 	}
 	h := st.Home
 	switch {
@@ -307,22 +314,21 @@ func (d *Desk) write(project string, is model.Issue, s issuesui.Start, by string
 	if is.Title != "" {
 		d.seen[id] = is
 	}
+	in := OpenTab{ID: id, Win: d.win, Near: d.dock.Active()}
+	if aside {
+		in.Near, in.Aside = by, true
+	}
 	if v, ok := d.panes[id].(*issuesui.Detail); ok {
 		v.Edit(s, kit.In(v, u))
-	} else {
-		d.edit[id] = s
+	} else { // it may be in another window
+		in.Edit = &s
 	}
-	if aside {
-		d.openAside(id, by, u)
-	} else {
-		d.open(id, u)
-	}
+	d.ask(in, u)
 }
 
 // made shows an issue just made in place of the tab it was written in, if that is still open.
 func (d *Desk) made(project string, iid int, u *gunim.UI) {
 	from := IssueTab(project, 0)
-	delete(d.edit, from)
 	if w, ok := d.layout.Where(from); ok && w == d.win {
 		d.ask(OpenTab{ID: IssueTab(project, iid), Win: d.win, Near: from, Instead: true}, u)
 	}
@@ -432,11 +438,10 @@ func (d *Desk) pane(id string) gunim.Node {
 		if t, ok := d.threads[id]; ok {
 			v.Set(t, nil)
 		}
-		if s, ok := d.edit[id]; ok || iid == 0 {
+		if s, ok := d.drafts.Take(project, iid); ok {
 			v.Edit(s, nil)
-		}
-		if iid != 0 {
-			delete(d.edit, id)
+		} else if iid == 0 { // moved from another window
+			v.Edit(d.drafts.Begun(project), nil)
 		}
 		n = v
 	default:
@@ -553,11 +558,12 @@ func (d *Desk) CatchKey(e input.Event, u *gunim.UI) bool {
 	return ok && d.keys(k, u) || d.Handle(e, u)
 }
 
-// RegisterDesk makes the desk of window win known to it under the name desk.
-func RegisterDesk(w *gunim.Window, win int) {
+// RegisterDesk makes the desk of window win known to it under the name desk, with what is written of issues in every
+// window.
+func RegisterDesk(w *gunim.Window, win int, kept *issuesui.Kept) {
 	const name = "desk"
 	first := true
-	gunim.RegisterView(w, name, func(st DeskState) *Desk { first = true; return NewDesk(win, st) }, func(d *Desk, st DeskState, u *gunim.UI) {
+	gunim.RegisterView(w, name, func(st DeskState) *Desk { first = true; return NewDesk(win, st, kept) }, func(d *Desk, st DeskState, u *gunim.UI) {
 		if first {
 			first = false
 			u.SetTitle("granska")
