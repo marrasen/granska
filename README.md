@@ -31,7 +31,7 @@ Press `F1` or `?` in the app for the keys and how to use it.
 ## Getting it
 
 Download the program for your system from [Releases](https://github.com/marrasen/granska/releases), as
-`granska_0.6.0_windows_amd64.exe` or `granska_0.6.0_linux_amd64` (X11), and run it. It installs itself for you alone, with
+`granska_0.6.1_windows_amd64.exe` or `granska_0.6.1_linux_amd64` (X11), and run it. It installs itself for you alone, with
 no administrator, and offers to keep itself up to date. Updates are signed, and granska runs only those signed with its
 own key. Then it asks for your GitLab's address and a token.
 
