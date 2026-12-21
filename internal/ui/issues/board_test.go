@@ -52,6 +52,17 @@ func TestSwipeOverCards(t *testing.T) {
 	}
 	at = at.Add(time.Second)
 	x := s.strip.at.Value()
+	for i := range 10 { // as Windows sends a swipe: its sideways and its up and down apart, here down first
+		at = at.Add(step)
+		w.Input(input.Scroll{Pos: p, Delta: geom.Pt(-12*float32(i%2), -2*float32(1-i%2)), Time: at})
+		w.Frame(step)
+	}
+	if s.strip.at.Value() == x {
+		t.Fatal("a swipe begun with a turn down left the lanes still")
+	}
+	was = tops()
+	at = at.Add(time.Second)
+	x = s.strip.at.Value()
 	if swipe(geom.Pt(4, -12)); s.strip.at.Value() != x || equal(tops(), was) {
 		t.Fatalf("down: lanes from %v to %v, cards still at %v", x, s.strip.at.Value(), tops())
 	}
