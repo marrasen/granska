@@ -357,9 +357,16 @@ func (a *app) toBoard(project string, in gunim.Intent) {
 // openTab opens a tab by the one the keys were in, or brings it to the front where it is.
 func (a *app) openTab(in shell.OpenTab) {
 	l := &a.desk
-	if in.Aside && shell.PutAside(l, in.ID, in.Near, a.aside[in.Near]) {
+	switch {
+	case in.Instead && shell.Replace(l, in.Near, in.ID):
+		for by, id := range a.aside {
+			if id == in.Near {
+				a.aside[by] = in.ID
+			}
+		}
+	case in.Aside && shell.PutAside(l, in.ID, in.Near, a.aside[in.Near]):
 		a.aside[in.Near] = in.ID
-	} else if l.Node(in.ID) == nil {
+	case l.Node(in.ID) == nil:
 		to := dock.Target{At: in.Near, Index: -1}
 		if in.Near == "" || in.Near == shell.ProjectsTab || l.Node(in.Near) == nil {
 			to = a.tabSpot(in.Win)
@@ -367,6 +374,9 @@ func (a *app) openTab(in shell.OpenTab) {
 		if !l.Add(in.ID, to) && !l.Add(in.ID, dock.Target{Index: -1}) {
 			return
 		}
+	}
+	if in.Instead { // if it couldn't take its place
+		l.Remove(in.Near)
 	}
 	win, _ := l.Show(in.ID)
 	a.arranged()

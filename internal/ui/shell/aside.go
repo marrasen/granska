@@ -53,3 +53,13 @@ func PutAside(l *dock.Layout, id, by, last string) bool {
 	}
 	return l.Add(id, dock.Target{At: g.ID, Index: at}) && l.Remove(last)
 }
+
+// Replace puts tab id in the place of tab was, which closes.
+func Replace(l *dock.Layout, was, id string) bool {
+	g := l.GroupOf(was)
+	if g == nil || l.Node(id) != nil {
+		return false
+	}
+	at := slices.IndexFunc(g.Kids, func(n *dock.Node) bool { return n.ID == was })
+	return l.Add(id, dock.Target{At: g.ID, Index: at}) && l.Remove(was)
+}

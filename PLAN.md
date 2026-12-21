@@ -349,7 +349,7 @@ label, or granska's own by assignee or by milestone. A drag between lanes change
 GitLab, a drag to *Closed* closes it, and a drag up or down changes GitLab's own order, which every board shares. A
 label's lane is a list on the GitLab board; the others are kept on this computer, since GitLab has them only on paid
 tiers. An issue opens beside the board, with its child items; tasks aren't on the board, as in GitLab.
-Issues are created and edited in a form. What GitLab answers and shows afterwards is compared with what was
+Issues are created and edited where they show, beside the board or in their tab. What GitLab answers and shows afterwards is compared with what was
 asked for, as it leaves changes out without an error, and the user is told. It asks again every 30 seconds, and waits as long as GitLab says when asked too often.
 *Done when:* a card moved in granska is in the same place on GitLab's board, and on a colleague's granska.
 

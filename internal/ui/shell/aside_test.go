@@ -30,4 +30,7 @@ func TestPutAside(t *testing.T) {
 	check(one, "gone", three, mine, one)
 	l.Add(two, dock.Target{At: board, Index: -1}) // in front of the board
 	check(two, one, three, mine, two)
+	if made := IssueTab("a/b", 4); !Replace(&l, mine, made) || !reflect.DeepEqual(Aside(&l, board).Items(), []string{three, made, two}) {
+		t.Fatalf("a new issue made isn't where it was written: %v", Aside(&l, board).Items())
+	}
 }
