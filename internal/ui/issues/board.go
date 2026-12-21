@@ -212,10 +212,13 @@ func (s *sideways) Handle(e input.Event, u *gunim.UI) bool {
 	return s.Scroll.Handle(e, u)
 }
 
-// carried is what a card carries as it is dragged.
+// carried is what a card carries as it is dragged, and, from when it was taken hold of, where on the card that was and
+// how high the card is, for the room the cards it is held over make for it.
 type carried struct {
 	IID  int
 	From string
+	grab float32
+	high float32
 }
 
 // lane is a column of the board: a head, and the cards, which take cards dropped on them.
@@ -227,12 +230,17 @@ type lane struct {
 	count  *widget.Label
 	dot    *widget.StatusDot
 	list   *widget.List
-	shown  []model.Issue // as the list has them
-	target *widget.DropTarget
+	shown  []model.Issue // as the lane has them
+	target *landing
+	// over is the card held over the lane, and at where it would land among the others: the cards make room for
+	// it there. A card dropped keeps its place until the lanes come again.
+	over  carried
+	at    int
+	holds bool // a card is held over the lane now
 }
 
 func newLane(sc *Screen, key string) *lane {
-	l := &lane{key: key, sc: sc, title: label("", false), count: label("", true), list: widget.NewList()}
+	l := &lane{key: key, sc: sc, title: label("", false), count: label("", true), list: widget.NewList(), at: -1}
 	l.title.Face = widget.MediumFont
 	l.dot = widget.NewStatusDot(widget.Placeholder)
 	parts := []gunim.Node{l.dot, l.title, l.count}
@@ -258,7 +266,7 @@ func newLane(sc *Screen, key string) *lane {
 	l.list.NoHover = true
 	cards := &sideways{widget.NewScroll(l.list), sc.strip}
 	cards.Padding = theme.Fixed(geom.Insets{Bottom: 8})
-	l.target = widget.NewDropTarget(cards)
+	l.target = &landing{widget.NewDropTarget(cards), l}
 	l.target.Accept = func(data any, _ []string) bool { _, ok := data.(carried); return ok }
 	l.target.OnDrop = l.drop
 	l.target.Hint = l.hint
@@ -282,7 +290,79 @@ func (l *lane) set(it issues.Lane, u *gunim.UI) {
 		l.dot.Ink = theme.Fixed(c)
 	}
 	l.shown = it.Issues
-	widget.Sync(l.list, held(l.list, u), it.Issues, cardKey, func(is model.Issue) gunim.Node { return l.sc.card(is, l.key, true) }, nil)
+	if !l.holds {
+		l.at = -1
+	}
+	l.sync(u)
+}
+
+// gapIID stands for the room the cards make for one held over the lane.
+const gapIID = -1
+
+// sync shows the lane's cards, and room for a card held over the lane where it would land. The card held over its own
+// lane moves there itself.
+func (l *lane) sync(u *gunim.UI) {
+	cards := l.shown
+	if l.at >= 0 {
+		not := func(is model.Issue) bool { return is.IID == l.over.IID }
+		rest := slices.DeleteFunc(slices.Clone(cards), not)
+		in := model.Issue{IID: gapIID}
+		if i := slices.IndexFunc(cards, not); i >= 0 {
+			in = cards[i]
+		}
+		cards = slices.Insert(rest, min(l.at, len(rest)), in)
+	}
+	widget.Sync(l.list, held(l.list, u), cards, cardKey, func(is model.Issue) gunim.Node {
+		if is.IID == gapIID {
+			return &slot{l}
+		}
+		return l.sc.card(is, l.key, true)
+	}, nil)
+}
+
+// hover has the cards make room for c, held at y in the window, or, with no card, close up again.
+func (l *lane) hover(c carried, y float32, u *gunim.UI) {
+	at := -1
+	if c.IID != 0 {
+		at = l.place(c, y, u)
+	}
+	l.holds = c.IID != 0
+	if at == l.at && c == l.over {
+		return
+	}
+	l.over, l.at = c, at
+	l.sync(u)
+	u.Invalidate()
+}
+
+// place returns where c, held at y in the window, would land among the other cards: in the place nearest to where
+// it is held, as the cards stand with no room made for it, so the room made doesn't move the place.
+func (l *lane) place(c carried, y float32, u *gunim.UI) int {
+	top, ok := u.Bounds(l.list)
+	if !ok {
+		return 0
+	}
+	high := c.high
+	middle := y - top.Min.Y - c.grab + high/2
+	space := widget.ListSpacing.Get(u.Theme())
+	at, down := 0, float32(0)
+	for _, is := range l.shown {
+		if is.IID == c.IID {
+			continue
+		}
+		h := high
+		if n, ok := l.list.Row(cardKey(is)); ok {
+			if b, ok := u.Bounds(n); ok {
+				h = b.Size().H
+			}
+		}
+		if middle <= down+high/2+(h+space)/2 {
+			return at
+		}
+		at++
+		down += h + space
+	}
+	return at
 }
 
 // cardKey is an issue as it is shown: a change to what a card shows makes a new card.
@@ -327,38 +407,56 @@ func (l *lane) hint(e input.DragOver) any {
 	return widget.DropHint{Text: words, Effect: widget.DropMove}
 }
 
-// drop moves the card let go over the lane to where it was let go.
+// drop moves the card let go over the lane to where the cards made room for it.
 func (l *lane) drop(d input.Drop, u *gunim.UI) gunim.Intent {
 	c, ok := d.Data.(carried)
 	if !ok {
 		return nil
 	}
 	at, _ := u.Bounds(l.target)
-	y := at.Min.Y + d.Pos.Y
-	// The cards above the point, the one carried not counted. One scrolled out of sight is above while no card in
-	// sight has been passed yet.
-	index, seen := 0, false
-	here := map[widget.Key]bool{} // and not on their way out
-	for _, is := range l.shown {
-		here[cardKey(is)] = is.IID != c.IID
+	l.hover(c, at.Min.Y+d.Pos.Y, u)
+	in := l.sc.moved(c, l.key, l.at)
+	if in == nil {
+		l.hover(carried{}, 0, u)
 	}
-	for _, k := range l.list.Keys() {
-		if !here[k] {
-			continue
+	l.holds = false // the drag is over: the place is kept until the lanes come with the card in it
+	return in
+}
+
+// landing is the lane's cards, which make room for a card held over them.
+type landing struct {
+	*widget.DropTarget
+	l *lane
+}
+
+// Handle implements [gunim.Handler].
+func (t *landing) Handle(e input.Event, u *gunim.UI) bool {
+	switch e := e.(type) {
+	case input.DragOver:
+		if c, ok := e.Data.(carried); ok {
+			at, _ := u.Bounds(t)
+			t.l.hover(c, at.Min.Y+e.Pos.Y, u)
 		}
-		n, _ := l.list.Row(k)
-		b, ok := u.Bounds(n)
-		switch {
-		case !ok && !seen:
-			index++
-		case ok:
-			seen = true
-			if (b.Min.Y+b.Max.Y)/2 < y {
-				index++
-			}
+	case input.DragLeave:
+		if t.l.holds {
+			t.l.hover(carried{}, 0, u)
 		}
 	}
-	return l.sc.moved(c, l.key, index)
+	return t.DropTarget.Handle(e, u)
+}
+
+// slot is the room the cards of a lane make for one held over them, as high as it is.
+type slot struct{ l *lane }
+
+// Layout implements [gunim.Node].
+func (g *slot) Layout(c gunim.Constraints, _ gunim.Frame, _ gunim.Children) geom.Size {
+	return c.Constrain(geom.Sz(c.Max.W, g.l.over.high))
+}
+
+// Paint implements [gunim.Node].
+func (g *slot) Paint(p *paint.Painter, f gunim.Frame, box geom.Size, _ gunim.Children) {
+	p.RRectStroke(geom.Rect{Max: box.Point()}.Inset(geom.Uniform(0.5)), widget.CardRadius.Get(f.Theme), paint.Fill{},
+		paint.Stroke{Width: 1, Color: paint.Faded(widget.Ink.Get(f.Theme), 0.25)})
 }
 
 // card shows an issue. A double click opens it beside the board, as does a click while another is open there, and a drag
@@ -399,7 +497,7 @@ func (s *Screen) card(is model.Issue, lane string, drags bool) gunim.Node {
 		s.strip.stay = lane
 		s.openAside(is, u)
 	}
-	d := &dragged{Draggable: widget.NewDraggable(card, carried{is.IID, lane})}
+	d := &dragged{Draggable: widget.NewDraggable(card, carried{IID: is.IID, From: lane})}
 	d.Ghost = func() gunim.Node {
 		return widget.NewDragGhost(widget.NewSized(s.card(is, lane, false), laneWide-16, 0), d.press)
 	}
@@ -446,6 +544,13 @@ type dragged struct {
 func (d *dragged) Handle(e input.Event, u *gunim.UI) bool {
 	if p, ok := e.(input.PointerDown); ok {
 		d.press, d.clicks = p.Pos, p.Clicks
+		if c, ok := d.Data.(carried); ok {
+			c.grab = p.Pos.Y
+			if b, ok := u.Bounds(d); ok {
+				c.high = b.Size().H
+			}
+			d.Data = c
+		}
 	}
 	return d.Draggable.Handle(e, u)
 }
