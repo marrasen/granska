@@ -20,6 +20,8 @@ github.com/marrasen/gunim v0.0.0-20261221211507-a1e5ff416d85 h1:E/T3KHz3ccBeJsG9
 github.com/marrasen/gunim v0.0.0-20261221211507-a1e5ff416d85/go.mod h1:HXRq/JvCnuc/9vSCN3K8yPEGXuCMW8/8tXBKiXaBHvQ=
 github.com/marrasen/gunim v0.0.0-20261222091703-18c7e7d2e64a h1:eJ9yKkhxSgqbxf4pp60CcUNtI0mBdXwcVozr5Muf414=
 github.com/marrasen/gunim v0.0.0-20261222091703-18c7e7d2e64a/go.mod h1:HXRq/JvCnuc/9vSCN3K8yPEGXuCMW8/8tXBKiXaBHvQ=
+github.com/marrasen/gunim v0.0.0-20261222100304-bce314b788f2 h1:Od9HSFU86oHn0GlOC1OH8AjnognzR6c0LogE17z8mPU=
+github.com/marrasen/gunim v0.0.0-20261222100304-bce314b788f2/go.mod h1:HXRq/JvCnuc/9vSCN3K8yPEGXuCMW8/8tXBKiXaBHvQ=
 github.com/marrasen/oto/v3 v3.5.1-gunim.6 h1:RVtgy3ATA8B5EV2hHwNQL2/w4eeionZKoJBkyooyCAc=
 github.com/marrasen/oto/v3 v3.5.1-gunim.6/go.mod h1:9Kr9SPGrjo18cdaKxjd2kaf99e1Ln2CUKgbJP5TpiBU=
 github.com/mewkiz/flac v1.0.14 h1:hyRGAM8NCKznoPmIi9zz2jyO+nfmxY2ErqBnHZ+gxh4=
